@@ -15,6 +15,16 @@ namespace {
 } // namespace
 DeckCliClient::DeckCliClient(QString executable) : executable_(std::move(executable)) {}
 QJsonObject DeckCliClient::run(const QStringList& arguments, int timeoutMs) const {
+    return runBounded(arguments, timeoutMs, 64 * 1024 * 1024);
+}
+QJsonObject DeckCliClient::printPlan(const QString& projectPath, const QString& requestPath) const {
+    return runBounded(
+        {"card-kit", projectPath, requestPath}, 30000, 128 * 1024 * 1024
+    )["print_plan"].toObject();
+}
+QJsonObject DeckCliClient::runBounded(
+    const QStringList& arguments, int timeoutMs, qint64 maximumOutputBytes
+) const {
     if (!QFileInfo(executable_).isExecutable())
         fail("The packaged Deck CLI is unavailable");
     QProcess child;
@@ -30,7 +40,7 @@ QJsonObject DeckCliClient::run(const QStringList& arguments, int timeoutMs) cons
         child.waitForReadyRead(50);
         output += child.readAllStandardOutput();
         errors += child.readAllStandardError();
-        if (output.size() > 64 * 1024 * 1024 || errors.size() > 1024 * 1024
+        if (output.size() > maximumOutputBytes || errors.size() > 1024 * 1024
             || timer.elapsed() > timeoutMs) {
             child.kill();
             child.waitForFinished(5000);
@@ -39,6 +49,8 @@ QJsonObject DeckCliClient::run(const QStringList& arguments, int timeoutMs) cons
     }
     output += child.readAllStandardOutput();
     errors += child.readAllStandardError();
+    if (output.size() > maximumOutputBytes || errors.size() > 1024 * 1024)
+        fail("Deck command exceeded its resource limit");
     QJsonParseError parse;
     const auto object = QJsonDocument::fromJson(output, &parse).object();
     if (parse.error != QJsonParseError::NoError || object["schema"] != "deck.cli.result/1")

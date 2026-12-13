@@ -9,10 +9,14 @@ use crate::{OperatorConfigurationSchemaId, WorkingInput, WorkingOperatorConfigur
 
 mod back;
 mod layout;
+mod template;
 pub use back::CardKitBack;
 pub use layout::{
     CardBlock, CardBlockField, CardBlockVerticalAlign, CardImageFit, CardImagePosition,
     CardLayoutConfig, CardLayoutMode, CardTextAlign, CardTextVerticalAlign,
+};
+pub use template::{
+    CARD_TEMPLATE_MAX_BYTES, CardTemplate, CardTemplateBindings, CardTemplatePalettes,
 };
 
 pub const CARD_KIT_SCHEMA: &str = "shape.card-kit/1";
@@ -51,6 +55,8 @@ pub struct CardKitRequest {
     /// One optional shared back; absent historical compositions retain their original JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub back: Option<CardKitBack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front_template: Option<CardTemplate>,
     pub cards: Vec<CardKitCard>,
 }
 
@@ -83,6 +89,10 @@ pub struct CardKitCard {
     /// Partial overrides of the kit layout; switching modes never removes authored content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<CardLayoutConfig>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub template_fields: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<String>,
 }
 
 impl CardKitRequest {
@@ -105,6 +115,17 @@ impl CardKitRequest {
         }
         if let Some(back) = &self.back {
             back.validate()?;
+        }
+        if let Some(template) = &self.front_template {
+            template.validate()?;
+            if self.uses_artwork(template.source)
+                || self
+                    .cards
+                    .iter()
+                    .any(|card| card.text_material == Some(template.source))
+            {
+                return Err("a card template needs its own source material");
+            }
         }
         let mut ids = BTreeSet::new();
         for card in &self.cards {
@@ -133,6 +154,14 @@ impl CardKitRequest {
             {
                 return Err("invalid card id, text, quantity or ambiguous rules material");
             }
+            template::validate_values(&card.template_fields, self.front_template.as_ref())?;
+            if card.palette.as_ref().is_some_and(|name| {
+                self.front_template
+                    .as_ref()
+                    .is_none_or(|template| !template.palettes.contains_key(name))
+            }) {
+                return Err("card palette must name a palette in its shared template");
+            }
         }
         let inputs = self.inputs();
         let unique_artifacts: BTreeSet<_> = inputs.iter().map(|s| s.artifact_id).collect();
@@ -157,6 +186,7 @@ impl CardKitRequest {
             .flat_map(|c| [c.artwork, c.text_material])
             .flatten()
             .chain(self.back.as_ref().and_then(CardKitBack::artwork))
+            .chain(self.front_template.as_ref().map(|template| template.source))
         {
             inputs.insert((source.artifact_id, source.revision_id), source);
         }
@@ -166,6 +196,15 @@ impl CardKitRequest {
     pub fn uses_artwork(&self, source: WorkingInput) -> bool {
         self.cards.iter().any(|card| card.artwork == Some(source))
             || self.back.as_ref().and_then(CardKitBack::artwork) == Some(source)
+    }
+
+    pub fn card_title<'a>(&self, card: &'a CardKitCard) -> &'a str {
+        self.front_template
+            .as_ref()
+            .and_then(|template| template.bindings.title.as_ref())
+            .and_then(|slot| card.template_fields.get(slot))
+            .filter(|value| !value.trim().is_empty())
+            .map_or(card.title.as_str(), String::as_str)
     }
 
     /// # Errors

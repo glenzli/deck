@@ -13,6 +13,8 @@ ApplicationWindow {
     required property CardKitController cardKit
     required property CardLayoutPresetStore layoutPresets
     required property CardPrintController cardPrint
+    required property CardThumbnailController cardThumbnails
+    required property CodexArtworkController codexArtwork
     required property MaterialEditController materialEdit
     required property UiPreferences preferences
     required property DeckDocumentController documents
@@ -23,6 +25,7 @@ ApplicationWindow {
     property string initialKit: ""
     property bool smokeMode: false
     property bool closeAfterAssistant: false
+    property string templateExportStatus: ""
     width: 1280; height: 840
     minimumWidth: 980; minimumHeight: 680
     visible: true
@@ -41,6 +44,41 @@ ApplicationWindow {
         return true
     }
     function showProjects() { if (cards.flush()) projectsDialog.open() }
+    function startProject(mode) {
+        if (exchange.active || !cards.flush()) return
+        newProjectDialog.startMode = mode
+        newName.text = ""
+        newProjectDialog.open()
+    }
+    component RecentProjectRow: ItemDelegate {
+        id: row
+        required property string path
+        readonly property string projectName: path.replace(/[/\\]+$/, "").split(/[/\\]/).pop().replace(/\.deck$/i, "")
+        padding: 10
+        implicitHeight: 50
+        Accessible.name: projectName
+        contentItem: RowLayout {
+            spacing: 12
+            ShapeIcon { source: "qrc:/qt/qml/Shape/Desktop/icons/layout.svg"; size: 18 }
+            ColumnLayout {
+                Layout.fillWidth: true; spacing: 2
+                Label { Layout.fillWidth: true; text: row.projectName; textFormat: Text.PlainText; font.weight: Font.DemiBold; color: Theme.text; elide: Text.ElideRight }
+                Label { Layout.fillWidth: true; text: row.path; textFormat: Text.PlainText; font.pixelSize: 11; color: Theme.muted; elide: Text.ElideLeft }
+            }
+        }
+        background: Rectangle { radius: 8; color: row.hovered || row.visualFocus ? Theme.surfaceSelected : Theme.panelRaised }
+    }
+    function openTemplateFile() {
+        if (!window.exchange.active && !window.documents.importingTemplate && cards.flush())
+            templateFile.open()
+    }
+    function openTemplateOutput(dialog) {
+        if (!cards.frontTemplate || !cards.flush()) return
+        templateExportStatus = ""
+        window.documents.clearError()
+        dialog.identity = cards.layoutContextIdentity()
+        dialog.open()
+    }
     Component.onCompleted: {
         Theme.mode = Theme.AppearanceMode.System; Theme.systemDark = preferences.dark
         if (exchange.active && !exchange.needsImport) openDocument(exchange.projectPath, exchange.kitId)
@@ -48,14 +86,23 @@ ApplicationWindow {
     }
     Connections { target: window.preferences; function onDarkChanged() { Theme.systemDark = window.preferences.dark } }
     Connections { target: window.exchange; function onCompleted() { window.close() } }
+    Connections {
+        target: window.documents
+        function onTemplateImported(kit) {
+            cards.openWorkspace(kit)
+            newProjectDialog.close()
+        }
+    }
+    Connections { target: window.backend; function onProjectChanged() { window.templateExportStatus = "" } }
     onClosing: close => {
         if (assistant.running) { closeAfterAssistant = true; assistant.discard(); close.accepted = false; return }
-        if (cardPrint.running || !cards.flush()) { close.accepted = false; return }
+        if (codexArtwork.busy) { codexArtwork.cancel(); close.accepted = false; return }
+        if (cardPrint.running || documents.importingTemplate || !cards.flush()) { close.accepted = false; return }
         if (exchange.active && !exchange.cancel()) close.accepted = false
     }
     Connections { target: window.assistant; function onChanged() { if (window.closeAfterAssistant && !window.assistant.busy) window.close() } }
     Shortcut { sequences: [StandardKey.Open]; enabled: !window.exchange.active; onActivated: window.showProjects() }
-    Shortcut { sequences: [StandardKey.New]; enabled: !window.exchange.active; onActivated: if (cards.flush()) { newName.text = ""; newProjectDialog.open() } }
+    Shortcut { sequences: [StandardKey.New]; enabled: !window.exchange.active; onActivated: window.startProject("blank") }
     Shortcut { sequences: [StandardKey.Print]; enabled: window.backend.projectOpen && !window.cardPrint.running; onActivated: cards.acceptAndPrint() }
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsDialog.open() }
     header: ToolBar {
@@ -87,7 +134,7 @@ ApplicationWindow {
                     objectName: "deckProjectMenuButton"
                     readonly property string heading: window.backend.projectOpen
                         ? window.backend.projectName + " / " + (cards.composition.name || qsTr("Card set"))
-                        : qsTr("Cards, your way")
+                        : qsTr("Projects")
                     Layout.minimumWidth: 140
                     Layout.preferredWidth: Math.round(Math.min(400, window.width * 0.34))
                     implicitHeight: Theme.iconButtonSize; leftPadding: 8; rightPadding: 8
@@ -179,8 +226,9 @@ ApplicationWindow {
     ShapeMenu {
         popupType: Popup.Item
         id: projectMenu; objectName: "deckProjectMenu"
-        ShapeMenuItem { objectName: "deckNewProject"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/add.svg"; icon.color: Theme.text; text: qsTr("New project…"); enabled: !window.exchange.active; onTriggered: { if (cards.flush()) { newName.text = ""; newProjectDialog.open() } } }
+        ShapeMenuItem { objectName: "deckNewProject"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/add.svg"; icon.color: Theme.text; text: qsTr("New project…"); enabled: !window.exchange.active; onTriggered: window.startProject("blank") }
         ShapeMenuItem { objectName: "deckOpenProject"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; icon.color: Theme.text; text: qsTr("Open project…"); enabled: !window.exchange.active; onTriggered: window.showProjects() }
+        ShapeMenuItem { objectName: "deckImportTemplate"; text: qsTr("Create from template…"); enabled: !window.exchange.active && !window.documents.importingTemplate; onTriggered: window.openTemplateFile() }
         ShapeMenuSeparator {}
         ShapeMenuItem { objectName: "cardKitNew"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/add.svg"; icon.color: Theme.text; text: qsTr("New card set"); enabled: window.backend.projectOpen; onTriggered: cards.newKit() }
         ShapeMenu {
@@ -201,9 +249,10 @@ ApplicationWindow {
         popupType: Popup.Item
         id: moreMenu; objectName: "deckMoreMenu"
         ShapeMenuItem { objectName: "cardKitExport"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/export.svg"; icon.color: Theme.text; text: qsTr("Export card files…"); enabled: !cards.dirty && window.cardKit.canExport; onTriggered: cards.exportAcceptedFiles() }
+        ShapeMenuItem { objectName: "deckExportTemplate"; text: qsTr("Export template sources…"); visible: !!cards.frontTemplate; onTriggered: window.openTemplateOutput(exportTemplateFile) }
         ShapeMenuSeparator {}
         ShapeMenuItem { objectName: "cardKitAccept"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/verified.svg"; icon.color: Theme.text; text: qsTr("Save this version"); enabled: !window.cardKit.currentAccepted || cards.dirty; onTriggered: cards.saveVersion() }
-        ShapeMenuItem { objectName: "cardKitReview"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/search.svg"; icon.color: Theme.text; text: qsTr("Check cards"); onTriggered: if (cards.flush()) window.cardKit.review(cards.selectedCardId) }
+        ShapeMenuItem { objectName: "cardKitReview"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/search.svg"; icon.color: Theme.text; text: qsTr("Check cards"); onTriggered: cards.checkCards() }
         ShapeMenuSeparator {}
         ShapeMenuItem { objectName: "cardKitCopyDraft"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/duplicate.svg"; icon.color: Theme.text; text: qsTr("Copy complete draft"); onTriggered: window.cardKit.copyDraft(cards.composition) }
         ShapeMenuItem { objectName: "cardKitReloadDraft"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/back.svg"; icon.color: Theme.text; text: qsTr("Reload saved draft…"); onTriggered: cards.requestReloadDraft() }
@@ -226,34 +275,62 @@ ApplicationWindow {
         Label {
             Layout.fillWidth: true; Layout.margins: 10
             visible: text.length > 0
-            text: window.documents.error || window.exchange.error
+            text: [window.documents.error || window.exchange.error, window.documents.templateErrorDetail].filter(value => value.length).join("\n")
+            textFormat: Text.PlainText
             color: Theme.danger; wrapMode: Text.WordWrap
+        }
+        Label {
+            Layout.fillWidth: true; Layout.margins: 10
+            visible: text.length > 0
+            text: window.templateExportStatus; textFormat: Text.PlainText
+            color: Theme.textSoft; wrapMode: Text.WordWrap
         }
         CardKitWorkspace {
             id: cards
             Layout.fillWidth: true; Layout.fillHeight: true
             visible: window.backend.projectOpen
             backend: window.backend; controller: window.cardKit; cardPrint: window.cardPrint
+            thumbnails: window.cardThumbnails
+            codexArtwork: window.codexArtwork
             materialEdit: window.materialEdit; audioPreview: null; imageTask: window.imageTask
             assistant: window.assistant
             layoutPresets: window.layoutPresets
             assistantLanguage: window.preferences.languageMode === "zh_CN" || (window.preferences.languageMode === "system" && Qt.locale().name.startsWith("zh")) ? "zh_CN" : "en"
             onAssistantSettingsRequested: settingsDialog.open()
+            onCodexSettingsRequested: settingsDialog.open()
             onProjectsRequested: window.showProjects()
+            onReplaceTemplateRequested: window.openTemplateOutput(replaceTemplateFile)
+            onExportTemplateRequested: window.openTemplateOutput(exportTemplateFile)
             onFileExported: (path, kind, source) => window.exchange.recordOutput(path, kind, source)
         }
         ColumnLayout {
-            visible: !window.backend.projectOpen
-            Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
-            Layout.maximumWidth: 640; Layout.margins: 36; spacing: 18
-            Label { text: qsTr("Make cards. Arrange them. Print."); font.pixelSize: 30; font.weight: Font.DemiBold; color: Theme.text; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-            Label { text: qsTr("Start with complete card images, a list of words, or your own mix of text and pictures. Choose the card shape and print size when you need them."); color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 16; Layout.fillWidth: true }
+            visible: !window.backend.projectOpen && !window.exchange.active
+            Layout.fillWidth: true; Layout.fillHeight: true; Layout.alignment: Qt.AlignHCenter
+            Layout.maximumWidth: 760; Layout.margins: 36; spacing: 14
+            Label { text: qsTr("Start a card project"); font.pixelSize: 29; font.weight: Font.DemiBold; color: Theme.text; Layout.fillWidth: true }
             RowLayout {
-                ShapeButton { objectName: "deckWelcomeNew"; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/add.svg"; text: qsTr("New card project…"); primary: true; enabled: !window.exchange.active; onClicked: newProjectDialog.open() }
-                ShapeButton { iconSource: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; text: qsTr("Open a Deck project…"); enabled: !window.exchange.active; onClicked: window.showProjects() }
+                Layout.fillWidth: true; spacing: 10
+                ShapeButton { objectName: "deckWelcomeNew"; Layout.fillWidth: true; expanded: true; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/add.svg"; text: qsTr("Blank project…"); primary: true; onClicked: window.startProject("blank") }
+                ShapeButton { objectName: "deckWelcomeImages"; Layout.fillWidth: true; expanded: true; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/image.svg"; text: qsTr("From images…"); onClicked: window.startProject("images") }
+                ShapeButton { objectName: "deckWelcomeList"; Layout.fillWidth: true; expanded: true; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/layout.svg"; text: qsTr("From a list…"); onClicked: window.startProject("list") }
+                ShapeButton { objectName: "deckWelcomeTemplate"; Layout.fillWidth: true; expanded: true; text: qsTr("Create from template…"); onClicked: window.openTemplateFile() }
             }
-            Label { text: qsTr("Bringing cards from Shape? In Shape, choose Continue in Deck to copy the card set and its materials here."); color: Theme.muted; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; Layout.topMargin: 12; color: Theme.border }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { Layout.fillWidth: true; text: qsTr("Recent projects"); font.pixelSize: 17; font.weight: Font.DemiBold; color: Theme.text }
+                ShapeButton { iconSource: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; text: qsTr("Open project…"); onClicked: window.showProjects() }
+            }
+            Label { visible: window.documents.recentProjects.length === 0; text: qsTr("No recent projects"); color: Theme.muted }
+            ListView {
+                objectName: "deckWelcomeRecent"
+                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 6
+                model: window.documents.recentProjects
+                delegate: RecentProjectRow { required property string modelData; path: modelData; width: ListView.view.width; onClicked: window.openDocument(path, "") }
+                ScrollBar.vertical: ScrollBar {}
+            }
         }
+        Item { visible: !window.backend.projectOpen && window.exchange.active; Layout.fillHeight: true }
         RowLayout {
             Layout.fillWidth: true; Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.bottomMargin: 8
             visible: window.imageTask.running || window.imageTask.resultReady || window.imageTask.error.length > 0
@@ -278,33 +355,79 @@ ApplicationWindow {
         id: newProjectDialog
         objectName: "deckNewProjectDialog"
         parent: Overlay.overlay; anchors.centerIn: parent; width: Math.min(540, parent.width - 40)
-        modal: true; title: window.exchange.needsImport ? qsTr("Save cards from Shape") : qsTr("New Deck project")
+        modal: true
+        closePolicy: window.documents.importingTemplate ? Popup.NoAutoClose : Popup.CloseOnEscape
+        title: window.exchange.needsImport ? qsTr("Save cards from Shape") : templateSource.toString().length ? qsTr("Create a template project") : qsTr("New Deck project")
         onAboutToShow: window.documents.clearError()
-        property url folder: ""
+        onOpened: newName.forceActiveFocus()
+        onClosed: { templateSource = ""; startMode = "" }
+        property url folder: window.documents.defaultProjectFolder
+        property url templateSource: ""
+        property string startMode: ""
         contentItem: ColumnLayout {
             spacing: 12
-            ShapeTextField { id: newName; objectName: "deckProjectName"; Layout.fillWidth: true; placeholderText: qsTr("Project name") }
-            ShapeButton { text: qsTr("Choose project folder…"); onClicked: newFolder.open() }
+            ShapeTextField { id: newName; objectName: "deckProjectName"; Layout.fillWidth: true; placeholderText: qsTr("Project name"); enabled: !window.documents.importingTemplate }
+            ShapeButton { text: qsTr("Choose project folder…"); enabled: !window.documents.importingTemplate; onClicked: newFolder.open() }
             Label { Layout.fillWidth: true; text: newProjectDialog.folder.toString(); color: Theme.muted; wrapMode: Text.WrapAnywhere }
-            Label { Layout.fillWidth: true; visible: text.length > 0; text: window.documents.error || window.exchange.error; color: Theme.danger; wrapMode: Text.WordWrap }
+            Label { Layout.fillWidth: true; visible: text.length > 0; text: [window.documents.error || window.exchange.error, window.documents.templateErrorDetail].filter(value => value.length).join("\n"); textFormat: Text.PlainText; color: Theme.danger; wrapMode: Text.WordWrap }
             RowLayout {
                 Layout.fillWidth: true
-                ShapeButton { text: qsTr("Cancel"); onClicked: newProjectDialog.close() }
+                ShapeButton { text: qsTr("Cancel"); enabled: !window.documents.importingTemplate; onClicked: newProjectDialog.close() }
                 Item { Layout.fillWidth: true }
-                ShapeButton { objectName: "deckCreateProject"; text: qsTr("Create project"); primary: true; enabled: newName.text.trim().length > 0 && newProjectDialog.folder.toString().length > 0
+                ShapeButton { objectName: "deckCreateProject"; text: qsTr("Create project"); primary: true; busy: window.documents.importingTemplate; enabled: !window.documents.importingTemplate && newName.text.trim().length > 0 && newProjectDialog.folder.toString().length > 0
                     onClicked: {
                         if (!cards.flush()) return
+                        const mode = newProjectDialog.startMode
                         if (window.exchange.needsImport) {
                             if (!window.exchange.importTo(newProjectDialog.folder, newName.text)) return
                             cards.openWorkspace(window.exchange.kitId)
+                        } else if (newProjectDialog.templateSource.toString().length) {
+                            window.documents.importTemplate(newProjectDialog.templateSource, newProjectDialog.folder, newName.text)
+                            return
                         } else {
                             if (!window.documents.createProject(newProjectDialog.folder, newName.text)) return
                             cards.openWorkspace("")
                         }
                         newProjectDialog.close()
+                        if (mode === "images") Qt.callLater(cards.beginCardImages)
+                        if (mode === "list") Qt.callLater(cards.openCardList)
                     }
                 }
             }
+        }
+    }
+    FileDialog {
+        id: templateFile
+        objectName: "deckTemplateFile"
+        title: qsTr("Choose a template SVG or cards.json")
+        nameFilters: [qsTr("Card template sources (*.svg *.json)")]
+        onAccepted: {
+            newProjectDialog.templateSource = selectedFile
+            newName.text = decodeURIComponent(selectedFile.toString().split("/").pop()).replace(/\.(svg|json)$/i, "")
+            newProjectDialog.open()
+        }
+    }
+    FileDialog {
+        id: replaceTemplateFile
+        title: qsTr("Choose a replacement SVG frame")
+        nameFilters: [qsTr("SVG frames (*.svg)")]
+        property string identity: ""
+        onAccepted: {
+            if (identity !== cards.layoutContextIdentity()) return
+            if (window.documents.replaceTemplate(selectedFile, window.cardKit.draft.artifact_id, window.cardKit.draft.draft_digest))
+                cards.reloadSavedDraft()
+        }
+    }
+    FileDialog {
+        id: exportTemplateFile
+        title: qsTr("Export to a new source folder")
+        fileMode: FileDialog.SaveFile
+        options: FileDialog.DontConfirmOverwrite
+        property string identity: ""
+        onAccepted: {
+            if (identity !== cards.layoutContextIdentity()) return
+            if (window.documents.exportTemplate(selectedFile, window.cardKit.draft.artifact_id, window.cardKit.draft.draft_digest))
+                window.templateExportStatus = qsTr("Exported template sources to %1").arg(decodeURIComponent(selectedFile.toString()))
         }
     }
     FolderDialog { id: newFolder; title: qsTr("Choose a folder for the project"); onAccepted: newProjectDialog.folder = selectedFolder }
@@ -327,9 +450,9 @@ ApplicationWindow {
             ListView {
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                 model: window.documents.recentProjects
-                delegate: ItemDelegate { required property string modelData; width: ListView.view.width; text: modelData; onClicked: if (window.openDocument(modelData, "")) projectsDialog.close() }
+                delegate: RecentProjectRow { required property string modelData; path: modelData; width: ListView.view.width; onClicked: if (window.openDocument(path, "")) projectsDialog.close() }
+                ScrollBar.vertical: ScrollBar {}
             }
-            Label { Layout.fillWidth: true; text: qsTr("Mixed Shape projects must be transferred from Shape so other workflows remain unchanged."); color: Theme.muted; wrapMode: Text.WordWrap }
             ShapeButton { Layout.alignment: Qt.AlignRight; text: qsTr("Close"); onClicked: projectsDialog.close() }
         }
     }
@@ -356,16 +479,32 @@ ApplicationWindow {
             }
             Label { Layout.fillWidth: true; text: window.assistant.error || window.assistant.status; color: window.assistant.error.length ? Theme.danger : Theme.muted; wrapMode: Text.WordWrap }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
+            Label { text: qsTr("Artwork · Codex"); color: Theme.text; font.weight: Font.DemiBold }
+            Label { Layout.fillWidth: true; text: window.codexArtwork.executable || qsTr("Codex CLI was not found."); textFormat: Text.PlainText; color: Theme.muted; wrapMode: Text.WrapAnywhere }
+            RowLayout {
+                ShapeButton { objectName: "deckChooseCodex"; text: qsTr("Choose Codex CLI…"); enabled: !window.codexArtwork.busy; onClicked: codexExecutable.open() }
+                ShapeButton { text: qsTr("Detect automatically"); enabled: !window.codexArtwork.busy; onClicked: window.codexArtwork.setExecutable("") }
+            }
+            Label { Layout.fillWidth: true; visible: text.length > 0; text: window.codexArtwork.error; textFormat: Text.PlainText; color: Theme.danger; wrapMode: Text.WordWrap }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
             Label { Layout.fillWidth: true; text: qsTr("Choose Shape to create images. Model and generation access are configured in Shape."); color: Theme.muted; wrapMode: Text.WordWrap }
             Label { Layout.fillWidth: true; text: window.documents.shapeExecutable || qsTr("Shape has not been selected."); color: Theme.muted; wrapMode: Text.WrapAnywhere }
             RowLayout { ShapeButton { text: qsTr("Choose Shape…"); onClicked: shapeExecutable.open() } ShapeButton { text: qsTr("Open Shape"); onClicked: window.documents.openShape() } }
             Label { Layout.fillWidth: true; text: window.materialEdit.shadowExecutable; color: Theme.muted; wrapMode: Text.WrapAnywhere }
             ShapeButton { text: qsTr("Choose Shadow…"); onClicked: shadowExecutable.open() }
-            ShapeButton { objectName: "deckSettingsDone"; Layout.alignment: Qt.AlignRight; quiet: true; text: qsTr("Done"); onClicked: settingsDialog.close() }
+            }
+        }
+        footer: Item {
+            implicitHeight: 52
+            ShapeButton {
+                objectName: "deckSettingsDone"
+                anchors.right: parent.right; anchors.rightMargin: 20; anchors.verticalCenter: parent.verticalCenter
+                quiet: true; text: qsTr("Done"); onClicked: settingsDialog.close()
             }
         }
     }
     FileDialog { id: shapeExecutable; title: qsTr("Choose Shape application or executable"); onAccepted: window.documents.setShapeExecutable(selectedFile) }
+    FileDialog { id: codexExecutable; title: qsTr("Choose the Codex CLI executable"); onAccepted: window.codexArtwork.setExecutable(selectedFile) }
     FileDialog { id: inferCredential; title: qsTr("Choose Deck's Infer Runtime credential file"); onAccepted: if (window.assistant.setCredentialFile(selectedFile)) window.assistant.probe() }
     FileDialog { id: shadowExecutable; title: qsTr("Choose Shadow application or executable"); onAccepted: window.materialEdit.setShadowExecutable(selectedFile) }
 }

@@ -103,6 +103,7 @@ QString CardPrintController::status() const {
 void CardPrintController::clear() {
     ++version_;
     document_.reset();
+    preview_cache_.clear();
     preview_.clear();
     error_.clear();
     problem_card_id_.clear();
@@ -126,20 +127,27 @@ bool CardPrintController::fail(const char* message, const QString& detail) {
 bool CardPrintController::prepare(
     const QVariantMap& source,
     const QVariantMap& options,
-    const QVariantMap& imposition
+    const QVariantMap& imposition,
+    bool keepPreviewPage
 ) {
     if (running_)
         return false;
+    const auto sourcePin = QJsonObject::fromVariantMap(source);
+    const bool sameSource =
+        keepPreviewPage && document_ && document_->summary["source"] == sourcePin
+        && project_id_ == backend_.projectId() && project_path_ == backend_.bundlePath();
+    const auto previousSheet = sameSource ? sheetIndex() : -1;
+    const auto previousSide = sameSource ? pageSide() : QString{};
     clear();
     project_id_ = backend_.projectId();
     project_path_ = backend_.bundlePath();
     try {
-        if (project_id_.isEmpty() || source.value("artifact_id").toString().isEmpty()
-            || source.value("revision_id").toString().isEmpty())
+        if (project_id_.isEmpty() || sourcePin["artifact_id"].toString().isEmpty()
+            || sourcePin["revision_id"].toString().isEmpty())
             throw std::runtime_error("accepted kit required");
         QJsonObject request{
             {"action", "print_plan"},
-            {"source", QJsonObject::fromVariantMap(source)},
+            {"source", sourcePin},
             {"options", QJsonObject::fromVariantMap(options)}
         };
         if (!imposition.isEmpty())
@@ -150,12 +158,24 @@ bool CardPrintController::prepare(
         const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
         if (input.write(bytes) != bytes.size() || !input.flush())
             throw std::runtime_error("print request write failed");
-        const auto plan =
-            cli_.run({"card-kit", project_path_, input.fileName()})["print_plan"].toObject();
-        if (plan["source"].toObject() != QJsonObject::fromVariantMap(source))
+        const auto plan = cli_.printPlan(project_path_, input.fileName());
+        if (plan["source"].toObject() != sourcePin)
             throw std::runtime_error("print source mismatch");
         document_ = card_print::prepare(plan);
-        if (!showPage(0)) {
+        int initialPage = 0;
+        if (previousSheet >= 0) {
+            const auto& pages = document_->pages;
+            const auto targetSheet = qMin(previousSheet, pages.constLast().sheet_index);
+            for (int index = 0; index < pages.size(); ++index) {
+                const auto& page = pages[index];
+                if (page.sheet_index == targetSheet) {
+                    initialPage = index;
+                    if (page.side == previousSide)
+                        break;
+                }
+            }
+        }
+        if (!showPage(initialPage)) {
             document_.reset();
             emit documentChanged();
             return false;
@@ -289,14 +309,24 @@ bool CardPrintController::prepare(
 bool CardPrintController::showPage(int index) {
     if (!document_ || index < 0 || index >= document_->pages.size())
         return false;
+    if (index == page_index_ && !preview_.isEmpty())
+        return true;
     try {
-        const auto image = card_print::preview(*document_, index);
-        QByteArray bytes;
-        QBuffer buffer(&bytes);
-        buffer.open(QIODevice::WriteOnly);
-        if (!image.save(&buffer, "PNG"))
-            throw std::runtime_error("preview encoding failed");
-        preview_ = "data:image/png;base64," + QString::fromLatin1(bytes.toBase64());
+        if (const auto* cached = preview_cache_.object(index)) {
+            preview_ = *cached;
+        } else {
+            const auto image = card_print::preview(*document_, index);
+            QByteArray bytes;
+            QBuffer buffer(&bytes);
+            buffer.open(QIODevice::WriteOnly);
+            if (!image.save(&buffer, "PNG"))
+                throw std::runtime_error("preview encoding failed");
+            preview_ = "data:image/png;base64," + QString::fromLatin1(bytes.toBase64());
+            const auto cost = preview_.size() * qsizetype(sizeof(QChar));
+            // Oversize pages remain displayable but do not evict the bounded working set.
+            if (cost <= preview_cache_.maxCost())
+                preview_cache_.insert(index, new QString(preview_), cost);
+        }
         page_index_ = index;
         emit previewChanged();
         return true;

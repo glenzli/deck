@@ -4,8 +4,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use shape_core::ShapeProject;
 use shape_domain::{
-    ArtifactKind, CARD_KIT_DATA_TYPE, CARD_KIT_OPERATOR_TYPE, CardKitRequest, ContentDigest,
-    MaterialEditConfiguration, WorkingInput,
+    ArtifactId, ArtifactKind, CARD_KIT_DATA_TYPE, CARD_KIT_OPERATOR_TYPE, CardKitRequest,
+    ContentDigest, MaterialEditConfiguration, WorkingInput,
 };
 use std::path::Path;
 
@@ -145,16 +145,59 @@ pub fn card_action(path: &Path, request: &Path) -> Result<Value> {
 struct ImportRaster {
     name: String,
     path: std::path::PathBuf,
+    target: Option<ArtworkTarget>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArtworkTarget {
+    artifact_id: ArtifactId,
+    draft_digest: String,
+    card_id: String,
 }
 pub fn import_raster(path: &Path, request: &Path) -> Result<Value> {
     let request: ImportRaster = serde_json::from_slice(&crate::files::read(request, 64 * 1024)?)?;
     let bytes = crate::files::read(&request.path, 128 * 1024 * 1024)?;
     require_card_project(path)?;
     let mut project = ShapeProject::open(path)?;
+    if let Some(target) = request.target {
+        let draft = project.checked_card_kit_draft(target.artifact_id, &target.draft_digest)?;
+        if !draft
+            .composition
+            .cards
+            .iter()
+            .any(|card| card.id == target.card_id)
+        {
+            return Err(fail(
+                "card_target",
+                "the target card is absent from the saved draft",
+            ));
+        }
+    }
     let revision = project.import_raster_bytes(bytes, request.name)?;
     Ok(
         json!({"source":WorkingInput{artifact_id:revision.artifact_id,revision_id:revision.id},"revision":revision}),
     )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArtworkPreview {
+    artifact_id: ArtifactId,
+    draft_digest: String,
+    card_id: String,
+    png: std::path::PathBuf,
+}
+
+pub fn preview_artwork(path: &Path, request: &Path) -> Result<Value> {
+    let request: ArtworkPreview = serde_json::from_slice(&crate::files::read(request, 64 * 1024)?)?;
+    require_card_project(path)?;
+    Ok(ShapeProject::open(path)?.preview_card_artwork(
+        request.artifact_id,
+        &request.draft_digest,
+        &request.card_id,
+        &crate::files::read(&request.png, 20 * 1024 * 1024)?,
+    )?)
 }
 
 fn input_versions(
@@ -171,7 +214,8 @@ fn input_versions(
             Some(_) => "changed",
         };
         let artwork = composition.uses_artwork(source);
-        let text = composition.cards.iter().any(|c|c.text_material == Some(source));
+        let text = composition.cards.iter().any(|c|c.text_material == Some(source))
+            || composition.front_template.as_ref().is_some_and(|template| template.source == source);
         let expected_kind = match (artwork,text) {
             (true,false) => Some(ArtifactKind::ImageRaster),
             (false,true) => Some(ArtifactKind::TextDocument),

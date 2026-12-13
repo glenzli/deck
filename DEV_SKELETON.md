@@ -23,6 +23,14 @@ own implementation facts. This initial repository is under active development.
 - The pinned CardKit domain/core owners, adapted under `third_party/shape-domain` and
   `third_party/shape-core`, own card data, recoverable drafts, preview, accepted versions and
   card-face/print geometry. The reused Qt print owner paints both preview and PDF.
+- The CardKit template owner validates passive SVGs, binds card fields and named palettes, and
+  supplies the same SVG face to preview and print. A kit pins one exact template revision with its
+  per-card artwork. Deck CLI stages portable source folders through the existing project publisher.
+  The document controller calls that service and the workspace edits the same saved draft.
+- The Codex artwork controller owns a single local App Server task, validated temporary
+  images and the explicit apply action. The CLI previews one candidate through the existing
+  CardKit renderer at the captured draft digest. Deck imports the chosen PNG through its
+  normal material intake and uses CardKit's saved-draft check for the change to the card.
 - Explicit integration adapters exchange selected material snapshots and receipts with Shape and
   Shadow. A connection must not become a second writable owner of either application's project.
 - CLI/AI actions use the same card services as the desktop. Actual PDF export must consume the

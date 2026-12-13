@@ -138,7 +138,10 @@ impl ShapeProject {
         projection(&graph)
     }
 
-    pub(super) fn checked_card_kit_draft(
+    /// Reads an existing draft at the supplied digest without starting a new one.
+    /// # Errors
+    /// Rejects missing drafts and stale draft or accepted revision identities.
+    pub fn checked_card_kit_draft(
         &self,
         artifact_id: ArtifactId,
         digest: &str,

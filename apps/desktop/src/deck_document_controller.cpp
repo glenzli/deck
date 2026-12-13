@@ -4,11 +4,22 @@
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QtConcurrentRun>
 #include <stdexcept>
+
+namespace {
+struct TemplateImport {
+    QString project;
+    QString kit;
+    QString error;
+};
+} // namespace
 DeckDocumentController::DeckDocumentController(
     DesktopBackend& backend,
     const DeckCliClient& cli,
@@ -26,6 +37,11 @@ bool DeckDocumentController::fail(const QString& message, const std::exception& 
 QStringList DeckDocumentController::recentProjects() const {
     return settings_.value("deck/recent_projects").toStringList();
 }
+QUrl DeckDocumentController::defaultProjectFolder() const {
+    const auto home = QDir::home();
+    return QUrl::fromLocalFile(home.exists("Deck") && QFileInfo(home.filePath("Deck")).isDir()
+        ? home.filePath("Deck") : home.absolutePath());
+}
 void DeckDocumentController::remember() {
     auto projects = recentProjects();
     projects.removeAll(backend_.bundlePath());
@@ -35,13 +51,13 @@ void DeckDocumentController::remember() {
     settings_.setValue("deck/recent_projects", projects);
     emit recentProjectsChanged();
 }
-bool DeckDocumentController::createProject(const QUrl& parent, const QString& name) {
+QString DeckDocumentController::newProjectPath(const QUrl& parent, const QString& name) {
     const auto label = name.trimmed();
     if (!parent.isLocalFile() || !QFileInfo(parent.toLocalFile()).isDir() || label.isEmpty()
         || label.contains('/') || label.contains('\\') || label == "." || label == "..") {
         error_ = QString::fromUtf8(QT_TR_NOOP("Choose a local folder and enter a project name."));
         emit statusChanged();
-        return false;
+        return {};
     }
     const auto path = QDir(parent.toLocalFile()).filePath(label + ".deck");
     if (QFileInfo::exists(path)) {
@@ -49,13 +65,23 @@ bool DeckDocumentController::createProject(const QUrl& parent, const QString& na
             QT_TR_NOOP("A project with this name already exists. Choose another name.")
         );
         emit statusChanged();
-        return false;
+        return {};
     }
+    return path;
+}
+bool DeckDocumentController::createProject(const QUrl& parent, const QString& name) {
+    if (importing_template_)
+        return false;
+    const auto path = newProjectPath(parent, name);
+    if (path.isEmpty())
+        return false;
     try {
         // An empty card project has no audio graphs to initialize. Existing projects use the strict
         // guard below.
-        auto created =
-            shape::desktop::create_desktop_project(path.toStdString(), label.toStdString());
+        auto created = shape::desktop::create_desktop_project(
+            path.toStdString(),
+            name.trimmed().toStdString()
+        );
         Q_UNUSED(created);
         if (!backend_.openProject(QUrl::fromLocalFile(path)))
             throw std::runtime_error("new project could not be opened");
@@ -72,7 +98,117 @@ bool DeckDocumentController::createProject(const QUrl& parent, const QString& na
         );
     }
 }
+bool DeckDocumentController::importTemplate(
+    const QUrl& source,
+    const QUrl& parent,
+    const QString& name
+) {
+    if (importing_template_)
+        return false;
+    clearError();
+    if (!source.isLocalFile())
+        return false;
+    const auto path = newProjectPath(parent, name);
+    if (path.isEmpty())
+        return false;
+    importing_template_ = true;
+    emit statusChanged();
+    const auto origin = backend_.projectId();
+    auto* watcher = new QFutureWatcher<TemplateImport>(this);
+    connect(watcher, &QFutureWatcher<TemplateImport>::finished, this, [this, watcher, origin] {
+        const auto result = watcher->result();
+        watcher->deleteLater();
+        importing_template_ = false;
+        if (!result.error.isEmpty()) {
+            error_ = QString::fromUtf8(QT_TR_NOOP("Could not import the template project."));
+            template_error_detail_ = result.error;
+            emit statusChanged();
+        } else if (origin != backend_.projectId()) {
+            error_ = QString::fromUtf8(
+                QT_TR_NOOP("The template project was saved. Open it from its folder.")
+            );
+            template_error_detail_ = result.project;
+            emit statusChanged();
+        } else if (openProject(QUrl::fromLocalFile(result.project))) {
+            emit templateImported(result.kit);
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([cli = cli_, path, source, name] {
+        try {
+            const auto result = cli.run(
+                {"import-template", path, source.toLocalFile(), "--name", name.trimmed()},
+                120000
+            );
+            const auto imported = result["project"].toString();
+            const auto kit = result["draft"].toObject()["artifact_id"].toString();
+            if (imported.isEmpty() || kit.isEmpty())
+                throw std::runtime_error("import did not name its saved project and draft");
+            return TemplateImport{imported, kit, {}};
+        } catch (const std::exception& error) {
+            return TemplateImport{{}, {}, QString::fromUtf8(error.what())};
+        }
+    }));
+    return true;
+}
+bool DeckDocumentController::replaceTemplate(
+    const QUrl& source,
+    const QString& kit,
+    const QString& digest
+) {
+    return templateDraftCommand(
+        "replace-template",
+        source,
+        kit,
+        digest,
+        "template",
+        QT_TR_NOOP("Could not replace the shared SVG frame.")
+    );
+}
+bool DeckDocumentController::exportTemplate(
+    const QUrl& destination,
+    const QString& kit,
+    const QString& digest
+) {
+    return templateDraftCommand(
+        "export-template",
+        destination,
+        kit,
+        digest,
+        "destination",
+        QT_TR_NOOP("Could not export the template sources.")
+    );
+}
+bool DeckDocumentController::templateDraftCommand(
+    const QString& command,
+    const QUrl& file,
+    const QString& kit,
+    const QString& digest,
+    const char* fileKey,
+    const char* failure
+) {
+    if (!backend_.projectOpen() || importing_template_ || !file.isLocalFile() || kit.isEmpty()
+        || digest.isEmpty())
+        return false;
+    clearError();
+    try {
+        QTemporaryDir temporary;
+        if (!temporary.isValid())
+            throw std::runtime_error("temporary request directory unavailable");
+        const auto request = temporary.filePath("request.json");
+        cli_.publishJson(
+            request,
+            {{"artifact_id", kit}, {"draft_digest", digest}, {fileKey, file.toLocalFile()}}
+        );
+        cli_.run({command, backend_.bundlePath(), request});
+        return true;
+    } catch (const std::exception& error) {
+        template_error_detail_ = QString::fromUtf8(error.what());
+        return fail(QString::fromUtf8(failure), error);
+    }
+}
 bool DeckDocumentController::openProject(const QUrl& path) {
+    if (importing_template_)
+        return false;
     try {
         if (!path.isLocalFile())
             throw std::runtime_error("local project required");

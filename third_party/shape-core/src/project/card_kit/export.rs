@@ -136,14 +136,15 @@ fn write_package(
         escape(&request.name)
     );
     for (i, card) in request.cards.iter().enumerate() {
-        let rendered = render_card(request, card, materials);
+        let rendered = render_card(request, card, materials)?;
         if rendered.overflow {
             return Err(invalid("card layout changed during export"));
         }
         let path = format!("cards/{:03}.svg", i + 1);
         archive.start_file(&path, options)?;
         archive.write_all(rendered.svg.as_bytes())?;
-        write!(html, r#"<figure><img src="{}" alt="{}"><figcaption>{} · {} copies · {}</figcaption></figure>"#,path,escape(&card.title),escape(&card.title),card.quantity,escape(&card.id)).expect("String writes are infallible");
+        let title = escape(request.card_title(card));
+        write!(html, r#"<figure><img src="{path}" alt="{title}"><figcaption>{title} · {} copies · {}</figcaption></figure>"#,card.quantity,escape(&card.id)).expect("String writes are infallible");
     }
     html.push_str("</main></html>");
     archive.start_file("index.html", options)?;

@@ -6,6 +6,7 @@ mod material_return;
 mod pdf;
 mod print;
 mod project;
+mod template_project;
 mod transfer;
 
 use serde_json::{Value, json};
@@ -84,6 +85,19 @@ fn run() -> Result<Value> {
         Some("create") if extra.is_empty() => project::create(&project, &request),
         Some("card-kit") if extra.is_empty() => project::card_action(&project, &request),
         Some("import-raster") if extra.is_empty() => project::import_raster(&project, &request),
+        Some("preview-artwork") if extra.is_empty() => project::preview_artwork(&project, &request),
+        Some("import-template") => {
+            let name = match extra.as_slice() {
+                [] => None,
+                [flag, name] if flag == "--name" => Some(name.to_str().ok_or_else(usage)?),
+                _ => return Err(usage()),
+            };
+            template_project::import(&project, &request, name)
+        }
+        Some("replace-template") if extra.is_empty() => {
+            template_project::replace(&project, &request)
+        }
+        Some("export-template") if extra.is_empty() => template_project::export(&project, &request),
         Some("import-material-return") if extra.is_empty() => {
             material_return::import(&project, &request)
         }
@@ -111,6 +125,6 @@ fn run() -> Result<Value> {
 fn usage() -> Box<dyn Error> {
     fail(
         "usage",
-        "deck-cli capabilities | status <project> | hash-file <file> | create|card-kit|import-raster|import-material-return <project> <request.json> | import-transfer <new-project> <manifest.json> [--expected-blake3 HEX] | print-pdf <project> <request.json> [--desktop <deck-desktop>]",
+        "deck-cli capabilities | status <project> | hash-file <file> | create|card-kit|import-raster|preview-artwork|import-material-return|replace-template|export-template <project> <request.json> | import-template <new-project> <cards.json|frame.svg> [--name NAME] | import-transfer <new-project> <manifest.json> [--expected-blake3 HEX] | print-pdf <project> <request.json> [--desktop <deck-desktop>]",
     )
 }

@@ -36,8 +36,7 @@ int runPdfCommand(const DeckCliClient& cli, const QString& requestPath, const QS
         const auto bytes = QJsonDocument(action).toJson(QJsonDocument::Compact);
         if (planRequest.write(bytes) != bytes.size() || !planRequest.flush())
             throw std::runtime_error("temporary request write failed");
-        const auto result = cli.run({"card-kit", project, planRequest.fileName()});
-        const auto plan = result["print_plan"].toObject();
+        const auto plan = cli.printPlan(project, planRequest.fileName());
         if (plan["source"] != request["source"])
             throw std::runtime_error("print source mismatch");
         const auto document = card_print::prepare(plan);

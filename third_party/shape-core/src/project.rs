@@ -6,6 +6,7 @@ pub use card_kit::{
     CARD_BACK_RESOURCE_ID, CardKitAction, CardKitCandidate, CardKitDraft, CardKitError,
     CardKitExport, CardPrintCutLineStyle, CardPrintFlipEdge, CardPrintOptions, CardPrintPaper,
     CardPrintPlan, CardPrintRequestOptions, CardPrintSide, CardPrintSides, CardPrintSidesOptions,
+    CardTemplateSvg,
 };
 mod material_edit;
 mod picture_book;

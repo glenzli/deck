@@ -86,10 +86,15 @@ pub(super) fn resolve(
     materials: &[Material],
     use_card_override: bool,
 ) -> ResolvedLayout {
-    let Some(root) = &request.layout else {
+    let Some(root) = request
+        .layout
+        .as_ref()
+        .filter(|_| request.front_template.is_none())
+    else {
+        let legacy = request.front_template.is_none();
         return ResolvedLayout {
             mode: CardLayoutMode::Classic,
-            legacy: true,
+            legacy,
             image_fit: CardImageFit::Contain,
             background_color: "#f7f2e8".into(),
             text_color: "#2c2721".into(),
@@ -97,8 +102,8 @@ pub(super) fn resolve(
             padding_percent: 0,
             text_align: CardTextAlign::Left,
             text_scale_percent: 100,
-            canvas_width: 750,
-            canvas_height: 1050,
+            canvas_width: if legacy { 750 } else { request.canvas_width },
+            canvas_height: if legacy { 1050 } else { request.canvas_height },
             image_position: CardImagePosition::Auto,
             image_share_percent: 56,
             text_vertical_align: CardTextVerticalAlign::Auto,
@@ -228,33 +233,35 @@ pub(super) fn missing(
 
 /// Whether this face embeds artwork. Authoring pins hidden by a mode remain in its document.
 pub(super) fn shows_artwork(request: &CardKitRequest, card: &CardKitCard) -> bool {
-    request.layout.as_ref().is_none_or(|root| {
-        let config = root.with_overrides(card.layout.as_ref());
-        match config.mode {
-            Some(CardLayoutMode::Text) => false,
-            Some(CardLayoutMode::Blocks) => config.blocks.as_ref().is_some_and(|blocks| {
-                blocks
-                    .iter()
-                    .any(|block| block.field == CardBlockField::Artwork)
-            }),
-            _ => true,
-        }
-    })
+    request.front_template.is_some()
+        || request.layout.as_ref().is_none_or(|root| {
+            let config = root.with_overrides(card.layout.as_ref());
+            match config.mode {
+                Some(CardLayoutMode::Text) => false,
+                Some(CardLayoutMode::Blocks) => config.blocks.as_ref().is_some_and(|blocks| {
+                    blocks
+                        .iter()
+                        .any(|block| block.field == CardBlockField::Artwork)
+                }),
+                _ => true,
+            }
+        })
 }
 
 pub(super) fn shows_rules_material(request: &CardKitRequest, card: &CardKitCard) -> bool {
-    request.layout.as_ref().is_none_or(|root| {
-        let config = root.with_overrides(card.layout.as_ref());
-        match config.mode {
-            Some(CardLayoutMode::Image) => false,
-            Some(CardLayoutMode::Blocks) => config.blocks.as_ref().is_some_and(|blocks| {
-                blocks
-                    .iter()
-                    .any(|block| block.field == CardBlockField::Rules)
-            }),
-            _ => true,
-        }
-    })
+    request.front_template.is_none()
+        && request.layout.as_ref().is_none_or(|root| {
+            let config = root.with_overrides(card.layout.as_ref());
+            match config.mode {
+                Some(CardLayoutMode::Image) => false,
+                Some(CardLayoutMode::Blocks) => config.blocks.as_ref().is_some_and(|blocks| {
+                    blocks
+                        .iter()
+                        .any(|block| block.field == CardBlockField::Rules)
+                }),
+                _ => true,
+            }
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -627,6 +634,46 @@ fn render_image(svg: &mut String, area: Rect, material: &Material, fit: CardImag
     render_image_primitive(svg, area, material, fit, "art", None);
 }
 
+pub(super) fn template_crop_limited(
+    [x, y, width, height]: [f64; 4],
+    material: &Material,
+    fit: CardImageFit,
+) -> bool {
+    let fitted = fitted_image(
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        },
+        material
+            .image_dimensions
+            .expect("validated artwork dimensions"),
+        fit,
+    );
+    fit == CardImageFit::Cover && (fitted.width > MAX_COVER_AXIS || fitted.height > MAX_COVER_AXIS)
+}
+
+pub(super) fn render_template_artwork(
+    svg: &mut String,
+    [x, y, width, height]: [f64; 4],
+    material: &Material,
+    fit: CardImageFit,
+    namespace: &str,
+) {
+    let area = Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    if template_crop_limited([x, y, width, height], material, fit) {
+        render_placeholder_named(svg, area, namespace);
+    } else {
+        render_image_primitive(svg, area, material, fit, namespace, None);
+    }
+}
+
 fn render_image_primitive(
     svg: &mut String,
     area: Rect,
@@ -662,7 +709,7 @@ fn render_image_primitive(
         // Keep a local zero-origin viewBox: Qt's symbol transform does not apply viewBox x/y.
         let local_x = (area.width - width) / 2.0;
         let local_y = (area.height - height) / 2.0;
-        write!(svg, r##"<defs><symbol id="art-viewport" x="0" y="0" width="{:.3}" height="{:.3}" viewBox="0 0 {:.3} {:.3}" overflow="hidden"><image x="{local_x:.3}" y="{local_y:.3}" width="{width:.3}" height="{height:.3}" xlink:href="data:image/png;base64,{}"/></symbol></defs><use x="{:.3}" y="{:.3}" width="{:.3}" height="{:.3}" xlink:href="#art-viewport"/>"##, area.width, area.height, area.width, area.height, STANDARD.encode(&material.bytes), area.x, area.y, area.width, area.height).expect("String writes are infallible");
+        write!(svg, r##"<defs><symbol id="{namespace}-viewport" x="0" y="0" width="{:.3}" height="{:.3}" viewBox="0 0 {:.3} {:.3}" overflow="hidden"><image x="{local_x:.3}" y="{local_y:.3}" width="{width:.3}" height="{height:.3}" xlink:href="data:image/png;base64,{}"/></symbol></defs><use x="{:.3}" y="{:.3}" width="{:.3}" height="{:.3}" xlink:href="#{namespace}-viewport"/>"##, area.width, area.height, area.width, area.height, STANDARD.encode(&material.bytes), area.x, area.y, area.width, area.height).expect("String writes are infallible");
     } else {
         // The explicit rectangle already fits the area and preserves aspect ratio in Qt.
         write!(svg, r#"<defs><clipPath id="art"><rect x="{:.3}" y="{:.3}" width="{:.3}" height="{:.3}"/></clipPath></defs><image x="{x:.3}" y="{y:.3}" width="{width:.3}" height="{height:.3}" clip-path="url(#art)" xlink:href="data:image/png;base64,{}"/>"#, area.x, area.y, area.width, area.height, STANDARD.encode(&material.bytes)).expect("String writes are infallible");

@@ -265,6 +265,8 @@ QImage preview(const Document& document, int index) {
     );
     if (image.isNull())
         throw std::runtime_error("print preview allocation failed");
+    // Fractional paper dimensions can leave partially painted pixels at the rounded raster edge.
+    image.fill(Qt::white);
     QPainter painter(&image);
     painter.scale(scale, scale);
     SheetPainter(document).paint(painter, index);

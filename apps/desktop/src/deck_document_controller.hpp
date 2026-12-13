@@ -13,6 +13,9 @@ class DeckDocumentController final : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY statusChanged)
     Q_PROPERTY(QString shapeExecutable READ shapeExecutable NOTIFY statusChanged)
     Q_PROPERTY(QStringList recentProjects READ recentProjects NOTIFY recentProjectsChanged)
+    Q_PROPERTY(QUrl defaultProjectFolder READ defaultProjectFolder CONSTANT)
+    Q_PROPERTY(bool importingTemplate READ importingTemplate NOTIFY statusChanged)
+    Q_PROPERTY(QString templateErrorDetail READ templateErrorDetail NOTIFY statusChanged)
   public:
     DeckDocumentController(
         DesktopBackend&,
@@ -25,15 +28,27 @@ class DeckDocumentController final : public QObject {
     }
     QString shapeExecutable() const;
     QStringList recentProjects() const;
+    QUrl defaultProjectFolder() const;
+    bool importingTemplate() const {
+        return importing_template_;
+    }
+    QString templateErrorDetail() const {
+        return template_error_detail_;
+    }
     Q_INVOKABLE bool createProject(const QUrl& parent, const QString& name);
+    Q_INVOKABLE bool importTemplate(const QUrl& source, const QUrl& parent, const QString& name);
+    Q_INVOKABLE bool replaceTemplate(const QUrl& source, const QString& kit, const QString& digest);
+    Q_INVOKABLE bool
+    exportTemplate(const QUrl& destination, const QString& kit, const QString& digest);
     Q_INVOKABLE bool openProject(const QUrl& path);
     Q_INVOKABLE bool openLocalProject(const QString& path) {
         return openProject(QUrl::fromLocalFile(path));
     }
     Q_INVOKABLE void clearError() {
-        if (error_.isEmpty())
+        if (error_.isEmpty() && template_error_detail_.isEmpty())
             return;
         error_.clear();
+        template_error_detail_.clear();
         emit statusChanged();
     }
     Q_INVOKABLE bool openShape();
@@ -45,12 +60,24 @@ class DeckDocumentController final : public QObject {
   signals:
     void statusChanged();
     void recentProjectsChanged();
+    void templateImported(const QString& kit);
 
   private:
     bool fail(const QString& userMessage, const std::exception& error);
+    QString newProjectPath(const QUrl& parent, const QString& name);
+    bool templateDraftCommand(
+        const QString& command,
+        const QUrl& file,
+        const QString& kit,
+        const QString& digest,
+        const char* fileKey,
+        const char* failure
+    );
     void remember();
     DesktopBackend& backend_;
     const DeckCliClient& cli_;
     QSettings settings_;
     QString error_;
+    QString template_error_detail_;
+    bool importing_template_ = false;
 };

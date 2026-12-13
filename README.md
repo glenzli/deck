@@ -35,8 +35,8 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 ### 从制作到打印
 
-1. **新建或打开 `.deck` 项目。** 在“添加卡片”中选择空白卡片、现有图片或文字清单。草稿自动保存。
-2. **编辑“内容”和“版式”。** 中间查看卡面，右侧修改文字、图片、张数和布局。
+1. **新建或打开 `.deck` 项目。** 首页可以从空白、图片、文字清单或 SVG 模板开始，也可以打开最近项目。草稿自动保存。
+2. **编辑“内容”和“版式”。** 左侧支持按名称和编号查找卡片，“检查卡片”会定位待处理项。中间查看卡面，右侧修改文字、图片、张数和布局。
    可以设置整组默认版式，也可以单独调整某张卡。
 3. **点击标题栏的打印图标。** Deck 检查并采用当前版本后打开拼版预览；已采用的版本直接进入预览。
    选择排版、导出 PDF，再按 **100%／原始尺寸**打印。
@@ -47,6 +47,9 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 ### 卡面设计
 
+- **SVG 模板卡组**共用一张外框。每张卡可以填写自己的名字和技能、选择配色并绑定立绘。
+  在项目菜单选择“从模板创建…”，从 SVG 开始，或用同一文件夹内的 cards.json 和素材批量创建。
+  可以导回可编辑的源文件夹，也可以沿用打印拼版导出 PDF。[源文件格式](docs/AI.md#svg-template-projects)
 - 支持纯文字、完整卡面图片、图文组合；游戏卡字段按需展开。
 - 提供 **12 种可视预设**，包括重点卡、学习笔记、引语、图片、照片、说明、边框卡、
   图片位于文字上方或下方、左右图文并排，以及游戏卡。
@@ -87,11 +90,13 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 未打开项目时也能在标题栏切换；偏好会保存，新配置默认使用浅色。
 常用工具采用尺寸统一的矢量图标，附悬停提示和辅助功能名称；项目名与卡片集名保持同一行。
 
-“**用 AI 创作**”通过 [Infer Runtime](https://github.com/glenzli/infer-runtime)
+“**用 Infer 起草…**”通过 [Infer Runtime](https://github.com/glenzli/infer-runtime)
 将简短描述生成 **1–16 张卡片的文字建议**。请先在设置中连接 Deck 自己的访问凭据。
 请求仅使用本地文字模型，不回退到云端，费用上限为零。检查建议后，再明确添加到当前草稿。
 建议不会覆盖已有卡片或自动采用版本；目标项目或草稿变化后需要重新生成。
 基础制卡和打印不依赖 AI。
+
+在“**内容 → 用 Codex 生成…**”里，可编辑单卡的立绘描述并附参考图。生成后对照当前卡面与卡框里的候选图，确认后用于本卡草稿。Deck 通过本机 Codex App Server 连接已登录的账号，生成可能使用图片额度。[Codex 立绘流程](docs/AI.md#codex-artwork-in-deck)
 
 ### 可选应用协作
 
@@ -160,9 +165,10 @@ The pictured **FORM** set uses three AI-generated artworks imported as finished 
 
 ### From a card to a printed sheet
 
-1. **Create or open a `.deck` project.** Use **Add cards** to start with a blank card, existing images
-   or a text list. Drafts save automatically.
-2. **Edit Content and Layout.** The card stays in the center; the inspector holds text, images,
+1. **Create or open a `.deck` project.** The start page opens recent projects or starts a set from
+   a blank card, images, a text list or an SVG template. Drafts save automatically.
+2. **Edit Content and Layout.** Search by card name or number and use **Check cards** to find
+   cards that need attention. The card stays in the center. The inspector holds text, images,
    copies and layout. Set defaults for the whole set or override individual cards.
 3. **Choose the printer icon in the title bar.** Deck checks and accepts the current version,
    then opens the sheet preview. If that version is already accepted, it opens directly.
@@ -174,6 +180,9 @@ shortcuts are available. On macOS, drag the Deck label or empty title-bar space 
 
 ### Card design
 
+- Use **Create from template…** for a card set with a shared SVG frame and per-card colors, text and
+  artwork. Start from an SVG or batch-import a source folder using its cards.json. Export the
+  editable sources or print the set with the existing sheet layout. [Source format](docs/AI.md#svg-template-projects)
 - Text-only cards, complete card images, and combined image/text cards; game fields are optional.
 - Twelve visual presets covering focus cards, study notes, quotes, pictures, photos, captions,
   framed cards, picture/text arrangements above, below or beside each other, and game cards.
@@ -219,11 +228,16 @@ The neutral black, white and grey interface supports **English / Simplified Chin
 Preferences persist; new profiles start in light mode. Common tools use consistently sized
 vector icons with tooltips and accessible names; the project and card-set heading stays on one line.
 
-**Create with AI** uses [Infer Runtime](https://github.com/glenzli/infer-runtime) to turn a brief
+**Draft with Infer…** uses [Infer Runtime](https://github.com/glenzli/infer-runtime) to turn a brief
 into **1–16 card-text suggestions**. Connect Deck's own access in Settings. Requests use local-only
 text generation, no cloud fallback and a zero-cost ceiling. Review the results and explicitly
 add them to the current draft. Suggestions do not replace cards or accept a version; changes to
 the target project or draft require a new generation. Basic editing and printing work without AI.
+
+Choose **Content → Codex…** to generate a card illustration from an editable prompt and optional
+reference. Compare the candidate inside the frame before using it in the draft. Deck connects
+through the installed Codex App Server. Generation uses the existing Codex sign-in and may use
+image quota. [Codex artwork workflow](docs/AI.md#codex-artwork-in-deck)
 
 ### Optional application connections
 

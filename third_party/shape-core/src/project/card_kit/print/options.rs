@@ -174,7 +174,7 @@ fn rounded(value: f64) -> f64 {
 }
 
 pub(super) fn canvas(request: &CardKitRequest) -> (f64, f64) {
-    if request.layout.is_none() {
+    if request.layout.is_none() && request.front_template.is_none() {
         (750.0, 1050.0)
     } else {
         (

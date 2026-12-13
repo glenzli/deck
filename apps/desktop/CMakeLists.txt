@@ -55,6 +55,8 @@ qt_add_executable(deck-desktop
     src/external_image_task_controller.cpp src/external_image_task_controller.hpp
     src/pdf_command.cpp src/pdf_command.hpp src/process_liveness.cpp src/process_liveness.hpp
     src/card_print_export.cpp src/card_print_export.hpp
+    src/card_thumbnail_controller.cpp src/card_thumbnail_controller.hpp
+    src/codex_artwork_controller.cpp src/codex_artwork_controller.hpp
     tests/deck_native_smoke.cpp tests/deck_native_smoke.hpp
     tests/card_draft_assistant_smoke.cpp tests/card_draft_assistant_smoke.hpp
     tests/card_layout_preset_store_smoke.cpp tests/card_layout_preset_store_smoke.hpp
@@ -82,7 +84,8 @@ qt_add_qml_module(deck-desktop URI Shape.Desktop VERSION 1.0
         qml/components/ShapeMenu.qml qml/components/ShapeMenuItem.qml qml/components/ShapeMenuSeparator.qml
         qml/components/CardLayoutPresets.qml qml/components/CardSheetPresets.qml
         qml/components/CardPresetSaveDialog.qml qml/components/CardLayoutBatchDialog.qml
-        qml/components/CardBackEditor.qml
+        qml/components/CardBackEditor.qml qml/components/CardTemplateFields.qml
+        qml/components/CodexArtworkDialog.qml
         qml/components/CardBlockEditor.qml qml/components/CardBlockOverlay.qml
     RESOURCES ${icons})
 # Keep runtime/window branding and the macOS bundle on the same approved artwork.

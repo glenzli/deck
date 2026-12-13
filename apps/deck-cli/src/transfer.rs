@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use shape_core::ShapeProject;
 use shape_domain::{
-    ArtifactContentContract, ArtifactId, CardKitRequest, ContentDigest, ContentRef, ProjectId,
-    RevisionId, WorkingInput,
+    ArtifactContentContract, ArtifactId, CARD_TEMPLATE_MAX_BYTES, CardKitRequest, ContentDigest,
+    ContentRef, ProjectId, RevisionId, WorkingInput,
 };
 use std::{collections::BTreeSet, fs, path::Path};
 
@@ -73,11 +73,17 @@ impl Manifest {
         let mut paths = BTreeSet::new();
         for material in &self.materials {
             let is_image = self.composition.uses_artwork(material.source);
-            let is_text = self
+            let is_template = self
                 .composition
-                .cards
-                .iter()
-                .any(|c| c.text_material == Some(material.source));
+                .front_template
+                .as_ref()
+                .is_some_and(|template| template.source == material.source);
+            let is_text = is_template
+                || self
+                    .composition
+                    .cards
+                    .iter()
+                    .any(|c| c.text_material == Some(material.source));
             if is_image == is_text
                 || !paths.insert(&material.relative_path)
                 || material.relative_path.len() > 240
@@ -87,11 +93,17 @@ impl Manifest {
                     "material role and relative file path must be unambiguous",
                 ));
             }
-            let limit = if is_image { 20 * 1024 * 1024 } else { 8192 };
+            let limit = if is_template {
+                CARD_TEMPLATE_MAX_BYTES
+            } else if is_image {
+                20 * 1024 * 1024
+            } else {
+                8192
+            };
             if material.content.byte_length == 0 || material.content.byte_length > limit {
                 return Err(fail(
                     "transfer_budget",
-                    "material exceeds its image (20 MiB) or text (8 KiB) limit",
+                    "material exceeds its PNG, rules text, or SVG template limit",
                 ));
             }
             if is_image {
@@ -225,6 +237,11 @@ fn populate(stage: &Path, manifest: &Manifest, path: &Path, digest: &str) -> Res
         }
         if let Some(back) = &mut composition.back {
             back.replace_artwork(material.source, local);
+        }
+        if let Some(template) = &mut composition.front_template
+            && template.source == material.source
+        {
+            template.source = local;
         }
         mappings.push(json!({"source":material.source,"source_content":material.content,"source_contract":material.contract,
             "local_source":local,"local_content":revision.content,"local_contract":revision.content_contract}));

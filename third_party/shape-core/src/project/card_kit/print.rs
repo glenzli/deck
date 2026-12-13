@@ -20,7 +20,8 @@ use super::{
 const MAX_COPIES: usize = 4096;
 const MAX_PAGES: usize = 256;
 const MAX_SLOTS_PER_PAGE: usize = 512;
-const MAX_ARTWORK_BYTES: u64 = 32 * 1024 * 1024;
+// Leave room for base64 and SVG markup within Deck's 128 MiB print response.
+const MAX_ARTWORK_BYTES: u64 = 80 * 1024 * 1024;
 const MAX_ARTWORK_PIXELS: u64 = 128 * 1024 * 1024;
 
 pub(super) fn print_invalid(code: &'static str, message: &'static str) -> CardKitError {
@@ -54,7 +55,7 @@ impl ArtworkBudget {
         if self.bytes > MAX_ARTWORK_BYTES {
             return Err(print_invalid(
                 "card_print.artwork_bytes",
-                "print SVG artwork exceeds 32 MiB across unique cards; use smaller accepted artwork or split the kit",
+                "print SVG artwork exceeds 80 MiB across unique cards; use smaller accepted artwork or split the kit",
             ));
         }
         if self.pixels > MAX_ARTWORK_PIXELS {
@@ -449,7 +450,7 @@ impl ShapeProject {
             .map(|card| {
                 Ok(CardPrintCard {
                     id: card.id.clone(),
-                    title: card.title.clone(),
+                    title: request.card_title(card).to_owned(),
                     svg: render_print_card(&request, card, &materials, content_scale)?.svg,
                 })
             })

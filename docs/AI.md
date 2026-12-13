@@ -126,6 +126,92 @@ Accept returns `result.source = {artifact_id, revision_id}` and a rebased draft.
 draft digest for subsequent edits. Old accepted revisions and their pinned inputs remain immutable.
 An accepted checklist is still not necessarily export-ready.
 
+## Codex artwork in Deck
+
+Open **Content → Codex…** on a card with an artwork layout. Review or edit the prompt and
+optionally choose a PNG or JPEG reference before generating. Deck starts a temporary conversation
+with the installed Codex CLI through App Server on standard input and output. The request sends
+the displayed prompt and the selected reference. Deck uses the existing Codex sign-in and
+selects an image-capable model from that account's model catalog.
+Generation may use image quota. Choose a CLI executable under **Settings → Artwork · Codex**
+if Deck cannot find it automatically.
+
+The prompt includes the template's display title, stage and actual SVG image-window ratio where
+available. Early-stage subjects get more room around their silhouette. The review compares the
+current card to the candidate in the same layout and can show the uncropped illustration.
+**Use in this draft** imports the chosen image and changes the artwork binding on the original card.
+The accepted kit revision remains available for printing until you accept another version.
+
+`preview-artwork <project.deck> <request.json>` is the read-only step used for that comparison.
+It takes the exact kit `artifact_id`, saved `draft_digest`, stable `card_id`, and local `png` path.
+The result supplies `svg` and `crop_limited`. This operation creates neither project materials nor
+a review receipt. The PNG limit is 20 MiB and 4096 pixels per axis.
+
+## SVG template projects
+
+**Create from template…** opens a template SVG or the cards.json from a portable source folder.
+An SVG alone starts one card with its sample text. A manifest builds all of its cards in a new
+editable .deck project, keeping the shared SVG and each artwork revision inside the project.
+Use **Content** to edit the fields, bind artwork and create or choose a palette. Saving a palette
+with the same name updates every card that uses it. **Whole set** can replace the SVG with one
+that preserves the bound IDs and referenced source colors. **Export template sources…** writes the
+current draft as a new editable source folder. Printing uses the existing review and acceptance flow.
+
+This cards.json reads frame.svg from the same directory and the two illustrations from artwork/.
+
+```json
+{
+  "schema": "deck.template-project/1",
+  "name": "Trail companions",
+  "template": "frame.svg",
+  "style": "Clean ink lines and muted woodland colors",
+  "palettes": {
+    "Harbor": {"#FFA516": "#236CA8"},
+    "Forest": {"#FFA516": "#36784E"}
+  },
+  "cards": [
+    {
+      "id": "ripple", "palette": "Harbor", "artwork": "artwork/ripple.png",
+      "fields": {"number": "01", "name-cn": "水纹", "name-en": "RIPPLE", "attacks": "潮汐"}
+    },
+    {
+      "id": "moss", "palette": "Forest", "artwork": "artwork/moss.jpg", "quantity": 2,
+      "fields": {"number": "02", "name-cn": "山苔", "name-en": "MOSS", "attacks": "复苏"}
+    }
+  ]
+}
+```
+
+- The root uses the SVG namespace and a zero-origin viewBox with integral axes from 240 to 2400.
+  Use a single named image element with an empty link and numeric x, y, width and height. Centered
+  meet and slice fitting preserve the artwork ratio. Add `data-deck-placeholder="true"` to unnamed
+  artwork hints that should disappear when a card has an image.
+- Every named, plain-text `text` element becomes an editable slot by default. Its field value is
+  single-line text. Missing values are blank and the template controls positioning and font size.
+  Add optional `bindings` with `artwork`, ordered `text` IDs, and `title` to choose a subset and the
+  card-list display name. An omitted palette uses the template colors.
+- Palette keys are source hex colors in SVG fills, strokes, gradient stops, and color declarations.
+  A palette can replace one color or several. Local vector shapes, gradients and simple class or ID
+  styles are supported. SVG scripting, external assets and linked fonts are outside the format.
+- Artwork paths are relative to cards.json. PNG and JPEG inputs become accepted PNG artwork in Deck.
+  Source export includes the exact SVG, PNG materials, current text, palette assignments, copies and
+  any shared back. Missing artwork is a valid draft and blocks printing that front.
+- Optional `brief` and `style` preserve creative direction for the whole set when exporting and
+  reimporting. A card can also carry its own `art_prompt`.
+- Source paths stay within the folder and cannot traverse symbolic links. The existing CardKit
+  limits apply, including 64 records, 64 material pins and 128 MiB of template and artwork together.
+
+```sh
+deck-cli import-template /absolute/trail.deck /absolute/trail/cards.json
+deck-cli import-template /absolute/blank.deck /absolute/trail/frame.svg --name "Trail cards"
+```
+
+`replace-template` takes `artifact_id`, the current `draft_digest`, and `template` with the local SVG
+path. `export-template` takes the same draft identity and `destination` with a new folder path. Both
+use the existing .deck project as their first argument. Replacing a template preserves earlier
+accepted card versions. Source export preserves the draft, including pending changes and cards that
+are still missing an image. Use the same accepted source to export PDF or a ZIP of rendered faces.
+
 ## One shared card back
 
 The optional composition-level `back` applies to every card in that accepted kit version. Its two

@@ -14,6 +14,7 @@ ShapeDialog {
     required property var canAppend
     property int capacity: 0
     property bool canUseImageShape: false
+    property bool usesTemplate: false
     property bool useImageShape: true
     property var entries: []
     property string targetProject: ""
@@ -32,7 +33,7 @@ ShapeDialog {
     parent: Overlay.overlay; anchors.centerIn: parent
     width: parent ? Math.min(790, parent.width - 60) : 790
     height: parent ? Math.min(680, parent.height - 60) : 680
-    modal: true; title: qsTr("Add existing card images"); closePolicy: Popup.NoAutoClose
+    modal: true; title: usesTemplate ? qsTr("Add cards from artwork") : qsTr("Add existing card images"); closePolicy: Popup.NoAutoClose
     function chooseFiles() {
         if (running) return false
         targetProject = backend.projectId; targetPath = backend.bundlePath
@@ -106,7 +107,7 @@ ShapeDialog {
     FileDialog {
         id: files
         objectName: "cardImagesFileDialog"
-        title: qsTr("Choose complete card images")
+        title: root.usesTemplate ? qsTr("Choose artwork") : qsTr("Choose complete card images")
         fileMode: FileDialog.OpenFiles
         nameFilters: [qsTr("Images (*.png *.jpg *.jpeg)")]
         onAccepted: root.prepareFiles(selectedFiles)
@@ -115,7 +116,9 @@ ShapeDialog {
         spacing: 10
         Label {
             Layout.fillWidth: true
-            text: qsTr("Each image becomes one complete card with one copy, in the order shown below. Existing cards stay. Images are shown in full without cropping; file names are not printed on the cards.")
+            text: root.usesTemplate
+                ? qsTr("Each image creates a card in the shared frame and is fitted to its image area. Add names and other text in Content.")
+                : qsTr("Each image becomes one complete card with one copy, in the order shown below. Existing cards stay. Images are shown in full without cropping; file names are not printed on the cards.")
             wrapMode: Text.WordWrap; color: Theme.muted
         }
         ShapeCheckBox {

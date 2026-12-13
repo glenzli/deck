@@ -1,10 +1,15 @@
 //! Self-contained inert SVG previews; full content stays in the kit manifest and material files.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use shape_domain::{ArtifactKind, CardKitCard, CardKitRequest};
+use shape_domain::{
+    ArtifactId, ArtifactKind, CardKitCard, CardKitRequest, ContentDigest, ContentRef, RevisionId,
+    WorkingInput,
+};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::io::Cursor;
 
-use super::{CardKitError, Material, ShapeProject, invalid, layout};
+use super::{CardKitError, CardTemplateSvg, Material, ShapeProject, invalid, layout, template};
 
 pub(super) struct RenderedCard {
     pub svg: String,
@@ -12,6 +17,95 @@ pub(super) struct RenderedCard {
 }
 
 impl ShapeProject {
+    /// Renders a temporary PNG on one exact saved card without importing a material or reviewing a kit.
+    /// # Errors
+    /// Rejects stale draft digests, hidden artwork layouts and invalid or oversized PNGs.
+    pub fn preview_card_artwork(
+        &self,
+        kit: ArtifactId,
+        digest: &str,
+        card_id: &str,
+        png: &[u8],
+    ) -> Result<Value, CardKitError> {
+        let mut subset = self.checked_card_kit_draft(kit, digest)?.composition;
+        subset.cards.retain(|card| card.id == card_id);
+        subset.back = None;
+        let card = subset
+            .cards
+            .first()
+            .ok_or_else(|| invalid("card does not exist"))?;
+        if !layout::shows_artwork(&subset, card) {
+            return Err(invalid("this layout does not show artwork"));
+        }
+        subset.cards[0].artwork = None;
+        let mut materials = self.card_kit_visible_materials(&subset)?;
+        let artwork = candidate_artwork(png)?;
+        subset.cards[0].artwork = Some(artwork.source);
+        materials.push(artwork);
+        let card = &subset.cards[0];
+        let template = template::for_request(&subset, &materials)?;
+        let (rendered, crop_limited) = if let Some(template) = template {
+            (
+                render_template(&template, &subset, card, &materials),
+                template.crop_limited(template_artwork(card, &materials)),
+            )
+        } else {
+            let resolved = layout::resolve(&subset, card, &materials, true);
+            (
+                render_regular(&subset, card, &materials),
+                layout::missing(&resolved, card, &materials).contains(&"image_crop_limit"),
+            )
+        };
+        Ok(json!({"svg":rendered.svg,"crop_limited":crop_limited}))
+    }
+
+    pub(super) fn preview_card_kit_thumbnails(
+        &self,
+        request: &CardKitRequest,
+        card_ids: &[String],
+    ) -> Result<Value, CardKitError> {
+        if card_ids.is_empty() || card_ids.len() > 12 {
+            return Err(invalid("request 1 to 12 card thumbnails"));
+        }
+        let mut subset = request.clone();
+        subset.cards.retain(|card| card_ids.contains(&card.id));
+        if subset.cards.len() != card_ids.len() {
+            return Err(invalid("card thumbnail ids are unknown or repeated"));
+        }
+        let mut materials = self.card_kit_visible_materials(&subset)?;
+        const THUMBNAIL_ART_MAX: u32 = 256;
+        for material in &mut materials {
+            if material
+                .image_dimensions
+                .is_some_and(|(width, height)| width.max(height) > THUMBNAIL_ART_MAX)
+            {
+                let image =
+                    image::load_from_memory_with_format(&material.bytes, image::ImageFormat::Png)
+                        .map_err(|_| invalid("card thumbnail artwork could not be decoded"))?;
+                let mut output = Cursor::new(Vec::new());
+                image
+                    .thumbnail(THUMBNAIL_ART_MAX, THUMBNAIL_ART_MAX)
+                    .write_to(&mut output, image::ImageFormat::Png)
+                    .map_err(|_| invalid("card thumbnail artwork could not be encoded"))?;
+                // The renderer still uses the pinned raster dimensions to determine fit and crop.
+                material.bytes = output.into_inner();
+            }
+        }
+        let template = template::for_request(&subset, &materials)?;
+        let faces = subset
+            .cards
+            .iter()
+            .map(|card| {
+                let drawn = match &template {
+                    Some(template) => render_template(template, &subset, card, &materials),
+                    None => render_regular(&subset, card, &materials),
+                };
+                (&card.id, drawn.svg)
+            })
+            .collect::<BTreeMap<_, _>>();
+        Ok(json!({"thumbnails":faces}))
+    }
+
     /// Previews exact pinned historical materials and reports stale heads without replacing them.
     /// # Errors
     /// Rejects unsupported content, wrong pins and unknown selected card identities.
@@ -21,6 +115,7 @@ impl ShapeProject {
         selected_id: Option<&str>,
     ) -> Result<Value, CardKitError> {
         let materials = self.card_kit_visible_materials(request)?;
+        let template = template::for_request(request, &materials)?;
         let selected_id = selected_id.unwrap_or(&request.cards[0].id);
         let selected = request
             .cards
@@ -44,12 +139,19 @@ impl ShapeProject {
             .iter()
             .map(|c| {
                 let resolved = layout::resolve(request, c, &materials, true);
-                let has_text = if resolved.legacy {
+                let has_text = if template.is_some() {
+                    c.template_fields
+                        .values()
+                        .any(|value| !value.trim().is_empty())
+                } else if resolved.legacy {
                     !c.title.trim().is_empty() && !rules(c, &materials).trim().is_empty()
                 } else {
                     !layout::text_fields(c, &materials).is_empty()
                 };
-                let mut issues = layout::missing(&resolved, c, &materials);
+                let mut issues = template.as_ref().map_or_else(
+                    || layout::missing(&resolved, c, &materials),
+                    |template| template_issues(template, c, &materials),
+                );
                 let overflowing = layout_overflow(request, c, &materials);
                 if issues.contains(&"missing_artwork") {
                     missing_artwork.push(c.id.clone());
@@ -68,22 +170,91 @@ impl ShapeProject {
                     issues.push("layout_overflow");
                 }
                 ready &= issues.is_empty();
-                json!({"id":c.id,"title":c.title,"quantity":c.quantity,
+                json!({"id":c.id,"title":request.card_title(c),"quantity":c.quantity,
                 "has_artwork":c.artwork.is_some(),"has_text":has_text,
                 "artwork":c.artwork,"text_material":c.text_material,"layout_overflow":overflowing,
+                "artwork_visible":layout::shows_artwork(request,c),
                 "resolved_layout":resolved,"hidden_content":layout::hidden(&resolved,c,&materials),
                 "issues":issues,"content_ready":issues.is_empty()})
             })
             .collect::<Vec<_>>();
-        let rendered = render_card(request, selected, &materials);
-        Ok(
-            json!({"schema":"shape.card-kit-preview/1","cards":cards,"selected_card_id":selected_id,
+        let rendered = if let Some(template) = &template {
+            render_template(template, request, selected, &materials)
+        } else {
+            render_regular(request, selected, &materials)
+        };
+        let mut value = json!({"schema":"shape.card-kit-preview/1","cards":cards,"selected_card_id":selected_id,
             "svg":rendered.svg,"ready_to_export":ready,
             "missing_artwork_ids":missing_artwork,"missing_text_ids":missing_text,"overflow_card_ids":overflow,
             "empty_content_ids":empty_content,"default_layout":layout::resolve(request,selected,&materials,false),
             "print_defaults":super::print::default_options(request),
-            "stale_inputs":stale_inputs,"output_kind":"card_material_kit","print_ready":false}),
-        )
+            "stale_inputs":stale_inputs,"output_kind":"card_material_kit","print_ready":false});
+        if let Some(template) = template {
+            let [width, height] = template.artwork_size();
+            value["template"] =
+                json!({"colors":template.colors,"artwork_window":{"width":width,"height":height}});
+        }
+        Ok(value)
+    }
+}
+
+fn candidate_artwork(png: &[u8]) -> Result<Material, CardKitError> {
+    if png.len() > 20 * 1024 * 1024 {
+        return Err(invalid("candidate artwork exceeds 20 MiB"));
+    }
+    let format = image::ImageFormat::Png;
+    let dimensions = image::ImageReader::with_format(Cursor::new(png), format)
+        .into_dimensions()
+        .map_err(|_| invalid("candidate artwork must be a PNG"))?;
+    if dimensions.0 == 0 || dimensions.1 == 0 || dimensions.0.max(dimensions.1) > 4096 {
+        return Err(invalid("candidate artwork exceeds supported dimensions"));
+    }
+    let image = image::load_from_memory_with_format(png, format)
+        .map_err(|_| invalid("candidate artwork could not be decoded"))?;
+    let bytes = if dimensions.0.max(dimensions.1) > 1600 {
+        let mut reduced = Cursor::new(Vec::new());
+        image
+            .thumbnail(1600, 1600)
+            .write_to(&mut reduced, format)
+            .map_err(|_| invalid("candidate preview could not be encoded"))?;
+        reduced.into_inner()
+    } else {
+        png.to_vec()
+    };
+    let content = ContentRef {
+        digest: ContentDigest::from_bytes(&bytes),
+        media_type: "image/png".into(),
+        byte_length: bytes.len() as u64,
+    };
+    Ok(Material {
+        source: WorkingInput {
+            artifact_id: ArtifactId::new(),
+            revision_id: RevisionId::new(),
+        },
+        kind: ArtifactKind::ImageRaster,
+        content,
+        bytes,
+        image_dimensions: Some(dimensions),
+    })
+}
+
+fn template_artwork<'a>(card: &CardKitCard, materials: &'a [Material]) -> Option<&'a Material> {
+    let source = card.artwork?;
+    materials.iter().find(|material| material.source == source)
+}
+
+fn template_issues(
+    template: &CardTemplateSvg<'_>,
+    card: &CardKitCard,
+    materials: &[Material],
+) -> Vec<&'static str> {
+    let artwork = template_artwork(card, materials);
+    if artwork.is_none() {
+        vec!["missing_artwork"]
+    } else if template.crop_limited(artwork) {
+        vec!["image_crop_limit"]
+    } else {
+        Vec::new()
     }
 }
 
@@ -99,7 +270,9 @@ pub(super) fn rules<'a>(card: &'a CardKitCard, materials: &'a [Material]) -> &'a
 }
 
 fn layout_overflow(request: &CardKitRequest, card: &CardKitCard, materials: &[Material]) -> bool {
-    if request.layout.is_some() {
+    if request.front_template.is_some() {
+        false
+    } else if request.layout.is_some() {
         layout::overflow(request, card, materials)
     } else {
         copy_overflow(card, materials, &MATERIAL_STYLE)
@@ -127,12 +300,17 @@ pub(super) fn ensure_complete(
     request: &CardKitRequest,
     materials: &[Material],
 ) -> Result<(), CardKitError> {
+    let template = template::for_request(request, materials)?;
     for card in &request.cards {
-        let issues = layout::missing(
-            &layout::resolve(request, card, materials, true),
-            card,
-            materials,
-        );
+        let issues = if let Some(template) = &template {
+            template_issues(template, card, materials)
+        } else {
+            layout::missing(
+                &layout::resolve(request, card, materials, true),
+                card,
+                materials,
+            )
+        };
         if issues.contains(&"image_crop_limit") {
             return Err(CardKitError::ImageCropLimit {
                 card_id: card.id.clone(),
@@ -151,6 +329,32 @@ pub(super) fn render_card(
     request: &CardKitRequest,
     card: &CardKitCard,
     materials: &[Material],
+) -> Result<RenderedCard, CardKitError> {
+    Ok(
+        if let Some(template) = template::for_request(request, materials)? {
+            render_template(&template, request, card, materials)
+        } else {
+            render_regular(request, card, materials)
+        },
+    )
+}
+
+fn render_template(
+    template: &CardTemplateSvg<'_>,
+    request: &CardKitRequest,
+    card: &CardKitCard,
+    materials: &[Material],
+) -> RenderedCard {
+    RenderedCard {
+        svg: template.render(request, card, template_artwork(card, materials)),
+        overflow: false,
+    }
+}
+
+fn render_regular(
+    request: &CardKitRequest,
+    card: &CardKitCard,
+    materials: &[Material],
 ) -> RenderedCard {
     if request.layout.is_some() {
         layout::render(request, card, materials, None)
@@ -166,6 +370,9 @@ pub(super) fn render_print_card(
     materials: &[Material],
     millimetres_per_unit: f64,
 ) -> Result<RenderedCard, CardKitError> {
+    if let Some(template) = template::for_request(request, materials)? {
+        return Ok(render_template(&template, request, card, materials));
+    }
     if request.layout.is_some() {
         return layout::render(request, card, materials, Some(millimetres_per_unit));
     }

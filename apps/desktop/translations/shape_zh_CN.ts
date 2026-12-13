@@ -351,6 +351,10 @@
             <translation>添加现有卡面</translation>
         </message>
         <message>
+            <source>Add cards from artwork</source>
+            <translation>从立绘添加卡片</translation>
+        </message>
+        <message>
             <source>There is room for %1 more cards. Choose fewer images or start a new set.</source>
             <translation>还可以添加 %1 张卡牌。请选择更少的图片，或新建一套卡牌。</translation>
         </message>
@@ -367,8 +371,16 @@
             <translation>选择完整卡面图片</translation>
         </message>
         <message>
+            <source>Choose artwork</source>
+            <translation>选择立绘</translation>
+        </message>
+        <message>
             <source>Images (*.png *.jpg *.jpeg)</source>
             <translation>图片 (*.png *.jpg *.jpeg)</translation>
+        </message>
+        <message>
+            <source>Each image creates a card in the shared frame and is fitted to its image area. Add names and other text in Content.</source>
+            <translation>每张图片会放入共用外框的立绘区域，并生成一张卡片。可在“内容”中填写名称和其他文字。</translation>
         </message>
         <message>
             <source>Each image becomes one complete card with one copy, in the order shown below. Existing cards stay. Images are shown in full without cropping; file names are not printed on the cards.</source>
@@ -529,6 +541,10 @@
             <translation>图像已导入，请在已采用的插图中选择它，添加到此卡牌。</translation>
         </message>
         <message>
+            <source>Choose a layout that shows artwork before generating an image.</source>
+            <translation>先选择显示立绘的版式，再生成图片。</translation>
+        </message>
+        <message>
             <source>Choose the current accepted artwork explicitly before editing it.</source>
             <translation>编辑前，请明确选择插图当前已采用的版本。</translation>
         </message>
@@ -538,7 +554,7 @@
         </message>
         <message>
             <source>Images (*.png *.jpg *.jpeg)</source>
-            <translation>图像 (*.png *.jpg *.jpeg)</translation>
+            <translation>图片 (*.png *.jpg *.jpeg)</translation>
         </message>
         <message>
             <source>Export accepted card files</source>
@@ -547,6 +563,50 @@
         <message>
             <source>Card material archive (*.zip)</source>
             <translation>卡牌物料归档 (*.zip)</translation>
+        </message>
+        <message>
+            <source>Search cards</source>
+            <translation>搜索卡片</translation>
+        </message>
+        <message>
+            <source>Clear search</source>
+            <translation>清除搜索</translation>
+        </message>
+        <message>
+            <source>Show all cards</source>
+            <translation>显示全部卡片</translation>
+        </message>
+        <message>
+            <source>%1 to check</source>
+            <translation>%1 张待处理</translation>
+        </message>
+        <message>
+            <source>Cards checked</source>
+            <translation>已检查卡片</translation>
+        </message>
+        <message>
+            <source>Check cards</source>
+            <translation>检查卡片</translation>
+        </message>
+        <message>
+            <source>No matching cards</source>
+            <translation>没有匹配的卡片</translation>
+        </message>
+        <message>
+            <source>No cards to check</source>
+            <translation>没有待处理的卡片</translation>
+        </message>
+        <message>
+            <source>Draft with Infer…</source>
+            <translation>用 Infer 起草…</translation>
+        </message>
+        <message>
+            <source>Codex…</source>
+            <translation>用 Codex 生成…</translation>
+        </message>
+        <message>
+            <source>Generate artwork with Codex</source>
+            <translation>用 Codex 生成立绘</translation>
         </message>
         <message>
             <source>Title (optional)</source>
@@ -563,6 +623,26 @@
         <message>
             <source>Additional text (optional)</source>
             <translation>补充文字（可选）</translation>
+        </message>
+        <message>
+            <source>Shared SVG frame</source>
+            <translation>共用 SVG 外框</translation>
+        </message>
+        <message>
+            <source>Current palette · %1</source>
+            <translation>当前配色 · %1</translation>
+        </message>
+        <message>
+            <source>Template colors</source>
+            <translation>模板原色</translation>
+        </message>
+        <message>
+            <source>Edit card content…</source>
+            <translation>编辑卡片内容…</translation>
+        </message>
+        <message>
+            <source>Frame and set options…</source>
+            <translation>外框与整组设置…</translation>
         </message>
         <message>
             <source>Remove image</source>
@@ -797,10 +877,6 @@
             <translation>这套共 %1 份</translation>
         </message>
         <message>
-            <source>Create with AI…</source>
-            <translation>用 AI 创作…</translation>
-        </message>
-        <message>
             <source>Your card</source>
             <translation>你的卡片</translation>
         </message>
@@ -889,8 +965,20 @@
             <translation>为这套卡牌命名</translation>
         </message>
         <message>
+            <source>Replace shared frame…</source>
+            <translation>替换共用外框…</translation>
+        </message>
+        <message>
+            <source>Export sources…</source>
+            <translation>导出源文件…</translation>
+        </message>
+        <message>
             <source>Blank card</source>
             <translation>空白卡</translation>
+        </message>
+        <message>
+            <source>Cards from artwork…</source>
+            <translation>从立绘添加卡片…</translation>
         </message>
         <message>
             <source>Create cards with AI…</source>
@@ -1798,6 +1886,311 @@
         </message>
     </context>
     <context>
+        <name>CardTemplateFields</name>
+        <message>
+            <source>Card number</source>
+            <translation>卡片编号</translation>
+        </message>
+        <message>
+            <source>Chinese name</source>
+            <translation>中文名称</translation>
+        </message>
+        <message>
+            <source>English name</source>
+            <translation>英文名称</translation>
+        </message>
+        <message>
+            <source>Stage</source>
+            <translation>阶段</translation>
+        </message>
+        <message>
+            <source>Special moves</source>
+            <translation>必杀技</translation>
+        </message>
+        <message>
+            <source>Title</source>
+            <translation>标题</translation>
+        </message>
+        <message>
+            <source>Palette</source>
+            <translation>配色</translation>
+        </message>
+        <message>
+            <source>Template colors</source>
+            <translation>模板原色</translation>
+        </message>
+        <message>
+            <source>Edit palette…</source>
+            <translation>编辑配色…</translation>
+        </message>
+        <message>
+            <source>New palette…</source>
+            <translation>新建配色…</translation>
+        </message>
+        <message>
+            <source>Shared palette</source>
+            <translation>共用配色</translation>
+        </message>
+        <message>
+            <source>Palette name</source>
+            <translation>配色名称</translation>
+        </message>
+        <message>
+            <source>Cancel</source>
+            <translation>取消</translation>
+        </message>
+        <message>
+            <source>Save palette</source>
+            <translation>保存配色</translation>
+        </message>
+    </context>
+    <context>
+        <name>CodexArtworkController</name>
+        <message>
+            <source>Could not start Codex App Server. Check the executable in Deck settings.</source>
+            <translation>无法启动 Codex App Server。请检查 Deck 设置中的可执行文件。</translation>
+        </message>
+        <message>
+            <source>Codex App Server closed before returning an image.</source>
+            <translation>Codex App Server 已退出，未返回图片。</translation>
+        </message>
+        <message>
+            <source>Codex timed out. You can retry this request.</source>
+            <translation>Codex 响应超时，可以重试。</translation>
+        </message>
+        <message>
+            <source>Choose an executable Codex CLI file.</source>
+            <translation>请选择可运行的 Codex CLI 文件。</translation>
+        </message>
+        <message>
+            <source>Connecting to Codex…</source>
+            <translation>正在连接 Codex…</translation>
+        </message>
+        <message>
+            <source>Codex is generating an image…</source>
+            <translation>Codex 正在生成图片…</translation>
+        </message>
+        <message>
+            <source>Rendering the candidate in the card frame…</source>
+            <translation>正在把候选图放入卡框…</translation>
+        </message>
+        <message>
+            <source>Stopping…</source>
+            <translation>正在停止…</translation>
+        </message>
+        <message>
+            <source>Generation cancelled.</source>
+            <translation>已取消生成。</translation>
+        </message>
+        <message>
+            <source>Stopped waiting for Codex.</source>
+            <translation>已停止等待 Codex。</translation>
+        </message>
+        <message>
+            <source>The saved draft changed. Generate again from the current card.</source>
+            <translation>保存的草稿已变化，请从当前卡片重新生成。</translation>
+        </message>
+        <message>
+            <source>This image exceeds the crop limits for the card. Try different proportions.</source>
+            <translation>图片超出卡片的裁切范围，请试试其他比例。</translation>
+        </message>
+        <message>
+            <source>Review how the candidate fits inside the frame.</source>
+            <translation>请检查候选图在卡框中的构图与裁切。</translation>
+        </message>
+        <message>
+            <source>Generate one standalone illustration for this card. Keep the image free of lettering, numbers, logos, and card borders.</source>
+            <translation>为这张卡生成一张独立立绘。画面仅包含插画，去除文字、编号、标志与卡框。</translation>
+        </message>
+        <message>
+            <source>Subject: %1</source>
+            <translation>主体：%1</translation>
+        </message>
+        <message>
+            <source>Stage: %1</source>
+            <translation>阶段：%1</translation>
+        </message>
+        <message>
+            <source>Match the image window aspect ratio, %1 wide to %2 high.</source>
+            <translation>按立绘区域的宽高比作画，宽 %1、高 %2。</translation>
+        </message>
+        <message>
+            <source>Center the subject and the main action. Leave breathing room for the frame and keep important features away from the top corners.</source>
+            <translation>将角色和主要动作放在画面中央，给卡框留出空间，让重要特征避开顶部两角。</translation>
+        </message>
+        <message>
+            <source>Frame the full silhouette at about %1 of the artwork window along its longest relative dimension. Keep ears, limbs, and tails clear of the frame.</source>
+            <translation>完整呈现角色轮廓，轮廓宽高分别占立绘区域宽高的比例中，较大的一项约为 %1。给耳朵、四肢和尾巴留出空间。</translation>
+        </message>
+        <message>
+            <source>Install Codex CLI or choose its executable in Deck settings.</source>
+            <translation>请安装 Codex CLI，或在 Deck 设置中选择其可执行文件。</translation>
+        </message>
+        <message>
+            <source>Enter an image prompt of up to 24 KiB.</source>
+            <translation>请输入最多 24 KiB 的图片描述。</translation>
+        </message>
+        <message>
+            <source>Save and select a card before generating its artwork.</source>
+            <translation>请先保存草稿并选中要生成立绘的卡片。</translation>
+        </message>
+        <message>
+            <source>Could not create a temporary Codex workspace.</source>
+            <translation>无法创建 Codex 的临时工作目录。</translation>
+        </message>
+        <message>
+            <source>Choose a readable PNG or JPEG reference up to 20 MiB and 4096 pixels per side.</source>
+            <translation>请选择有效的 PNG 或 JPEG 参考图，最大 20 MiB，每边最多 4096 像素。</translation>
+        </message>
+        <message>
+            <source>Codex returned a message larger than Deck can load.</source>
+            <translation>Codex 返回的消息超出了 Deck 可读取的大小。</translation>
+        </message>
+        <message>
+            <source>Codex App Server returned an invalid response.</source>
+            <translation>Codex App Server 返回了无效的响应。</translation>
+        </message>
+        <message>
+            <source>Codex could not start this image request.</source>
+            <translation>Codex 无法启动这次图片请求。</translation>
+        </message>
+        <message>
+            <source>Codex did not list an available model that accepts image references.</source>
+            <translation>Codex 未提供可接收参考图的可用模型。</translation>
+        </message>
+        <message>
+            <source>Codex did not create an image task.</source>
+            <translation>Codex 未能创建图片任务。</translation>
+        </message>
+        <message>
+            <source>Codex did not start an image turn.</source>
+            <translation>Codex 未能开始生成图片。</translation>
+        </message>
+        <message>
+            <source>Codex could not finish this image request.</source>
+            <translation>Codex 未能完成这次图片请求。</translation>
+        </message>
+        <message>
+            <source>Codex finished without returning an image. Try a more direct image prompt.</source>
+            <translation>Codex 已结束，但没有返回图片。请试试更直接的图片描述。</translation>
+        </message>
+        <message>
+            <source>Codex returned more than one image. Ask for a single illustration.</source>
+            <translation>Codex 返回了多张图片，请在描述中指定只生成一张。</translation>
+        </message>
+        <message>
+            <source>Codex returned an empty or oversized image.</source>
+            <translation>Codex 返回的图片为空或超出大小限制。</translation>
+        </message>
+        <message>
+            <source>Codex did not return a readable PNG within Deck’s image limits.</source>
+            <translation>Codex 未返回符合 Deck 限制的有效 PNG 图片。</translation>
+        </message>
+        <message>
+            <source>Could not prepare the candidate card preview.</source>
+            <translation>无法准备候选卡片的预览。</translation>
+        </message>
+        <message>
+            <source>Could not render this candidate in the saved card. Check the layout and try again.</source>
+            <translation>无法在已保存的卡面预览候选图，请检查版式后重试。</translation>
+        </message>
+        <message>
+            <source>The temporary image changed. Generate a fresh candidate.</source>
+            <translation>临时图片已发生变化，请重新生成。</translation>
+        </message>
+        <message>
+            <source>Could not import the candidate image. You can try again.</source>
+            <translation>无法导入候选图，可以重试。</translation>
+        </message>
+        <message>
+            <source>The candidate was imported. Select it from Images in this project.</source>
+            <translation>候选图已导入，请从“项目内图片”中选择。</translation>
+        </message>
+    </context>
+    <context>
+        <name>CodexArtworkDialog</name>
+        <message>
+            <source>Generate artwork with Codex</source>
+            <translation>用 Codex 生成立绘</translation>
+        </message>
+        <message>
+            <source>Preview unavailable</source>
+            <translation>预览暂不可用</translation>
+        </message>
+        <message>
+            <source>Choose an image reference</source>
+            <translation>选择参考图</translation>
+        </message>
+        <message>
+            <source>Images (*.png *.jpg *.jpeg)</source>
+            <translation>图片 (*.png *.jpg *.jpeg)</translation>
+        </message>
+        <message>
+            <source>Image prompt</source>
+            <translation>图片描述</translation>
+        </message>
+        <message>
+            <source>Change reference…</source>
+            <translation>更换参考图…</translation>
+        </message>
+        <message>
+            <source>Add reference…</source>
+            <translation>添加参考图…</translation>
+        </message>
+        <message>
+            <source>Remove reference</source>
+            <translation>移除参考图</translation>
+        </message>
+        <message>
+            <source>Codex receives this prompt and any reference you select. Generation uses your Codex sign-in and may use your image quota.</source>
+            <translation>Codex 会收到此描述以及你选中的参考图。生成使用当前登录的 Codex 账号，可能占用图片额度。</translation>
+        </message>
+        <message>
+            <source>Codex CLI is needed to generate artwork.</source>
+            <translation>生成立绘需要 Codex CLI。</translation>
+        </message>
+        <message>
+            <source>Deck settings…</source>
+            <translation>Deck 设置…</translation>
+        </message>
+        <message>
+            <source>Current card</source>
+            <translation>当前卡面</translation>
+        </message>
+        <message>
+            <source>Original illustration</source>
+            <translation>候选原图</translation>
+        </message>
+        <message>
+            <source>Candidate card</source>
+            <translation>候选卡面</translation>
+        </message>
+        <message>
+            <source>Close</source>
+            <translation>关闭</translation>
+        </message>
+        <message>
+            <source>Show card crop</source>
+            <translation>看卡面裁切</translation>
+        </message>
+        <message>
+            <source>Show uncropped image</source>
+            <translation>看候选原图</translation>
+        </message>
+        <message>
+            <source>Cancel generation</source>
+            <translation>取消生成</translation>
+        </message>
+        <message>
+            <source>Generate image</source>
+            <translation>生成图片</translation>
+        </message>
+        <message>
+            <source>Use in this draft</source>
+            <translation>用于本卡草稿</translation>
+        </message>
+    </context>
+    <context>
         <name>DeckDocumentController</name>
         <message>
             <source>Choose a local folder and enter a project name.</source>
@@ -1810,6 +2203,22 @@
         <message>
             <source>Could not create this Deck project. Choose another folder and try again.</source>
             <translation>无法创建 Deck 项目，请换一个文件夹重试。</translation>
+        </message>
+        <message>
+            <source>Could not import the template project.</source>
+            <translation>无法导入模板项目。</translation>
+        </message>
+        <message>
+            <source>The template project was saved. Open it from its folder.</source>
+            <translation>已保存模板项目，请从项目文件夹打开。</translation>
+        </message>
+        <message>
+            <source>Could not replace the shared SVG frame.</source>
+            <translation>无法替换共用的 SVG 外框。</translation>
+        </message>
+        <message>
+            <source>Could not export the template sources.</source>
+            <translation>无法导出卡组源文件。</translation>
         </message>
         <message>
             <source>This project contains other Shape workflows. Open it in Shape and choose Continue in Deck to copy the selected cards into a Deck project.</source>
@@ -1866,10 +2275,6 @@
     <context>
         <name>DeckWindow</name>
         <message>
-            <source>Cards, your way</source>
-            <translation>按你的方式做卡牌</translation>
-        </message>
-        <message>
             <source>New project…</source>
             <translation>新建项目…</translation>
         </message>
@@ -1880,6 +2285,10 @@
         <message>
             <source>Card set</source>
             <translation>卡组</translation>
+        </message>
+        <message>
+            <source>Projects</source>
+            <translation>项目</translation>
         </message>
         <message>
             <source>Settings</source>
@@ -1918,6 +2327,10 @@
             <translation>打开项目…</translation>
         </message>
         <message>
+            <source>Create from template…</source>
+            <translation>从模板创建…</translation>
+        </message>
+        <message>
             <source>New card set</source>
             <translation>新建卡组</translation>
         </message>
@@ -1936,6 +2349,10 @@
         <message>
             <source>Export card files…</source>
             <translation>导出卡牌文件…</translation>
+        </message>
+        <message>
+            <source>Export template sources…</source>
+            <translation>导出卡组源文件…</translation>
         </message>
         <message>
             <source>Save this version</source>
@@ -1982,26 +2399,6 @@
             <translation>取消返回</translation>
         </message>
         <message>
-            <source>Make cards. Arrange them. Print.</source>
-            <translation>做卡牌，排好版，再打印。</translation>
-        </message>
-        <message>
-            <source>Start with complete card images, a list of words, or your own mix of text and pictures. Choose the card shape and print size when you need them.</source>
-            <translation>从现成卡面、词语清单或自己的图文组合开始，按需选择卡牌比例和打印尺寸。</translation>
-        </message>
-        <message>
-            <source>New card project…</source>
-            <translation>新建卡牌项目…</translation>
-        </message>
-        <message>
-            <source>Open a Deck project…</source>
-            <translation>打开 Deck 项目…</translation>
-        </message>
-        <message>
-            <source>Bringing cards from Shape? In Shape, choose Continue in Deck to copy the card set and its materials here.</source>
-            <translation>想从 Shape 带来卡组？请在 Shape 中选择“在 Deck 中继续”，将卡组及素材复制到这里。</translation>
-        </message>
-        <message>
             <source>Open original card</source>
             <translation>打开原卡牌</translation>
         </message>
@@ -2012,6 +2409,10 @@
         <message>
             <source>New Deck project</source>
             <translation>新建 Deck 项目</translation>
+        </message>
+        <message>
+            <source>Create a template project</source>
+            <translation>创建模板项目</translation>
         </message>
         <message>
             <source>Project name</source>
@@ -2030,6 +2431,30 @@
             <translation>创建项目</translation>
         </message>
         <message>
+            <source>Choose a template SVG or cards.json</source>
+            <translation>选择 SVG 模板或 cards.json</translation>
+        </message>
+        <message>
+            <source>Card template sources (*.svg *.json)</source>
+            <translation>卡组模板源文件 (*.svg *.json)</translation>
+        </message>
+        <message>
+            <source>Choose a replacement SVG frame</source>
+            <translation>选择新的 SVG 外框</translation>
+        </message>
+        <message>
+            <source>SVG frames (*.svg)</source>
+            <translation>SVG 外框 (*.svg)</translation>
+        </message>
+        <message>
+            <source>Export to a new source folder</source>
+            <translation>导出到新的源文件夹</translation>
+        </message>
+        <message>
+            <source>Exported template sources to %1</source>
+            <translation>已将卡组源文件导出到 %1</translation>
+        </message>
+        <message>
             <source>Choose a folder for the project</source>
             <translation>选择项目所在文件夹</translation>
         </message>
@@ -2044,10 +2469,6 @@
         <message>
             <source>Choose a project folder…</source>
             <translation>选择项目文件夹…</translation>
-        </message>
-        <message>
-            <source>Mixed Shape projects must be transferred from Shape so other workflows remain unchanged.</source>
-            <translation>混合内容的 Shape 项目需从 Shape 发起迁移，以保持其他工作内容不变。</translation>
         </message>
         <message>
             <source>Close</source>
@@ -2078,6 +2499,30 @@
             <translation>深色</translation>
         </message>
         <message>
+            <source>Start a card project</source>
+            <translation>新建卡牌项目</translation>
+        </message>
+        <message>
+            <source>Blank project…</source>
+            <translation>空白项目…</translation>
+        </message>
+        <message>
+            <source>From images…</source>
+            <translation>从图片开始…</translation>
+        </message>
+        <message>
+            <source>From a list…</source>
+            <translation>从清单开始…</translation>
+        </message>
+        <message>
+            <source>Recent projects</source>
+            <translation>最近项目</translation>
+        </message>
+        <message>
+            <source>No recent projects</source>
+            <translation>暂无最近项目</translation>
+        </message>
+        <message>
             <source>Card text · Infer Runtime</source>
             <translation>卡牌文案 · Infer Runtime</translation>
         </message>
@@ -2100,6 +2545,22 @@
         <message>
             <source>Check connection</source>
             <translation>检查连接</translation>
+        </message>
+        <message>
+            <source>Artwork · Codex</source>
+            <translation>立绘 · Codex</translation>
+        </message>
+        <message>
+            <source>Codex CLI was not found.</source>
+            <translation>未找到 Codex CLI。</translation>
+        </message>
+        <message>
+            <source>Choose Codex CLI…</source>
+            <translation>选择 Codex CLI…</translation>
+        </message>
+        <message>
+            <source>Detect automatically</source>
+            <translation>自动查找</translation>
         </message>
         <message>
             <source>Choose Shape to create images. Model and generation access are configured in Shape.</source>
@@ -2128,6 +2589,10 @@
         <message>
             <source>Choose Shape application or executable</source>
             <translation>选择 Shape 应用或可执行文件</translation>
+        </message>
+        <message>
+            <source>Choose the Codex CLI executable</source>
+            <translation>选择 Codex CLI 可执行文件</translation>
         </message>
         <message>
             <source>Choose Deck's Infer Runtime credential file</source>

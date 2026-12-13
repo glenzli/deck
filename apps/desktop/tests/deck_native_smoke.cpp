@@ -5,6 +5,7 @@
 #include "card_layout_workflow_smoke.hpp"
 #include "card_print_controller.hpp"
 #include "card_print_export.hpp"
+#include "codex_artwork_controller.hpp"
 #include "deck_cli_client.hpp"
 #include "deck_document_controller.hpp"
 #include "deck_exchange_controller.hpp"
@@ -12,6 +13,7 @@
 #include "external_image_task_controller.hpp"
 #include "material_edit_controller.hpp"
 #include "ui_preferences.hpp"
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDebug>
@@ -26,6 +28,7 @@
 #include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProcess>
@@ -65,13 +68,15 @@ void verifyDashedCutGuides(const card_print::Document& document) {
         );
     const auto image = card_print::preview(isolated, 0);
     int inkPixels = 0;
-    for (int y = 0; y < image.height(); ++y)
+    for (int y = 0; y < image.height(); ++y) {
+        require(image.pixelColor(image.width() - 1, y) == Qt::white, "rounded paper edge is white");
         for (int x = 0; x < image.width(); ++x) {
             const auto pixel = image.pixelColor(x, y);
             require(pixel.red() >= 130, "cut guides remain light rather than solid black");
             if (pixel.red() < 245)
                 ++inkPixels;
         }
+    }
     require(inkPixels > 100, "light cut guides are visible on paper");
     const auto line = isolated.pages.first().crop_marks.first();
     const auto scale = 1200. / std::max(document.sheet_mm.width(), document.sheet_mm.height());
@@ -268,6 +273,129 @@ void write(const QString& path, const QJsonObject& object) {
     require(file.open(QIODevice::WriteOnly), "evidence file");
     file.write(QJsonDocument(object).toJson(QJsonDocument::Indented));
 }
+#if defined(Q_OS_UNIX)
+void verifyCodexArtwork(
+    QObject& root, QQuickWindow& window, CodexArtworkController& codex,
+    CardKitController& cards, DesktopBackend& backend, const QDir& folder
+) {
+    QFile server(folder.filePath("codex-fixture"));
+    const QByteArray script = R"python(#!/usr/bin/env python3
+import base64, json, pathlib, struct, sys, time, zlib
+
+def send(message, fragmented=False):
+    data = (json.dumps(message) + "\n").encode()
+    if fragmented:
+        sys.stdout.buffer.write(data[:37])
+        sys.stdout.flush()
+        time.sleep(0.05)
+        data = data[37:]
+    sys.stdout.buffer.write(data)
+    sys.stdout.flush()
+
+def notify(method, **params):
+    send({"method": method, "params": params}, fragmented=method == "item/completed")
+
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+def picture():
+    header = struct.pack(">IIBBBBB", 120, 70, 8, 2, 0, 0, 0)
+    pixels = (b"\0" + bytes((90, 154, 106)) * 120) * 70
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
+
+assert sys.argv[-3:] == ["app-server", "--listen", "stdio://"]
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request["method"]
+    params = request.get("params", {})
+    if method == "initialize":
+        assert params["clientInfo"]["name"] == "deck"
+        send({"id": request["id"], "result": {}})
+    elif method == "model/list":
+        send({"id": request["id"], "result": {"data": [
+            {"model": "text-only", "isDefault": False, "inputModalities": ["text"]},
+            {"model": "image-capable", "isDefault": True, "inputModalities": ["text", "image"]},
+        ]}})
+    elif method == "thread/start":
+        assert params["ephemeral"] and params["sandbox"] == "read-only" and params["approvalPolicy"] == "never"
+        assert params["model"] == "image-capable"
+        assert pathlib.Path(params["cwd"]).resolve() == pathlib.Path.cwd()
+        send({"id": request["id"], "result": {"thread": {"id": "fixture-thread"}}})
+    elif method == "turn/start":
+        assert params["threadId"] == "fixture-thread" and params["sandboxPolicy"]["networkAccess"] is False
+        prompt = params["input"][0]["text"]
+        if prompt == "generate one woodland illustration":
+            reference = params["input"][1]
+            assert reference["type"] == "localImage" and len(params["input"]) == 2
+            path = pathlib.Path(reference["path"]).resolve()
+            assert path.parent == pathlib.Path.cwd() and path.read_bytes().startswith(b"\x89PNG")
+        else:
+            assert len(params["input"]) == 1
+        send({"id": request["id"], "result": {"turn": {"id": "fixture-turn"}}})
+        if prompt == "wait for cancel":
+            continue
+        item = {"id": "art", "type": "imageGeneration", "status": "completed",
+                "savedPath": "/unused-reported-path", "result": "invalid"}
+        notify("item/completed", threadId="wrong-thread", turnId="fixture-turn", item=item)
+        if prompt != "return damaged image":
+            item["result"] = base64.b64encode(picture()).decode()
+        notify("item/completed", threadId="fixture-thread", turnId="fixture-turn", item=item)
+        notify("turn/completed", threadId="fixture-thread", turn={"id": "fixture-turn", "status": "completed"})
+    elif method == "turn/interrupt":
+        assert params == {"threadId": "fixture-thread", "turnId": "fixture-turn"}
+        send({"id": request["id"], "result": {}})
+        notify("turn/completed", threadId="fixture-thread", turn={"id": "fixture-turn", "status": "interrupted"})
+)python";
+    require(server.open(QIODevice::WriteOnly) && server.write(script) == script.size(), "write Codex fixture");
+    server.close();
+    require(server.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner)
+                && codex.setExecutable(QUrl::fromLocalFile(server.fileName())),
+            "configure the local App Server fixture");
+    const auto before = cards.draft();
+    const auto accepted = cards.source();
+    const auto materials = backend.artifacts();
+    auto& dialog = child(root, "deckCodexArtworkDialog");
+    auto& prompt = child(root, "deckCodexPrompt");
+    auto& generate = child(root, "deckCodexGenerate");
+    auto& apply = child(root, "deckCodexApply");
+    auto& launch = child(root, "deckGenerateWithCodex");
+    click(window, launch);
+    require(dialog.property("opened").toBool() && prompt.property("text").toString().contains("山 & 河")
+                && prompt.property("text").toString().contains("68–72%")
+                && prompt.property("text").toString().contains("570")
+                && prompt.property("text").toString().contains("620"),
+            "Codex opens with the bound title, stage and actual artwork ratio");
+    prompt.setProperty("text", "return damaged image");
+    click(window, generate);
+    require(wait([&] { return !codex.busy() && codex.error().contains("readable PNG"); }, 5000)
+                && !codex.ready() && cards.draft() == before && backend.artifacts() == materials,
+            "damaged results cannot become card candidates or project materials");
+    prompt.setProperty("text", "wait for cancel");
+    click(window, generate);
+    require(wait([&] { return codex.status().contains("generating", Qt::CaseInsensitive); }, 5000),
+            "the App Server turn reaches image generation");
+    click(window, child(root, "deckCodexCancel"));
+    require(wait([&] { return !codex.busy(); }, 5000) && !codex.ready() && codex.error().isEmpty()
+                && cards.draft() == before,
+            "interrupting a generation never updates the draft");
+    prompt.setProperty("text", "generate one woodland illustration");
+    dialog.setProperty("reference", QUrl::fromLocalFile(folder.filePath("art-c.png")));
+    click(window, generate);
+    require(wait([&] { return codex.ready(); }, 5000), "a matching PNG and completed turn yield a candidate");
+    require(cards.draft() == before && cards.source() == accepted && backend.artifacts() == materials
+                && QSvgRenderer(codex.cardSource().toLocalFile()).isValid() && apply.property("enabled").toBool(),
+            "the in-frame candidate renders with no project changes before confirmation");
+    window.grabWindow().save(folder.filePath("codex-candidate.png"));
+    click(window, apply);
+    const auto previous = before.value("composition").toMap().value("cards").toList();
+    const auto updated = cards.draft().value("composition").toMap().value("cards").toList();
+    require(cards.source() == accepted && !cards.currentAccepted() && previous[1] == updated[1]
+                && previous[0].toMap().value("artwork") != updated[0].toMap().value("artwork")
+                && backend.artifacts().size() == materials.size() + 1 && !dialog.property("opened").toBool(),
+            "explicit confirmation imports one material and saves only the selected card draft");
+    require(codex.setExecutable(QUrl()), "restore automatic Codex detection");
+}
+#endif
 QJsonObject pin(DesktopBackend& backend, const QString& id) {
     for (const auto& value : backend.artifacts()) {
         const auto item = value.toMap();
@@ -558,7 +686,8 @@ bool deck_native_smoke::verify(
                         previewWidth > 300 && previewHeight > 400,
                         "card face dominates the workbench"
                     );
-                    require(controls <= 23, "compact controls keep the resting workbench bounded");
+                    // Card checking and artwork generation each add one workbench action.
+                    require(controls <= 25, "compact controls keep the resting workbench bounded");
                     const auto path =
                         QDir(directory).filePath(QString("deck-%1-%2-%3.png")
                                                      .arg(language == "en" ? "en" : "zh")
@@ -588,6 +717,12 @@ bool deck_native_smoke::verify(
                         QPointF(languageButton->width() / 2, languageButton->height() / 2)
                     );
                     const auto captureScale = double(capture.width()) / window->width();
+                    const auto rasterSize = preview.property("sourceSize").toSize();
+                    require(
+                        std::abs(rasterSize.width() - previewWidth * captureScale) <= 2.0
+                            && std::abs(rasterSize.height() - previewHeight * captureScale) <= 2.0,
+                        "card preview raster follows fitted physical display pixels"
+                    );
                     int iconPixels = 0;
                     for (int y = int((iconCenter.y() - 9) * captureScale);
                          y < int((iconCenter.y() + 9) * captureScale);
@@ -647,6 +782,51 @@ bool deck_native_smoke::verify(
         }
         preferences.setAppearanceMode(1);
         preferences.setLanguageMode("en");
+        click(*window, child(root, "cardKitEnlargePreview"));
+        settle(100);
+        auto& largePreview = child(root, "cardKitLargeImage");
+        const auto largeRaster = largePreview.property("sourceSize").toSize();
+        require(
+            largePreview.property("status").toInt() == 1
+                && std::abs(largeRaster.width() - largePreview.property("width").toDouble()
+                                               * window->devicePixelRatio()) <= 2.0
+                && std::abs(largeRaster.height() - largePreview.property("height").toDouble()
+                                                * window->devicePixelRatio()) <= 2.0,
+            "enlarged SVG is rendered at physical display size"
+        );
+        click(*window, child(root, "cardKitPreviewClose"));
+        {
+            auto& list = child(root, "cardKitCardList");
+            click(*window, child(root, "cardKitRow-picture-text"));
+            require(list.property("activeFocus").toBool(), "clicking a card focuses the card list");
+            const auto sendKey = [&](int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+                QKeyEvent press(QEvent::KeyPress, key, modifiers);
+                QKeyEvent release(QEvent::KeyRelease, key, modifiers);
+                QCoreApplication::sendEvent(window, &press);
+                QCoreApplication::sendEvent(window, &release);
+                QCoreApplication::processEvents();
+            };
+            sendKey(Qt::Key_Home);
+            const auto firstId = workspace.property("selectedCardId").toString();
+            require(list.property("currentIndex").toInt() == 0, "Home selects the first card");
+            sendKey(Qt::Key_Down, Qt::KeypadModifier);
+            require(
+                list.property("currentIndex").toInt() == 1
+                    && workspace.property("selectedCardId").toString() != firstId
+                    && cards.preview().value("selected_card_id").toString()
+                           == workspace.property("selectedCardId").toString(),
+                "keyboard navigation updates the selection, editor and preview together"
+            );
+            sendKey(Qt::Key_End);
+            require(list.property("currentIndex").toInt() == 2, "End selects the final card");
+            sendKey(Qt::Key_Up);
+            require(list.property("currentIndex").toInt() == 1, "Up selects the preceding card");
+            click(*window, child(root, "cardKitRow-picture-text"));
+            require(
+                list.property("currentIndex").toInt() == 2,
+                "a row click updates the list index after keyboard navigation"
+            );
+        }
         click(*window, child(root, "deckImageMenuButton"));
         evaluate(workspace, "selectedCardId = 'landscape'");
         evaluate(child(root, "cardKitGenerateArtwork"), "triggered()");
@@ -783,6 +963,70 @@ bool deck_native_smoke::verify(
         write(QDir(directory).filePath("print-plan.json"), fullPlan);
         const auto plan = card_print::prepare(fullPlan);
         verifyDashedCutGuides(*plan);
+        {
+            int changes = 0;
+            const auto connection =
+                QObject::connect(&printing, &CardPrintController::previewChanged, &printing, [&] {
+                    ++changes;
+                });
+            require(printing.showPage(0) && changes == 0, "current print page is a no-op");
+            const auto first = printing.previewSource();
+            click(*window, child(root, "cardPrintNext"));
+            const auto second = printing.previewSource();
+            require(
+                printing.pageIndex() == 1 && first != second && changes == 1,
+                "the Next button displays the second page"
+            );
+            click(*window, child(root, "cardPrintPrevious"));
+            require(
+                printing.pageIndex() == 0 && printing.previewSource() == first && changes == 2,
+                "the Previous button restores the first page with identical bytes"
+            );
+            require(
+                !printing.showPage(-1) && !printing.showPage(2) && printing.previewSource() == first
+                    && changes == 2,
+                "invalid pages preserve the current preview"
+            );
+            constexpr int repetitions = 16;
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < repetitions; ++i) {
+                const auto index = (i + 1) % 2;
+                require(
+                    printing.showPage(index)
+                        && printing.previewSource() == (index ? second : first),
+                    "cached print navigation preserves the exact page bytes"
+                );
+            }
+            const auto cachedNs = timer.nsecsElapsed();
+            timer.restart();
+            for (int i = 0; i < repetitions; ++i) {
+                const auto index = (i + 1) % 2;
+                QByteArray png;
+                QBuffer buffer(&png);
+                require(buffer.open(QIODevice::WriteOnly), "preview encoding buffer");
+                require(
+                    card_print::preview(*plan, index).save(&buffer, "PNG"),
+                    "encode reference page"
+                );
+                const auto expected =
+                    "data:image/png;base64," + QString::fromLatin1(png.toBase64());
+                require(
+                    expected == (index ? second : first),
+                    "cached source equals the shared painter"
+                );
+            }
+            const auto uncachedNs = timer.nsecsElapsed();
+            QObject::disconnect(connection);
+            write(
+                QDir(directory).filePath("print-preview-cache.json"),
+                {{"alternating_page_requests", repetitions},
+                 {"cached_navigation_ms", cachedNs / 1e6},
+                 {"reference_render_and_encode_ms", uncachedNs / 1e6},
+                 {"identical_reference_png", true},
+                 {"same_page_emits_no_change", true}}
+            );
+        }
         require(
             card_print::preview(*plan, 0).save(QDir(directory).filePath("print-page-1.png"))
                 && card_print::preview(*plan, 1).save(QDir(directory).filePath("print-page-2.png")),
@@ -793,6 +1037,7 @@ bool deck_native_smoke::verify(
             "print layout actual window"
         );
         const auto previousPlanVersion = printing.version();
+        const auto previousPlanPreview = printing.previewSource();
         click(*window, child(root, "cardSheetPreset-2x3"));
         settle(240);
         require(
@@ -801,6 +1046,14 @@ bool deck_native_smoke::verify(
                 && printing.plan().value("page_count").toInt() == 2,
             "quick grid applies exact two-column three-row layout"
         );
+        {
+            const auto changedPage = printing.previewSource();
+            require(
+                changedPage != previousPlanPreview && printing.showPage(1) && printing.showPage(0)
+                    && printing.previewSource() == changedPage,
+                "changed print plan owns a fresh cache and exact first-page source"
+            );
+        }
         const auto stalePdf = QDir(directory).filePath("stale-print.pdf");
         require(
             !printing.exportPdf(QUrl::fromLocalFile(stalePdf), previousPlanVersion)
@@ -1080,6 +1333,21 @@ bool deck_native_smoke::verify(
                 "closeLayout()"
             );
             settle(100);
+            const QVariantMap versionSheet{
+                {"columns", 1},
+                {"rows", 1},
+                {"content", "repeat"},
+                {"card_id", "many"},
+                {"copies", 2}
+            };
+            require(
+                printing.prepare(selectedSource, {}, versionSheet),
+                "prime the old version's preview cache"
+            );
+            const auto oldVersion = printing.version();
+            const auto oldFirst = printing.previewSource();
+            require(printing.showPage(1), "prime the old version's second page");
+            const auto oldSecond = printing.previewSource();
             auto changed = selectedComposition;
             changed["name"] = QString::fromUtf8("更新 / Cards: title");
             changed["cards"] =
@@ -1088,10 +1356,34 @@ bool deck_native_smoke::verify(
                 cards.save(changed.toVariantMap()) && cards.review("many") && cards.accept(),
                 "accept revised card content with the old repeat selection removed"
             );
+            const auto revisedSource = cards.source();
             require(
-                cards.source() != selectedSource && openCurrentSheet(),
-                "reopen layout after accepting a new card version"
+                revisedSource.value("artifact_id") == selectedSource.value("artifact_id")
+                    && revisedSource.value("revision_id") != selectedSource.value("revision_id")
+                    && printing.prepare(revisedSource, {}, versionSheet, true)
+                    && printing.pageIndex() == 0,
+                "prepare the new revision of the same card set and sheet settings"
             );
+            const auto newFirst = printing.previewSource();
+            require(
+                newFirst != oldFirst && printing.showPage(1)
+                    && printing.previewSource() != oldSecond && printing.showPage(0)
+                    && printing.previewSource() == newFirst,
+                "the new revision replaces both cached pages and is stable on return"
+            );
+            const auto obsoletePdf = QDir(directory).filePath("obsolete-version.pdf");
+            require(
+                !printing.exportPdf(QUrl::fromLocalFile(obsoletePdf), oldVersion)
+                    && !QFileInfo::exists(obsoletePdf),
+                "a destination chosen for the old revision cannot export the new sheet"
+            );
+            require(
+                printing.prepare(selectedSource, {}, versionSheet, true)
+                    && printing.pageIndex() == 0 && printing.previewSource() == oldFirst
+                    && printing.showPage(1) && printing.previewSource() == oldSecond,
+                "the historical revision still produces its exact pages"
+            );
+            require(openCurrentSheet(), "reopen layout after accepting a new card version");
             const auto restoredOptions = printing.plan().value("options").toMap();
             require(
                 printing.plan().value("source").toMap() == cards.source()
@@ -1312,7 +1604,7 @@ bool deck_native_smoke::verify(
                 QJsonDocument(record).toJson(QJsonDocument::Compact)
             );
             stored.sync();
-            ExternalImageTaskController resumed(backend, cards, documents, taskSettings);
+            ExternalImageTaskController resumed(backend, cards, documents, taskSettings, directory);
             require(resumed.running(), "restored controller resumes a live external process");
             external.terminate();
             require(external.waitForFinished(1000), "external process exits without a result");
@@ -1393,7 +1685,7 @@ bool deck_native_smoke::verify(
                 "settings preserve selected alias"
             );
             const auto taskSettings = QDir(aliasRoot).filePath("task.ini");
-            ExternalImageTaskController captured(backend, cards, selected, taskSettings);
+            ExternalImageTaskController captured(backend, cards, selected, taskSettings, directory);
             require(
                 captured.begin("A spring tree", 750, 1050, "spring"),
                 "capture first executable before promotion"
@@ -1623,6 +1915,155 @@ bool deck_native_smoke::verify(
             documents,
             QDir(directory).filePath("block-workflow")
         );
+        {
+            const QDir folder(QDir(directory).filePath("template-workflow"));
+            require(QDir().mkpath(folder.absolutePath()), "template smoke directory");
+            QFile templateFile(folder.filePath("frame.svg"));
+            require(templateFile.open(QIODevice::WriteOnly), "shared SVG source");
+            const QByteArray svg = R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 880">
+<style>.frame{fill:#F08020}.name{font-size:40}</style>
+<rect class="frame" width="630" height="880"/>
+<image id="artwork" x="30" y="30" width="570" height="620" preserveAspectRatio="xMidYMid slice"/>
+<text id="name" class="name" x="35" y="725">Sample</text>
+<text id="stage" x="35" y="775">Sample stage</text>
+</svg>)svg";
+            require(templateFile.write(svg) == svg.size(), "write shared SVG source");
+            templateFile.close();
+            QImage art(120, 70, QImage::Format_RGB32);
+            art.fill(QColor("#144999"));
+            require(art.save(folder.filePath("art-a.png")), "first template illustration");
+            art.fill(QColor("#955428"));
+            require(art.save(folder.filePath("art-b.png")), "second template illustration");
+            const auto manifest = folder.filePath("cards.json");
+            write(
+                manifest,
+                QJsonDocument::fromJson(R"json({
+                    "schema":"deck.template-project/1","name":"Native template check","template":"frame.svg",
+                    "palettes":{"Forest":{"#F08020":"#2060A0"}},
+                    "cards":[{"id":"a","artwork":"art-a.png","palette":"Forest","fields":{"name":"First","stage":"幼年期Ⅰ"}},
+                             {"id":"b","artwork":"art-b.png","palette":"Forest","fields":{"name":"Second"}}]
+                })json").object()
+            );
+            require(
+                documents.importTemplate(
+                    QUrl::fromLocalFile(manifest), QUrl::fromLocalFile(folder.absolutePath()), "Template proof"
+                )
+                    && wait([&] { return !documents.importingTemplate(); })
+                    && documents.error().isEmpty()
+                    && cards.draft().value("composition").toMap().contains("front_template"),
+                "document controller imports a template project and the window opens its draft"
+            );
+            evaluate(workspace, "selectedCardId = 'a'; inspectorTab = 0");
+            auto& secondThumbnail = child(root, "cardKitThumbnail-b");
+            const auto secondThumbnailImage = [&] {
+                const auto source = secondThumbnail.property("source").toUrl().toString();
+                const auto prefix = QStringLiteral("data:image/png;base64,");
+                return source.startsWith(prefix)
+                           ? QImage::fromData(QByteArray::fromBase64(source.sliced(prefix.size()).toLatin1()))
+                           : QImage{};
+            };
+            require(
+                wait([&] { return secondThumbnail.property("previewReady").toBool(); }, 5000)
+                    && workspace.property("selectedCardId") == "a",
+                "the unselected SVG card automatically loads a sidebar thumbnail"
+            );
+            const auto originalThumbnail = secondThumbnailImage();
+            require(
+                !originalThumbnail.isNull()
+                    && originalThumbnail.pixelColor(originalThumbnail.width() / 2, 34) == QColor("#955428"),
+                "an unselected thumbnail uses its own pinned artwork and SVG frame"
+            );
+            auto& name = child(root, "cardTemplateField-name");
+            require(name.property("visible").toBool() && name.property("text") == "First", "bound text is editable");
+            evaluate(name, "text = '山 & 河'; textEdited()");
+            require(evaluate(workspace, "flush()").toBool(), "save an edited template field");
+            auto& paletteButton = child(root, "cardTemplateEditPalette");
+            require(
+                wait([&] { return paletteButton.property("enabled").toBool(); }, 4000)
+                    && cards.preview().value("svg").toString().contains("山 &amp; 河"),
+                "preview refreshes the edited text and exposes the source colors"
+            );
+            click(*window, paletteButton);
+            settle(120);
+            auto& swatch = child(root, "cardTemplateSwatch-#F08020");
+            evaluate(swatch, "text = '#307046'; textEdited()");
+            click(*window, child(root, "cardTemplateSavePalette"));
+            require(
+                cards.draft().value("composition").toMap().value("front_template").toMap()
+                    .value("palettes").toMap().value("Forest").toMap().value("#F08020") == "#307046",
+                "palette editor updates the shared palette by name"
+            );
+            require(
+                wait([&] {
+                    const auto updated = secondThumbnailImage();
+                    return secondThumbnail.property("previewReady").toBool() && !updated.isNull()
+                           && updated.pixelColor(3, 3) == QColor("#307046");
+                }, 5000) && workspace.property("selectedCardId") == "a",
+                "a saved palette update refreshes the unselected thumbnail"
+            );
+            art.fill(QColor("#7444A0"));
+            const auto replacement = folder.filePath("art-c.png");
+            require(art.save(replacement), "replacement template illustration");
+            require(
+                evaluate(
+                    workspace,
+                    "importArtwork(" + literal(QUrl::fromLocalFile(replacement).toString())
+                        + ", selectedCardId, backend.projectId, controller.draft.artifact_id, backend.bundlePath)"
+                ).toBool(),
+                "the standard artwork intake binds a new source to the selected template card"
+            );
+            require(cards.review("a") && cards.accept(), "review and accept the two templated cards");
+            require(printing.prepare(cards.source(), {}, {}), "use the normal PDF plan for an SVG template");
+            const auto planRequest = folder.filePath("plan.json");
+            write(planRequest, {{"action", "print_plan"}, {"source", QJsonObject::fromVariantMap(cards.source())}});
+            const auto plan = card_print::prepare(
+                documents.cli().run({"card-kit", backend.bundlePath(), planRequest})["print_plan"].toObject()
+            );
+            require(
+                plan->cards.value("a").contains("山 &amp; 河") && plan->cards.value("a").contains("#307046")
+                    && plan->cards.value("b").contains("Second") && plan->cards.value("b").contains("#307046"),
+                "the same palette applies to both cards and each keeps its own text"
+            );
+            const auto printed = card_print::preview(*plan, 0);
+            const auto rect = plan->pages.first().placements.first().content_rect_mm;
+            const auto scale = 1200. / std::max(plan->sheet_mm.width(), plan->sheet_mm.height());
+            require(
+                printed.pixelColor(qRound((rect.x() + 1) * scale), qRound((rect.y() + 1) * scale))
+                    == QColor("#307046")
+                    && printed.pixelColor(qRound(rect.center().x() * scale), qRound(rect.center().y() * scale))
+                           == QColor("#7444A0"),
+                "the native sheet painter draws the recolored frame and replacement artwork"
+            );
+            const auto templatePdf = folder.filePath("template.pdf");
+            require(
+                printing.exportPdf(QUrl::fromLocalFile(templatePdf), printing.version())
+                    && wait([&] { return !printing.running(); }) && printing.error().isEmpty(),
+                "native PDF exports the template set"
+            );
+            const auto output = folder.filePath("exported");
+            require(
+                documents.exportTemplate(
+                    QUrl::fromLocalFile(output), cards.draft().value("artifact_id").toString(),
+                    cards.draft().value("draft_digest").toString()
+                )
+                    && QFileInfo::exists(QDir(output).filePath("cards.json")),
+                "desktop exports editable template source files"
+            );
+            auto& search = child(root, "deckCardSearch");
+            evaluate(workspace, "cardQuery = 'second'");
+            evaluate(search, "accepted()");
+            require(child(root, "cardKitCardList").property("count").toInt() == 1
+                        && workspace.property("selectedCardId") == "b"
+                        && child(root, "cardKitPosition-b").property("text").toString().startsWith("02"),
+                    "search selects a stable template card and keeps its full-set number");
+            evaluate(workspace, "cardQuery = ''; selectedCardId = 'a'");
+#if defined(Q_OS_UNIX)
+            auto* codex = qobject_cast<CodexArtworkController*>(root.property("codexArtwork").value<QObject*>());
+            require(codex != nullptr, "Deck owns the Codex artwork controller");
+            preferences.setLanguageMode("en");
+            verifyCodexArtwork(root, *window, *codex, cards, backend, folder);
+#endif
+        }
         write(
             QDir(directory).filePath("report.json"),
             {{"status", "passed"},
@@ -1664,6 +2105,7 @@ bool deck_native_smoke::verify(
              {"pdf_missing_or_stale_destination_rejected", true},
              {"layout_workflow", layoutWorkflow},
              {"block_workflow", blockWorkflow},
+             {"template_workflow", true},
              {"workbench_screenshots", uiEvidence}}
         );
         qInfo().noquote() << "Deck native smoke passed:" << directory;

@@ -19,6 +19,7 @@ pub use project::{
     CARD_BACK_RESOURCE_ID, CardKitAction, CardKitCandidate, CardKitDraft, CardKitError,
     CardKitExport, CardPrintCutLineStyle, CardPrintFlipEdge, CardPrintOptions, CardPrintPaper,
     CardPrintPlan, CardPrintRequestOptions, CardPrintSide, CardPrintSides, CardPrintSidesOptions,
+    CardTemplateSvg,
 };
 pub use project::{
     PictureBookCandidate, PictureBookDraft, PictureBookDraftAction, PictureBookError,

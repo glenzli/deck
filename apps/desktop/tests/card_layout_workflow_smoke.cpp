@@ -301,8 +301,62 @@ QJsonObject card_layout_workflow_smoke::verify(
         printing.showPage(1) && printing.pageSide() == "back" && printing.sheetIndex() == 0,
         "preview navigation identifies the actual back of sheet one"
     );
-    evaluate(*dialog, "flipEdge = 1; backOffsetX = 0.5; backOffsetY = -0.5; refresh()");
-    require(printing.ready(), "small back calibration may use blank paper margin");
+    evaluate(*dialog, "chooseGrid(1, 2); advanced = true");
+    settle(240);
+    require(
+        printing.ready() && printing.plan().value("page_count").toInt() == 4 && printing.showPage(3)
+            && printing.sheetIndex() == 1 && printing.pageSide() == "back",
+        "calibration starts on the back of the second physical sheet"
+    );
+    auto preview = printing.previewSource();
+    int unexpectedResets = 0;
+    for (const auto* change : {"flipEdge = 1", "backOffsetX = 0.5", "backOffsetY = -0.5"}) {
+        const auto version = printing.version();
+        evaluate(*dialog, QString::fromLatin1(change) + "; queueRefresh()");
+        settle(240);
+        require(
+            printing.ready() && printing.version() != version,
+            "calibration prepares a new sheet"
+        );
+        if (printing.sheetIndex() != 1 || printing.pageSide() != "back") {
+            ++unexpectedResets;
+            require(printing.showPage(3), "return to the back of the second sheet to continue");
+        }
+        require(
+            printing.previewSource() != preview,
+            "each calibration edit changes the back preview"
+        );
+        preview = printing.previewSource();
+    }
+    write(
+        QDir(directory).filePath("duplex-navigation.json"),
+        {{"calibration_edits", 3}, {"unexpected_page_resets", unexpectedResets}}
+    );
+    require(unexpectedResets == 0, "calibration keeps the current physical sheet and side");
+    evaluate(*dialog, "sideMode = 2; queueRefresh()");
+    settle(240);
+    require(
+        printing.pageIndex() == 1 && printing.sheetIndex() == 1 && printing.pageSide() == "back",
+        "switching to backs only preserves the same sheet and face"
+    );
+    evaluate(*dialog, "sideMode = 0; queueRefresh()");
+    settle(240);
+    require(
+        printing.pageIndex() == 1 && printing.sheetIndex() == 1 && printing.pageSide() == "front",
+        "switching to fronts only keeps the sheet and selects its available face"
+    );
+    evaluate(*dialog, "sideMode = 1; queueRefresh()");
+    settle(240);
+    require(
+        printing.pageIndex() == 2 && printing.pageSide() == "front" && printing.showPage(3),
+        "returning to duplex preserves the second sheet's front"
+    );
+    evaluate(*dialog, "chooseGrid(2, 2)");
+    settle(240);
+    require(
+        printing.pageIndex() == 1 && printing.sheetIndex() == 0 && printing.pageSide() == "back",
+        "a smaller sheet count clamps to the last remaining back"
+    );
     evaluate(*dialog, "closeLayout()");
     evaluate(*workspace, "acceptAndPrint()");
     require(
@@ -311,10 +365,14 @@ QJsonObject card_layout_workflow_smoke::verify(
             && dialog->property("backOffsetY").toDouble() == -0.5,
         "duplex mode, binding edge and calibration survive returning to cards"
     );
+    require(
+        printing.pageIndex() == 0 && printing.sheetIndex() == 0 && printing.pageSide() == "front",
+        "opening the dialog starts at the first PDF page"
+    );
     const auto pdf = QDir(directory).filePath("duplex-native.pdf");
     require(
-        printing.exportPdf(QUrl::fromLocalFile(pdf), printing.version()),
-        "start duplex PDF export"
+        printing.showPage(1) && printing.exportPdf(QUrl::fromLocalFile(pdf), printing.version()),
+        "start the full duplex PDF export while viewing a back"
     );
     QElapsedTimer elapsed;
     elapsed.start();
@@ -334,6 +392,7 @@ QJsonObject card_layout_workflow_smoke::verify(
         {"duplex_partial_sheet", true},
         {"back_persistence", true},
         {"back_calibration", true},
+        {"preview_keeps_sheet_and_side", true},
         {"duplex_session_choices", true},
         {"saved_preset_ui", true},
         {"batch_content_preserved", true},

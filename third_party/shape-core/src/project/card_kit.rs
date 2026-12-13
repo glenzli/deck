@@ -4,6 +4,8 @@ mod draft;
 mod export;
 mod layout;
 mod preview;
+mod template;
+pub use template::CardTemplateSvg;
 mod print;
 
 pub use draft::CardKitDraft;
@@ -20,8 +22,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use shape_domain::{
     ArtifactContentContract, ArtifactId, ArtifactKind, ArtifactRevision, CARD_KIT_MEDIA_TYPE,
-    CardKitDocument, CardKitRequest, ContentDigest, ContentRef, IntentSpec, RevisionId,
-    Transformation, TransformationKind, WorkingInput, WorkingOperatorDraft,
+    CARD_TEMPLATE_MAX_BYTES, CardKitDocument, CardKitRequest, ContentDigest, ContentRef,
+    IntentSpec, RevisionId, Transformation, TransformationKind, WorkingInput, WorkingOperatorDraft,
 };
 use shape_execution::{
     CapabilityId, ExecutionCoordinator, ExecutionFailure, ExecutionOutput, ExecutionReceipt,
@@ -88,6 +90,11 @@ pub enum CardKitAction {
         draft_digest: String,
         #[serde(default)]
         card_id: Option<String>,
+    },
+    PreviewThumbnails {
+        artifact_id: ArtifactId,
+        draft_digest: String,
+        card_ids: Vec<String>,
     },
     Accept {
         artifact_id: ArtifactId,
@@ -192,6 +199,14 @@ impl ShapeProject {
                 Ok(
                     json!({"draft":draft,"review_digest":candidate.review_digest(),"preview":self.preview_card_kit_with_back(&draft.composition, card_id.as_deref())?}),
                 )
+            }
+            CardKitAction::PreviewThumbnails {
+                artifact_id,
+                draft_digest,
+                card_ids,
+            } => {
+                let draft = self.checked_card_kit_draft(artifact_id, &draft_digest)?;
+                self.preview_card_kit_thumbnails(&draft.composition, &card_ids)
             }
             CardKitAction::Accept {
                 artifact_id,
@@ -396,7 +411,13 @@ impl ShapeProject {
                     "a card material head changed; choose its version explicitly",
                 ));
             }
-            let max_bytes = if kind == ArtifactKind::ImageRaster {
+            let is_template = request
+                .front_template
+                .as_ref()
+                .is_some_and(|template| template.source == source);
+            let max_bytes = if is_template {
+                CARD_TEMPLATE_MAX_BYTES
+            } else if kind == ArtifactKind::ImageRaster {
                 20 * 1024 * 1024
             } else {
                 8192
@@ -444,6 +465,7 @@ impl ShapeProject {
                 image_dimensions,
             });
         }
+        template::for_request(request, &materials)?;
         Ok(materials)
     }
 

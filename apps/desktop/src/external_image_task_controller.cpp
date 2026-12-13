@@ -21,10 +21,14 @@ ExternalImageTaskController::ExternalImageTaskController(
     CardKitController& cards,
     DeckDocumentController& documents,
     const QString& settings,
+    const QString& taskRoot,
     QObject* parent
 )
     : QObject(parent), backend_(backend), cards_(cards), documents_(documents),
-      settings_(settings, QSettings::IniFormat) {
+      settings_(settings, QSettings::IniFormat),
+      task_root_(taskRoot.isEmpty()
+                     ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+                     : taskRoot) {
     poll_.setInterval(500);
     connect(&poll_, &QTimer::timeout, this, &ExternalImageTaskController::poll);
     connect(&backend_, &DesktopBackend::projectChanged, this, [this] { emit changed(); });
@@ -163,9 +167,7 @@ bool ExternalImageTaskController::begin(
         error_.clear();
         project_path_ = backend_.bundlePath();
         const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        const auto directory =
-            QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
-                .filePath("image-tasks/" + id);
+        const auto directory = QDir(task_root_).filePath("image-tasks/" + id);
         if (!QDir().mkpath(directory))
             throw std::runtime_error("task folder unavailable");
         request_path_ = QDir(directory).filePath("request.json");

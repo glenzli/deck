@@ -3,6 +3,8 @@
 #include "card_kit_controller.hpp"
 #include "card_layout_preset_store.hpp"
 #include "card_print_controller.hpp"
+#include "card_thumbnail_controller.hpp"
+#include "codex_artwork_controller.hpp"
 #include "deck_cli_client.hpp"
 #include "deck_document_controller.hpp"
 #include "deck_exchange_controller.hpp"
@@ -117,7 +119,7 @@ int main(int argc, char* argv[]) {
         parser.isSet("evidence") ? parser.value("evidence")
         : !qEnvironmentVariable("DECK_SMOKE_EVIDENCE").isEmpty()
             ? qEnvironmentVariable("DECK_SMOKE_EVIDENCE")
-            : QDir::temp().filePath(
+            : QDir(QDir::temp().canonicalPath()).filePath(
                   "deck-native-" + QUuid::createUuid().toString(QUuid::WithoutBraces)
               );
     const auto settings =
@@ -138,10 +140,14 @@ int main(int argc, char* argv[]) {
         &app
     );
     CardPrintController print(backend, cli, &app);
+    CardThumbnailController thumbnails(backend, cli, &app);
+    CodexArtworkController codexArtwork(backend, cards, cli, settings, &app);
     MaterialEditController material(backend, settings, &app);
     DeckDocumentController documents(backend, cli, settings, &app);
     DeckExchangeController exchange(backend, cards, documents, settings, &app);
-    ExternalImageTaskController imageTask(backend, cards, documents, settings, &app);
+    ExternalImageTaskController imageTask(
+        backend, cards, documents, settings, smoke ? evidence : QString{}, &app
+    );
     CardDraftAssistant assistant(cliPath, settings, &app);
     QObject::connect(
         &preferences,
@@ -204,6 +210,8 @@ int main(int argc, char* argv[]) {
          {"cardKit", QVariant::fromValue(&cards)},
          {"layoutPresets", QVariant::fromValue(&layoutPresets)},
          {"cardPrint", QVariant::fromValue(&print)},
+         {"cardThumbnails", QVariant::fromValue(&thumbnails)},
+         {"codexArtwork", QVariant::fromValue(&codexArtwork)},
          {"materialEdit", QVariant::fromValue(&material)},
          {"preferences", QVariant::fromValue(&preferences)},
          {"documents", QVariant::fromValue(&documents)},

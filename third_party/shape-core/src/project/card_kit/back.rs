@@ -23,7 +23,7 @@ pub(super) fn composition(request: &CardKitRequest) -> Result<CardKitRequest, Ca
         } => ("image", background_color.as_str(), *artwork, *image_fit),
     };
     let mut result = request.clone();
-    if request.layout.is_none() {
+    if request.layout.is_none() && request.front_template.is_none() {
         result.canvas_width = 750;
         result.canvas_height = 1050;
     }
@@ -35,6 +35,7 @@ pub(super) fn composition(request: &CardKitRequest) -> Result<CardKitRequest, Ca
         json!({"id":"back","artwork":artwork}),
     )?];
     result.back = None;
+    result.front_template = None;
     Ok(result)
 }
 
@@ -67,7 +68,7 @@ impl ShapeProject {
         if request.back.is_some() {
             let back = composition(request)?;
             let materials = self.card_kit_materials(&back, false)?;
-            let rendered = preview::render_card(&back, &back.cards[0], &materials);
+            let rendered = preview::render_card(&back, &back.cards[0], &materials)?;
             result["back"] = json!({"svg":rendered.svg,"ready_to_print":
                 !matches!(request.back, Some(CardKitBack::Image { artwork: None, .. }))
                 && !layout::missing(&layout::resolve(&back, &back.cards[0], &materials, true), &back.cards[0], &materials).contains(&"image_crop_limit")});

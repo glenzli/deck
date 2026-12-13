@@ -94,7 +94,7 @@ ShapeDialog {
             {cut_line_style: "dashed_grid", gap_mm: 0.2, stroke_width_mm: 0.2})
         const saved = sessionLayouts.find(item => item.key === layoutIdentity)
         restoreLayout(saved ? saved.settings : null, selectedId)
-        const result = refresh()
+        const result = refresh(false)
         open(); return result
     }
     function closeLayout() {
@@ -110,7 +110,7 @@ ShapeDialog {
     function resetLayout() {
         if (controller.running) return false
         restoreLayout(null, selectedCardId)
-        return refresh()
+        return refresh(false)
     }
     function useFixedSize() {
         if (controller.running) return
@@ -138,7 +138,7 @@ ShapeDialog {
         }
         queueRefresh()
     }
-    function refresh() {
+    function refresh(keepPreviewPage = true) {
         refreshTimer.stop()
         rememberLayout()
         const request = printOptions()
@@ -154,7 +154,7 @@ ShapeDialog {
             imposition.card_id = selectedCardId
             if (!fillSheet) imposition.copies = repeatCopies
         }
-        const result = controller.prepare(sourcePin, request, imposition)
+        const result = controller.prepare(sourcePin, request, imposition, keepPreviewPage)
         if (result) options = Object.assign({}, controller.plan.options)
         return result
     }

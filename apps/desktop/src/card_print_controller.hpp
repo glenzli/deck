@@ -1,6 +1,7 @@
 //! Transient exact-version print preparation, preview navigation and file-export lifecycle.
 #pragma once
 #include "card_print_export.hpp"
+#include <QCache>
 #include <QFutureWatcher>
 #include <QObject>
 #include <QUrl>
@@ -68,7 +69,8 @@ class CardPrintController : public QObject {
     Q_INVOKABLE bool prepare(
         const QVariantMap& source,
         const QVariantMap& options,
-        const QVariantMap& imposition = {}
+        const QVariantMap& imposition = {},
+        bool keepPreviewPage = false
     );
     Q_INVOKABLE bool showPage(int index);
     Q_INVOKABLE QUrl suggestedPdfDestination(const QUrl& folder) const;
@@ -89,6 +91,9 @@ class CardPrintController : public QObject {
     DesktopBackend& backend_;
     const DeckCliClient& cli_;
     std::shared_ptr<const card_print::Document> document_;
+    // Encoded sources are shared with QML; cache residency is bounded independently of page count.
+    // clear() invalidates the entire cache whenever the exact prepared document changes.
+    QCache<int, QString> preview_cache_{8 * 1024 * 1024};
     QString project_id_, project_path_, preview_, error_, problem_card_id_;
     QUrl exported_pdf_, pending_export_pdf_;
     int page_index_ = 0, version_ = 0, exported_pages_ = 0;

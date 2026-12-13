@@ -30,6 +30,7 @@ class ExternalImageTaskController final : public QObject {
         CardKitController&,
         DeckDocumentController&,
         const QString& settings,
+        const QString& taskRoot = {},
         QObject* parent = nullptr
     );
     ~ExternalImageTaskController() override;
@@ -74,6 +75,7 @@ class ExternalImageTaskController final : public QObject {
     CardKitController& cards_;
     DeckDocumentController& documents_;
     QSettings settings_;
+    QString task_root_;
     QTimer poll_;
     QFutureWatcher<QString> probe_;
     QJsonObject request_, imported_;
