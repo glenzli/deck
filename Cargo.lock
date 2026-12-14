@@ -284,6 +284,7 @@ dependencies = [
 name = "deck-cli"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "image",
  "infer-runtime-client",

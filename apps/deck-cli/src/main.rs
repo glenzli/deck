@@ -87,6 +87,9 @@ fn run() -> Result<Value> {
         Some("create") if extra.is_empty() => project::create(&project, &request),
         Some("card-kit") if extra.is_empty() => project::card_action(&project, &request),
         Some("import-raster") if extra.is_empty() => project::import_raster(&project, &request),
+        Some("artwork-reference") if extra.is_empty() => {
+            project::artwork_reference(&project, &request)
+        }
         Some("preview-artwork") if extra.is_empty() => project::preview_artwork(&project, &request),
         Some("import-template") => {
             let name = match extra.as_slice() {

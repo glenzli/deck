@@ -243,6 +243,295 @@
         </message>
     </context>
     <context>
+        <name>CardChatActions</name>
+        <message>
+            <source>The response includes cards outside the chosen scope. Choose the intended cards and try again.</source>
+            <translation>回复中包含所选范围外的卡片。请选择要处理的卡片后重试。</translation>
+        </message>
+        <message>
+            <source>The response contains an invalid card field or text that is too long.</source>
+            <translation>回复中有无效的卡片字段，或文字过长。</translation>
+        </message>
+        <message>
+            <source>The response tries to replace content hidden by the card layout.</source>
+            <translation>回复试图替换当前版式隐藏的内容。</translation>
+        </message>
+        <message>
+            <source>The card uses an accepted text material. Its binding was kept.</source>
+            <translation>这张卡片使用已采用的文本素材。素材绑定已保留。</translation>
+        </message>
+        <message>
+            <source>An SVG field must use an existing slot and fit on one line.</source>
+            <translation>SVG 字段必须使用已有的位置，且文字只能有一行。</translation>
+        </message>
+        <message>
+            <source>Card quantities must be between 1 and 999.</source>
+            <translation>卡片数量必须在 1 到 999 之间。</translation>
+        </message>
+        <message>
+            <source>These palettes need a shared SVG template.</source>
+            <translation>这些配色需要共享 SVG 模板。</translation>
+        </message>
+        <message>
+            <source>Use an existing palette or a unique name and colors from the shared SVG.</source>
+            <translation>请使用现有配色，或用共享 SVG 中的颜色创建名称唯一的配色。</translation>
+        </message>
+        <message>
+            <source>The response contains an invalid layout value.</source>
+            <translation>回复中有无效的版式设置。</translation>
+        </message>
+        <message>
+            <source>The response uses a missing block or a block outside the card canvas.</source>
+            <translation>回复引用了不存在的区块，或将区块放到了卡面以外。</translation>
+        </message>
+        <message>
+            <source>This edit requires a flexible card layout.</source>
+            <translation>此修改需要使用灵活版式。</translation>
+        </message>
+        <message>
+            <source>Each new card needs visible text.</source>
+            <translation>每张新卡片都需要可见文字。</translation>
+        </message>
+        <message>
+            <source>A card set can contain up to 64 cards.</source>
+            <translation>每套卡组最多可包含 64 张卡片。</translation>
+        </message>
+        <message>
+            <source>These edits would make the card set too large. Try a smaller group.</source>
+            <translation>这些修改会使卡组过大。请减少本次处理的卡片。</translation>
+        </message>
+        <message>
+            <source>Choose one card or All cards to run print preflight.</source>
+            <translation>请选择一张卡片或整套卡片进行打印预检。</translation>
+        </message>
+        <message>
+            <source>Print preflight needs both rows and columns between 1 and 8.</source>
+            <translation>打印预检的行数和列数都必须在 1 到 8 之间。</translation>
+        </message>
+        <message>
+            <source>Deck could not validate this response. Try again with a more specific request.</source>
+            <translation>Deck 无法验证此回复。请将要求写得更具体后重试。</translation>
+        </message>
+        <message>
+            <source>The card or draft changed while Codex was working. Send the request again for the current draft.</source>
+            <translation>Codex 处理期间，卡片或草稿已更改。请针对当前草稿重新发出请求。</translation>
+        </message>
+        <message>
+            <source>This message is too large or contains unsupported characters. Try sending a shorter message.</source>
+            <translation>这条消息过长或含有不支持的字符。请缩短消息后重试。</translation>
+        </message>
+        <message>
+            <source>Save the current changes before sending a message.</source>
+            <translation>请先保存当前修改，再发送消息。</translation>
+        </message>
+        <message>
+            <source>Choose at least one card before sending a message.</source>
+            <translation>请至少选择一张卡片后再发送消息。</translation>
+        </message>
+        <message>
+            <source>The current card face is still updating. Wait for its preview and send again.</source>
+            <translation>当前卡面仍在更新。请等待预览完成后再发送。</translation>
+        </message>
+        <message>
+            <source>Deck could not send this message to Codex.</source>
+            <translation>Deck 无法将这条消息发送给 Codex。</translation>
+        </message>
+        <message>
+            <source>Deck could not save these edits.</source>
+            <translation>Deck 无法保存这些修改。</translation>
+        </message>
+        <message numerus="yes">
+            <source>Created %n card(s).</source>
+            <translation>
+                <numerusform>已创建 %n 张卡片。</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>Added %n card(s).</source>
+            <translation>
+                <numerusform>已添加 %n 张卡片。</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>Updated %n card(s).</source>
+            <translation>
+                <numerusform>已更新 %n 张卡片。</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Selected %1.</source>
+            <translation>已定位到“%1”。</translation>
+        </message>
+        <message>
+            <source>The cards already match these edits.</source>
+            <translation>卡片内容已符合这些修改要求。</translation>
+        </message>
+        <message>
+            <source>The latest history entry cannot be restored for these cards. Check the scope or use the workbench’s Undo and Redo controls.</source>
+            <translation>无法对这些卡片恢复最近一次编辑。请检查范围，或使用工作区的撤销和重做按钮。</translation>
+        </message>
+        <message>
+            <source>Deck could not restore this draft edit.</source>
+            <translation>Deck 无法恢复此草稿编辑。</translation>
+        </message>
+        <message>
+            <source>Redid the latest draft edit.</source>
+            <translation>已重做最近一次草稿编辑。</translation>
+        </message>
+        <message>
+            <source>Undid the latest draft edit.</source>
+            <translation>已撤销最近一次草稿编辑。</translation>
+        </message>
+        <message>
+            <source>Deck could not start checking these cards.</source>
+            <translation>Deck 无法开始检查这些卡片。</translation>
+        </message>
+        <message>
+            <source>Deck could not check these cards.</source>
+            <translation>Deck 无法检查这些卡片。</translation>
+        </message>
+        <message numerus="yes">
+            <source>Checked %n card(s).</source>
+            <translation>
+                <numerusform>已检查 %n 张卡片。</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>%1 · %2</source>
+            <translation>%1 · %2</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n more card(s) need attention.</source>
+            <translation>
+                <numerusform>还有 %n 张卡片需要处理。</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>The saved draft changed. Generate again from the current card.</source>
+            <translation>保存的草稿已变化，请从当前卡片重新生成。</translation>
+        </message>
+        <message>
+            <source>Generating artwork needs one card that shows artwork and a valid image brief.</source>
+            <translation>生成插图需要一张显示插图的卡片和有效的图片说明。</translation>
+        </message>
+        <message>
+            <source>This card has no original artwork to use as a reference.</source>
+            <translation>这张卡片还没有可用作参考的插图。</translation>
+        </message>
+        <message>
+            <source>Attach exactly one PNG or JPEG for the artwork reference.</source>
+            <translation>请添加一张 PNG 或 JPEG 图片作为插图参考。</translation>
+        </message>
+        <message>
+            <source>Deck found no card content or layout issues.</source>
+            <translation>Deck 未发现卡片内容或版式问题。</translation>
+        </message>
+        <message>
+            <source>Use the full image or artwork with different proportions.</source>
+            <translation>请显示完整图片，或换用其他宽高比的插图。</translation>
+        </message>
+        <message>
+            <source>Shorten the text or adjust its layout.</source>
+            <translation>请缩短文字或调整版式。</translation>
+        </message>
+        <message>
+            <source>Add artwork.</source>
+            <translation>请添加插图。</translation>
+        </message>
+        <message>
+            <source>Add a title.</source>
+            <translation>请添加标题。</translation>
+        </message>
+        <message>
+            <source>Add text.</source>
+            <translation>请添加文字。</translation>
+        </message>
+        <message>
+            <source>Check the card’s content and layout.</source>
+            <translation>请检查卡片内容和版式。</translation>
+        </message>
+        <message>
+            <source>The chat selection changed. Run print preflight again.</source>
+            <translation>聊天选区已改变。请重新运行打印预检。</translation>
+        </message>
+        <message>
+            <source>US Letter</source>
+            <translation>美式信纸</translation>
+        </message>
+        <message>
+            <source>A4</source>
+            <translation>A4</translation>
+        </message>
+        <message>
+            <source>%1 × %2 mm</source>
+            <translation>%1 × %2 毫米</translation>
+        </message>
+        <message>
+            <source>%1 columns × %2 rows</source>
+            <translation>%1 列 × %2 行</translation>
+        </message>
+        <message>
+            <source>double-sided</source>
+            <translation>双面</translation>
+        </message>
+        <message>
+            <source>backs only</source>
+            <translation>仅卡背</translation>
+        </message>
+        <message>
+            <source>fronts only</source>
+            <translation>仅卡面</translation>
+        </message>
+        <message>
+            <source>Deck could not start print preflight.</source>
+            <translation>Deck 无法开始打印预检。</translation>
+        </message>
+        <message>
+            <source>Print preflight found a problem with these cards.</source>
+            <translation>打印预检发现这些卡片存在问题。</translation>
+        </message>
+        <message>
+            <source>all cards</source>
+            <translation>整套卡片</translation>
+        </message>
+        <message>
+            <source>Print preflight passed for %1 · %2 · %3 · %4.</source>
+            <translation>打印预检通过 · %1 · %2 · %3 · %4。</translation>
+        </message>
+        <message>
+            <source>Deck could not open the print preview.</source>
+            <translation>Deck 无法打开打印预览。</translation>
+        </message>
+        <message>
+            <source>The chat selection changed. Send the artwork request again.</source>
+            <translation>聊天选区已改变。请重新发送插图请求。</translation>
+        </message>
+        <message>
+            <source>Finish the other artwork task before starting a new one.</source>
+            <translation>请先完成另一项插图任务，再开始新任务。</translation>
+        </message>
+        <message>
+            <source>Deck could not start artwork generation for this card.</source>
+            <translation>Deck 无法开始为这张卡片生成插图。</translation>
+        </message>
+        <message>
+            <source>Artwork for %1</source>
+            <translation>“%1”的插图</translation>
+        </message>
+        <message>
+            <source>Kept the card unchanged.</source>
+            <translation>已保留原卡片。</translation>
+        </message>
+        <message>
+            <source>Updated the artwork for %1.</source>
+            <translation>已更新“%1”的插图。</translation>
+        </message>
+        <message>
+            <source>Print preflight was superseded by another print request.</source>
+            <translation>新的打印请求已取代此次打印预检。</translation>
+        </message>
+    </context>
+    <context>
         <name>CardColorPicker</name>
         <message>
             <source>Saturation and brightness</source>
@@ -636,6 +925,30 @@
             <translation>检查卡片</translation>
         </message>
         <message>
+            <source>Select shown</source>
+            <translation>全选显示项</translation>
+        </message>
+        <message>
+            <source>Select all</source>
+            <translation>全选</translation>
+        </message>
+        <message>
+            <source>Clear</source>
+            <translation>清除</translation>
+        </message>
+        <message>
+            <source>Clear chat card selection</source>
+            <translation>清除对话卡片选择</translation>
+        </message>
+        <message>
+            <source>%1 selected · %2 hidden by filters</source>
+            <translation>已选 %1 张 · %2 张被筛选隐藏</translation>
+        </message>
+        <message>
+            <source>%1 selected</source>
+            <translation>已选 %1 张</translation>
+        </message>
+        <message>
             <source>No matching cards</source>
             <translation>没有匹配的卡片</translation>
         </message>
@@ -644,8 +957,20 @@
             <translation>没有待处理的卡片</translation>
         </message>
         <message>
+            <source>Select %1 for chat</source>
+            <translation>选择“%1”用于对话</translation>
+        </message>
+        <message>
             <source>1 copy in this set</source>
             <translation>这套共 1 份</translation>
+        </message>
+        <message>
+            <source>Codex</source>
+            <translation>Codex</translation>
+        </message>
+        <message>
+            <source>Codex is working…</source>
+            <translation>Codex 正在处理…</translation>
         </message>
         <message>
             <source>Draft with Infer…</source>
@@ -1064,10 +1389,6 @@
             <translation>从立绘添加卡片…</translation>
         </message>
         <message>
-            <source>Create cards with AI…</source>
-            <translation>用 AI 创建卡牌…</translation>
-        </message>
-        <message>
             <source>Move up</source>
             <translation>上移</translation>
         </message>
@@ -1254,6 +1575,18 @@
         <message>
             <source>No matching images</source>
             <translation>没有匹配的图片</translation>
+        </message>
+        <message>
+            <source>Actual size · Scroll to inspect the whole image</source>
+            <translation>实际尺寸 · 滚动查看完整图片</translation>
+        </message>
+        <message>
+            <source>Candidate artwork</source>
+            <translation>候选插图</translation>
+        </message>
+        <message>
+            <source>Back to chat</source>
+            <translation>返回聊天</translation>
         </message>
         <message>
             <source>Paste one card per row, or copy table columns for title, text and image description. A title or body text is enough. A single column keeps every row as a card.</source>
@@ -2217,6 +2550,10 @@
             <translation>请选择可运行的 Codex CLI 文件。</translation>
         </message>
         <message>
+            <source>Preparing the reference image…</source>
+            <translation>正在准备参考图片…</translation>
+        </message>
+        <message>
             <source>Connecting to Codex…</source>
             <translation>正在连接 Codex…</translation>
         </message>
@@ -2289,12 +2626,28 @@
             <translation>请先保存草稿并选中要生成立绘的卡片。</translation>
         </message>
         <message>
+            <source>Choose one artwork reference for this request.</source>
+            <translation>请为这次生成选择一张参考图片。</translation>
+        </message>
+        <message>
+            <source>This card has no artwork to use as a reference.</source>
+            <translation>这张卡片还没有可用作参考的插图。</translation>
+        </message>
+        <message>
             <source>Could not create a temporary Codex workspace.</source>
             <translation>无法创建 Codex 的临时工作目录。</translation>
         </message>
         <message>
+            <source>Deck could not read the card’s saved artwork as a reference.</source>
+            <translation>Deck 无法读取这张卡片已保存的插图用作参考。</translation>
+        </message>
+        <message>
             <source>Choose a readable PNG or JPEG reference up to 20 MiB and 4096 pixels per side.</source>
             <translation>请选择有效的 PNG 或 JPEG 参考图，最大 20 MiB，每边最多 4096 像素。</translation>
+        </message>
+        <message>
+            <source>Deck could not verify a Codex session limited to image generation.</source>
+            <translation>Deck 无法确认此次 Codex 会话仅用于生成图片。</translation>
         </message>
         <message>
             <source>Codex returned a message larger than Deck can load.</source>
@@ -2305,12 +2658,28 @@
             <translation>Codex App Server 返回了无效的响应。</translation>
         </message>
         <message>
+            <source>Codex could not return the generated image.</source>
+            <translation>Codex 无法返回生成的图片。</translation>
+        </message>
+        <message>
             <source>Codex could not start this image request.</source>
             <translation>Codex 无法启动这次图片请求。</translation>
         </message>
         <message>
+            <source>Sign in with the Codex CLI to generate images.</source>
+            <translation>请通过 Codex CLI 登录后生成图片。</translation>
+        </message>
+        <message>
+            <source>Codex returned an invalid model list.</source>
+            <translation>Codex 返回的模型列表无效。</translation>
+        </message>
+        <message>
             <source>Codex did not list an available model that accepts image references.</source>
             <translation>Codex 未提供可接收参考图的可用模型。</translation>
+        </message>
+        <message>
+            <source>Deck could not isolate Codex from external instruction files.</source>
+            <translation>Deck 无法将 Codex 与外部指令文件隔离。</translation>
         </message>
         <message>
             <source>Codex did not create an image task.</source>
@@ -2319,6 +2688,18 @@
         <message>
             <source>Codex did not start an image turn.</source>
             <translation>Codex 未能开始生成图片。</translation>
+        </message>
+        <message>
+            <source>Codex reported a different model for this request.</source>
+            <translation>Codex 报告此请求使用了其他模型。</translation>
+        </message>
+        <message>
+            <source>Codex reported a different reasoning effort for this request.</source>
+            <translation>Codex 报告此请求使用了不同的推理强度。</translation>
+        </message>
+        <message>
+            <source>Codex routed this request to a different model. Deck discarded the response.</source>
+            <translation>Codex 将此请求转发给了其他模型，Deck 已丢弃此回复。</translation>
         </message>
         <message>
             <source>Codex could not finish this image request.</source>
@@ -2442,6 +2823,429 @@
         <message>
             <source>Use in this draft</source>
             <translation>用于本卡草稿</translation>
+        </message>
+    </context>
+    <context>
+        <name>CodexChatController</name>
+        <message>
+            <source>Codex chat cancelled.</source>
+            <translation>已取消 Codex 对话。</translation>
+        </message>
+        <message>
+            <source>Codex App Server did not respond in time.</source>
+            <translation>Codex App Server 未及时响应。</translation>
+        </message>
+        <message>
+            <source>Reading attachments…</source>
+            <translation>正在读取附件…</translation>
+        </message>
+        <message>
+            <source>Connecting to Codex…</source>
+            <translation>正在连接 Codex…</translation>
+        </message>
+        <message>
+            <source>Loading Codex models…</source>
+            <translation>正在加载 Codex 模型…</translation>
+        </message>
+        <message>
+            <source>Starting Codex chat…</source>
+            <translation>正在启动 Codex 对话…</translation>
+        </message>
+        <message>
+            <source>Codex is thinking…</source>
+            <translation>Codex 正在思考…</translation>
+        </message>
+        <message>
+            <source>Receiving the response…</source>
+            <translation>正在接收回复…</translation>
+        </message>
+        <message>
+            <source>Cancelling Codex chat…</source>
+            <translation>正在取消 Codex 对话…</translation>
+        </message>
+        <message>
+            <source>Codex chat failed.</source>
+            <translation>Codex 对话失败。</translation>
+        </message>
+        <message>
+            <source>The selected Codex CLI is unavailable. Choose another executable or detect it automatically in Deck preferences.</source>
+            <translation>所选 Codex CLI 不可用。请在 Deck 偏好设置中选择其他可执行文件，或启用自动检测。</translation>
+        </message>
+        <message>
+            <source>Choose the Codex CLI in Deck preferences or install it first.</source>
+            <translation>请在 Deck 偏好设置中选择 Codex CLI，或先安装它。</translation>
+        </message>
+        <message>
+            <source>Enter a request for Codex.</source>
+            <translation>请输入要交给 Codex 的请求。</translation>
+        </message>
+        <message>
+            <source>Refresh Codex models and choose a model.</source>
+            <translation>请刷新 Codex 模型列表并选择一个模型。</translation>
+        </message>
+        <message>
+            <source>Choose up to four local files or a current card face to attach.</source>
+            <translation>可附上本地文件或当前卡面，合计最多四个附件。</translation>
+        </message>
+        <message>
+            <source>Deck could not prepare the Codex response format.</source>
+            <translation>Deck 无法准备 Codex 回复所需的格式。</translation>
+        </message>
+        <message>
+            <source>This request exceeds the Codex chat size limit.</source>
+            <translation>此请求超出 Codex 对话的大小限制。</translation>
+        </message>
+        <message>
+            <source>Choose readable PNG, JPEG, or UTF-8 text files.</source>
+            <translation>请选择可读取的 PNG、JPEG 或 UTF-8 文本文件。</translation>
+        </message>
+        <message>
+            <source>Text attachments must be valid UTF-8 and total at most 64 KiB.</source>
+            <translation>文本附件必须使用有效的 UTF-8 编码，总大小最多为 64 KiB。</translation>
+        </message>
+        <message>
+            <source>Images must be readable PNG or JPEG, up to 5 MiB each and 4096 pixels per side.</source>
+            <translation>图片必须为可读取的 PNG 或 JPEG，每张最多 5 MiB，宽和高均不得超过 4096 像素。</translation>
+        </message>
+        <message>
+            <source>Deck could not attach the current card face.</source>
+            <translation>Deck 无法附上当前卡面。</translation>
+        </message>
+        <message>
+            <source>This Codex model accepts text attachments only.</source>
+            <translation>此 Codex 模型仅支持文本附件。</translation>
+        </message>
+        <message>
+            <source>Could not create a temporary Codex workspace.</source>
+            <translation>无法创建 Codex 的临时工作目录。</translation>
+        </message>
+        <message>
+            <source>Could not start the configured Codex CLI.</source>
+            <translation>无法启动设置中的 Codex CLI。</translation>
+        </message>
+        <message>
+            <source>Deck could not isolate Codex from external instruction files.</source>
+            <translation>Deck 无法将 Codex 与外部指令文件隔离。</translation>
+        </message>
+        <message>
+            <source>Codex App Server disconnected.</source>
+            <translation>Codex App Server 已断开连接。</translation>
+        </message>
+        <message>
+            <source>Codex returned a message larger than Deck can load.</source>
+            <translation>Codex 返回的消息超出了 Deck 可读取的大小。</translation>
+        </message>
+        <message>
+            <source>Codex App Server returned an invalid response.</source>
+            <translation>Codex App Server 返回了无效的响应。</translation>
+        </message>
+        <message>
+            <source>Codex requested a tool that Deck Chat does not allow.</source>
+            <translation>Codex 请求了 Deck 对话不允许调用的工具。</translation>
+        </message>
+        <message>
+            <source>Deck could not verify a read-only Codex session with tools disabled.</source>
+            <translation>Deck 无法确认 Codex 会话为只读且已禁用工具。</translation>
+        </message>
+        <message>
+            <source>Could not load Codex models. Check the CLI and try again.</source>
+            <translation>无法加载 Codex 模型。请检查 CLI 后重试。</translation>
+        </message>
+        <message>
+            <source>Codex could not finish this request. Check the model and try again.</source>
+            <translation>Codex 未能完成此请求。请检查模型后重试。</translation>
+        </message>
+        <message>
+            <source>Sign in with the Codex CLI to use Codex Chat.</source>
+            <translation>请通过 Codex CLI 登录后使用 Codex 对话。</translation>
+        </message>
+        <message>
+            <source>Codex returned an invalid model list.</source>
+            <translation>Codex 返回的模型列表无效。</translation>
+        </message>
+        <message>
+            <source>Codex did not list any chat models.</source>
+            <translation>Codex 未返回可用于对话的模型。</translation>
+        </message>
+        <message>
+            <source>Codex reported a different model for this request.</source>
+            <translation>Codex 报告此请求使用了其他模型。</translation>
+        </message>
+        <message>
+            <source>Codex reported a different reasoning effort for this request.</source>
+            <translation>Codex 报告此请求使用了不同的推理强度。</translation>
+        </message>
+        <message>
+            <source>Codex routed this request to a different model. Deck discarded the response.</source>
+            <translation>Codex 将此请求转发给了其他模型，Deck 已丢弃此回复。</translation>
+        </message>
+        <message>
+            <source>Codex did not return a valid Deck response.</source>
+            <translation>Codex 未能返回有效的 Deck 回复。</translation>
+        </message>
+    </context>
+    <context>
+        <name>CodexChatPanel</name>
+        <message>
+            <source>Selected · %1</source>
+            <translation>已选 · %1</translation>
+        </message>
+        <message>
+            <source>All · %1</source>
+            <translation>整套 · %1</translation>
+        </message>
+        <message>
+            <source>The selected model does not support image attachments.</source>
+            <translation>所选模型不支持图片附件。</translation>
+        </message>
+        <message>
+            <source>Current card · %1</source>
+            <translation>当前卡 · %1</translation>
+        </message>
+        <message>
+            <source>No current card</source>
+            <translation>没有当前卡片</translation>
+        </message>
+        <message>
+            <source>Return to send · Shift+Return for a new line</source>
+            <translation>回车发送 · Shift+回车换行</translation>
+        </message>
+        <message>
+            <source>%1 to send · Return for a new line</source>
+            <translation>%1 发送 · 回车换行</translation>
+        </message>
+        <message>
+            <source>⌘+Return</source>
+            <translation>⌘+回车</translation>
+        </message>
+        <message>
+            <source>Ctrl+Return</source>
+            <translation>Ctrl+回车</translation>
+        </message>
+        <message>
+            <source>, </source>
+            <translation>、</translation>
+        </message>
+        <message>
+            <source>Card face · %1</source>
+            <translation>卡面 · %1</translation>
+        </message>
+        <message>
+            <source>Deck keeps unsent chat drafts for eight other card sets.</source>
+            <translation>Deck 会保留最近八套其他卡组中未发送的对话草稿。</translation>
+        </message>
+        <message>
+            <source>You can attach up to four files.</source>
+            <translation>最多可添加四个附件。</translation>
+        </message>
+        <message>
+            <source>Adopt and preview</source>
+            <translation>采纳并预览</translation>
+        </message>
+        <message>
+            <source>Print preview</source>
+            <translation>打印预览</translation>
+        </message>
+        <message>
+            <source>Candidate card</source>
+            <translation>候选卡面</translation>
+        </message>
+        <message>
+            <source>Preview unavailable</source>
+            <translation>预览暂不可用</translation>
+        </message>
+        <message>
+            <source>Enlarge artwork</source>
+            <translation>放大插图</translation>
+        </message>
+        <message>
+            <source>Generating artwork…</source>
+            <translation>正在生成插图…</translation>
+        </message>
+        <message>
+            <source>Use artwork</source>
+            <translation>采用插图</translation>
+        </message>
+        <message>
+            <source>Keep current</source>
+            <translation>保留原卡</translation>
+        </message>
+        <message>
+            <source>Cancel</source>
+            <translation>取消</translation>
+        </message>
+        <message>
+            <source>Codex is working…</source>
+            <translation>Codex 正在处理…</translation>
+        </message>
+        <message>
+            <source>Checking the draft…</source>
+            <translation>正在检查草稿…</translation>
+        </message>
+        <message>
+            <source>Ready</source>
+            <translation>已就绪</translation>
+        </message>
+        <message>
+            <source>Conversation history</source>
+            <translation>对话记录</translation>
+        </message>
+        <message>
+            <source>Describe an edit…</source>
+            <translation>描述你想修改的地方…</translation>
+        </message>
+        <message>
+            <source>CLI settings…</source>
+            <translation>CLI 设置…</translation>
+        </message>
+        <message>
+            <source>Chat options</source>
+            <translation>对话选项</translation>
+        </message>
+        <message>
+            <source>Candidate artwork</source>
+            <translation>候选插图</translation>
+        </message>
+        <message>
+            <source>You</source>
+            <translation>你</translation>
+        </message>
+        <message>
+            <source>Chat error</source>
+            <translation>对话错误</translation>
+        </message>
+        <message>
+            <source>Edit cards, create artwork or check a print sheet</source>
+            <translation>编辑卡片、生成插图或检查打印排版</translation>
+        </message>
+        <message>
+            <source>Codex receives card details from this scope and any attached files. Draft edits can be undone.</source>
+            <translation>Codex 会收到范围内的卡片详情及所附文件。草稿修改可以撤销。</translation>
+        </message>
+        <message>
+            <source>Remove %1</source>
+            <translation>移除 %1</translation>
+        </message>
+        <message>
+            <source>Message to Codex</source>
+            <translation>发送给 Codex 的消息</translation>
+        </message>
+        <message>
+            <source>Paste text to turn it into cards…</source>
+            <translation>粘贴文字，让 Codex 拆成卡片…</translation>
+        </message>
+        <message>
+            <source>Card scope</source>
+            <translation>卡片范围</translation>
+        </message>
+        <message>
+            <source>Attach images or text</source>
+            <translation>附加图片或文本</translation>
+        </message>
+        <message>
+            <source>Stop response</source>
+            <translation>停止回复</translation>
+        </message>
+        <message>
+            <source>Send message</source>
+            <translation>发送消息</translation>
+        </message>
+        <message>
+            <source>New conversation</source>
+            <translation>新对话</translation>
+        </message>
+        <message>
+            <source>Reuse last message</source>
+            <translation>重新填写上一条消息</translation>
+        </message>
+        <message>
+            <source>Refresh models</source>
+            <translation>刷新模型</translation>
+        </message>
+        <message>
+            <source>Show hidden models</source>
+            <translation>显示隐藏模型</translation>
+        </message>
+        <message>
+            <source>Attach current card face</source>
+            <translation>附上当前卡面</translation>
+        </message>
+        <message>
+            <source>Choose files…</source>
+            <translation>选择文件…</translation>
+        </message>
+        <message>
+            <source>Images and text (*.png *.jpg *.jpeg *.txt *.md *.markdown *.csv *.tsv *.json)</source>
+            <translation>图片和文本 (*.png *.jpg *.jpeg *.txt *.md *.markdown *.csv *.tsv *.json)</translation>
+        </message>
+    </context>
+    <context>
+        <name>CodexModelPicker</name>
+        <message>
+            <source>Model</source>
+            <translation>模型</translation>
+        </message>
+        <message>
+            <source>Loading models…</source>
+            <translation>正在加载模型…</translation>
+        </message>
+        <message>
+            <source>Model and reasoning effort</source>
+            <translation>模型与推理强度</translation>
+        </message>
+        <message>
+            <source>None</source>
+            <translation>无</translation>
+        </message>
+        <message>
+            <source>Minimal</source>
+            <translation>极低</translation>
+        </message>
+        <message>
+            <source>Low</source>
+            <translation>低</translation>
+        </message>
+        <message>
+            <source>Medium</source>
+            <translation>中</translation>
+        </message>
+        <message>
+            <source>High</source>
+            <translation>高</translation>
+        </message>
+        <message>
+            <source>Extra high</source>
+            <translation>超高</translation>
+        </message>
+        <message>
+            <source>Ultra</source>
+            <translation>极高</translation>
+        </message>
+        <message>
+            <source>Reset to default effort</source>
+            <translation>恢复默认强度</translation>
+        </message>
+        <message>
+            <source>Choose model</source>
+            <translation>选择模型</translation>
+        </message>
+        <message>
+            <source>Reasoning effort · %1</source>
+            <translation>推理强度 · %1</translation>
+        </message>
+        <message>
+            <source>Back to reasoning effort</source>
+            <translation>返回推理强度设置</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n model(s)</source>
+            <translation>
+                <numerusform>%n 个模型</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Available models</source>
+            <translation>可用模型</translation>
         </message>
     </context>
     <context>
@@ -2877,8 +3681,8 @@
             <translation>检查连接</translation>
         </message>
         <message>
-            <source>Artwork · Codex</source>
-            <translation>立绘 · Codex</translation>
+            <source>Codex CLI</source>
+            <translation>Codex CLI</translation>
         </message>
         <message>
             <source>Codex CLI was not found.</source>
@@ -2891,6 +3695,10 @@
         <message>
             <source>Detect automatically</source>
             <translation>自动查找</translation>
+        </message>
+        <message>
+            <source>Press Return to send Codex messages</source>
+            <translation>按回车键发送 Codex 消息</translation>
         </message>
         <message>
             <source>Companion apps</source>

@@ -13,7 +13,7 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 ### 界面预览
 
-**给提灯狐写一条观察笔记。** [口袋博物馆](docs/examples/pocket-museum/README.md)的六种奇妙生物共用一张 SVG 外框。
+**给提灯狐写一条观察笔记。** [口袋博物馆](docs/examples/pocket-museum/README.md)的六张卡共用一个外框。
 选中左边的卡片，在右边改名字、编号、备注或配色，中间就能看到这张卡的变化。
 
 ![Deck 中文工作台，左侧六张图鉴卡，中间是提灯狐，右侧可编辑双语名称和备注](docs/screenshots/pocket-museum-editor-zh.png)
@@ -27,7 +27,7 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 ### 从制作到打印
 
-1. **新建或打开 `.deck` 项目。** 首页可以从空白、图片、文字清单或 SVG 模板开始，也可以打开最近项目。
+1. **新建或打开 `.deck` 项目。** 首页可以从空白、图片、文字清单或模板开始，也可以打开最近项目。
    打开前可取消项目检查。从最近项目中移除一条记录会保留磁盘上的文件。
 2. **编辑“内容”和“版式”。** 用 ⌘F 或 Ctrl+F 搜索卡片，按 Esc 清空搜索。“检查卡片”会在后台检查整组，定位待处理项。
    中间查看卡面，右侧修改文字、图片、张数和布局。若预览暂时不可用，可在画布上重试。
@@ -43,9 +43,8 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 ### 卡面设计
 
-- **SVG 模板卡组**共用一张外框。每张卡可以填写自己的名字和技能、选择配色并绑定立绘。
-  在项目菜单选择“从模板创建…”，从 SVG 开始，或用同一文件夹内的 cards.json 和素材批量创建。
-  可以导回可编辑的源文件夹，也可以沿用打印拼版导出 PDF。[源文件格式](docs/AI.md#svg-template-projects)
+- **共享外框。** 选择“从模板创建…”，让整组卡片共用一个外框，每张卡都可以有自己的文字、配色和图片。
+  [模板导入与导出](docs/AI.md#svg-template-projects)
 - 支持纯文字、完整卡面图片、图文组合；游戏卡字段按需展开。卡片可按名称、编号、阶段或技能查找。
   项目图片选择器可按名称搜索，显示当前立绘、卡组中已使用的素材及重名图片的版本尾号。
 - 提供 **12 种可视预设**，包括重点卡、学习笔记、引语、图片、照片、说明、边框卡、
@@ -76,7 +75,7 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 写入版本时，Deck 会暂时锁定拼版设置和返回按钮。连续翻页时，预览会跳到最后选中的页面。
 预览和导出 PDF 使用相同排版。
 导出后在 PDF 阅读器中打开打印设置，按 **100%／原始尺寸**打印。
-各卡组会在本机记住上次通过检查的拼版设置。首次打印时，若 SVG 外框声明了实际尺寸，Deck 会按该尺寸排版。
+各卡组会在本机记住上次通过检查的拼版设置。若模板外框指定了实际尺寸，Deck 首次拼版时会使用该尺寸。
 导出时会建议不重名的文件名；导出成功后可点击“打开 PDF”。
 在“整套”版式设置中，可选择**统一卡背**：纯色，或项目中的已采用图片。
 采用版本后，可导出仅正面、仅背面或**双面 PDF**。双面页按“第 1 张纸正面、背面，
@@ -161,8 +160,8 @@ The project is under active development. The current macOS build targets macOS 2
 
 ### Inside Deck
 
-**Give the Stitchlight Moth a field note.** The six creatures in
-[Pocket Museum](docs/examples/pocket-museum/README.md#english) share one SVG frame.
+**Give the Stitchlight Moth a field note.** The six cards in
+[Pocket Museum](docs/examples/pocket-museum/README.md#english) share one frame.
 Pick a card on the left, edit its names, number, note or palette on the right, and watch the face update.
 
 ![Deck editor with the Stitchlight Moth selected, six thumbnails and editable fields](docs/screenshots/pocket-museum-editor-en.png)
@@ -178,7 +177,7 @@ Print the exported PDF at actual size and cut along the dashed guides.
 ### From a card to a printed sheet
 
 1. **Create or open a `.deck` project.** The start page opens recent projects or starts a set from
-   a blank card, images, a text list or an SVG template. You can cancel the project check.
+   a blank card, images, a text list or a template. You can cancel the project check.
    Removing an entry from Recent projects leaves its files on disk.
 2. **Edit Content and Layout.** Press ⌘F or Ctrl+F to search and Esc to clear the search.
    **Check cards** scans the set in the background and locates cards that need attention.
@@ -198,9 +197,8 @@ label or empty title-bar space to move the window.
 
 ### Card design
 
-- Use **Create from template…** for a card set with a shared SVG frame and per-card colors, text and
-  artwork. Start from an SVG or batch-import a source folder using its cards.json. Export the
-  editable sources or print the set with the existing sheet layout. [Source format](docs/AI.md#svg-template-projects)
+- **Shared frames.** Choose **Create from template…** to use one frame across the set. Each card
+  can have its own text, colors and artwork. [Template import and export](docs/AI.md#svg-template-projects)
 - Text-only cards, complete card images, and combined image/text cards. Find cards by name, number,
   stage or move. Search project images by name and see usage and version suffixes for duplicate names.
 - Twelve visual presets covering focus cards, study notes, quotes, pictures, photos, captions,
@@ -234,7 +232,7 @@ check of the current settings can start draft adoption. Deck briefly locks setti
 while it writes the version. When you flip through pages quickly, the preview goes to your most
 recent selection. The preview and exported PDF use the same layout. Open the PDF
 in a reader and use its print settings at **100% / actual size**. Deck remembers the last valid
-layout for each set on this Mac. The first print layout uses the physical size declared in an SVG frame when available.
+layout for each set on this Mac. The first print layout uses the frame's physical dimensions when the template specifies them.
 Exports suggest an unused filename, and **Open PDF** opens the successful export in your PDF reader.
 Choose a **shared card back** in the whole-set layout settings: a solid color or an accepted image
 from the project. After accepting the version, export fronts, backs, or a **duplex PDF**. Duplex

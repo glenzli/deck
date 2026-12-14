@@ -14,6 +14,8 @@ Page {
     required property CardPrintController cardPrint
     required property CardPreviewController previews
     required property CodexArtworkController codexArtwork
+    required property CodexChatController codexChat
+    property bool chatReturnSends: true
     required property ExternalImageTaskController imageTask
     required property MaterialEditController materialEdit
     required property AudioPreviewController audioPreview
@@ -105,6 +107,16 @@ Page {
     property string appendSaveError: ""
     required property CardDraftAssistant assistant
     property string assistantLanguage: "en"
+    property string codexChatShortcutText: ""
+    readonly property bool chatAvailable: visible && currentSession && !!draftSnapshot.artifact_id
+    readonly property bool chatOpen: chatAvailable && chatPanel.open
+    readonly property bool chatPromptFocused: chatPanel.promptFocused
+    readonly property bool chatPromptComposing: chatPanel.promptComposing
+    readonly property bool chatPresentationBusy: printDialog.visible || codexDialog.visible || projectSettings.visible
+        || shapeTaskDialog.visible || refinementDialog.visible || assistantDialog.visible
+    readonly property var visibleChatCardIds: chatOpen ? visibleRows.map(row => row.card.id) : []
+    readonly property int hiddenChatSelectionCount: chatOpen
+        ? chatPanel.selectedCardIds.filter(id => !visibleChatCardIds.includes(id)).length : 0
     signal assistantSettingsRequested()
     signal codexSettingsRequested()
     signal replaceTemplateRequested()
@@ -115,8 +127,8 @@ Page {
     property bool showHiddenText: false
     property bool showArtPrompt: false
     property string inspectorPage: "content"
-    readonly property bool editingSetLayout: inspectorPage === "setLayout"
-    readonly property bool editingCardLayout: inspectorPage === "cardLayout" && !frontTemplate
+    readonly property bool editingSetLayout: !chatOpen && inspectorPage === "setLayout"
+    readonly property bool editingCardLayout: !chatOpen && inspectorPage === "cardLayout" && !frontTemplate
     readonly property bool projectSettingsOpen: projectSettings.opened
     property bool blockEditingRequested: false
     property bool showBlockLayoutChoices: false
@@ -707,6 +719,13 @@ Page {
         return true
     }
     function finishCardReview(artifactId, draftDigest, success) {
+        const adoption = printDialog.draftAcceptance
+        if (adoption && adoption.draft.artifact_id === artifactId && adoption.draft.draft_digest === draftDigest) {
+            if (!success || !printDialog.isCurrentPreflight(adoption) || !isCurrentReviewTarget(adoption.draft)
+                || !controller.acceptReviewedVersion(artifactId, draftDigest))
+                printDialog.finishDraftAcceptance(artifactId, draftDigest, null, controller.error)
+            return
+        }
         const review = pendingReview
         if (!review || review.target.artifact_id !== artifactId || review.target.draft_digest !== draftDigest) return
         pendingReview = null
@@ -795,9 +814,9 @@ Page {
         localError = ""
         return controller.currentAccepted || controller.hasReview ? openPrintLayout() : startCardReview(true)
     }
-    function openPrintLayout() {
+    function openPrintLayout(preflight = null) {
         const preview = controller.preview
-        if (!controller.currentAccepted) {
+        if (!preflight && !controller.currentAccepted) {
             const cropLimited = (preview.cards || []).find(card => (card.issues || []).includes("image_crop_limit"))
             if (cropLimited) {
                 revealCard(cropLimited.id); localError = imageCropMessage; return false
@@ -815,12 +834,14 @@ Page {
         const defaults = preview.print_defaults
         const physicalSize = (preview.template || {}).print_size_mm || null
         if (controller.currentAccepted)
-            return printDialog.openForSource(controller.source, defaults, namedCards, selectedCardId, physicalSize)
-        return printDialog.openForDraft(reviewTarget(), defaults, namedCards, selectedCardId, physicalSize)
+            return printDialog.openForSource(controller.source, defaults, namedCards, selectedCardId, physicalSize, preflight)
+        return printDialog.openForDraft(reviewTarget(), defaults, namedCards, selectedCardId, physicalSize, preflight)
     }
     function adoptPrintDraft(target) {
-        return isCurrentReviewTarget(target)
-            && controller.acceptReviewedVersion(target.artifact_id, target.draft_digest)
+        if (!isCurrentReviewTarget(target)) return false
+        if (controller.hasReview) return controller.acceptReviewedVersion(target.artifact_id, target.draft_digest)
+        // Backs-only preflight can succeed without building a front review. Adoption still reviews the saved draft.
+        return controller.reviewAsync(printDialog.selectedCardId)
     }
     function saveVersion() {
         return canSaveVersion && flush() && controller.saveVersion(selectedCardId)
@@ -830,16 +851,20 @@ Page {
         zipExport.projectId = backend.projectId; zipExport.projectPath = backend.bundlePath
         zipExport.sourcePin = copy(controller.source); zipExport.open(); return true
     }
+    function showInspectorPage(page) {
+        inspectorPage = page
+        if (chatPanel.open) chatPanel.hide()
+    }
     function showCardContent() {
-        inspectorPage = "content"
+        showInspectorPage("content")
     }
     function openCardLayout() {
         if (!currentCard || frontTemplate) return false
-        inspectorPage = "cardLayout"
+        showInspectorPage("cardLayout")
         return true
     }
     function openSetLayout() {
-        inspectorPage = "setLayout"
+        showInspectorPage("setLayout")
     }
     function openProjectSettings() {
         if (!backend.projectOpen || !flush()) return false
@@ -883,13 +908,27 @@ Page {
         return true
     }
     function openLargePreview() {
-        if (!displayCardSource.length || canvas.previewUnavailable) return false
-        largePreview.svgSource = displayCardSource
+        if (largePreview.visible || !displayCardSource.length || canvas.previewUnavailable) return false
+        largePreview.previewSource = displayCardSource
         largePreview.canvasWidth = previewCanvasSize.width
         largePreview.canvasHeight = previewCanvasSize.height
         largePreview.cardTitle = editingSetLayout ? qsTr("Layout preview") : currentCard ? cardName(currentCard) : ""
         largePreview.actualSize = true
         largePreview.open(); return true
+    }
+    function openChatArtworkPreview(reply, focusItem) {
+        if (!chatOpen || chatPresentationBusy || largePreview.visible || !chatActions.artworkReady
+            || !chatActions.ownsArtwork(reply)) return false
+        const source = chatActions.artworkImageSource
+        if (!source.toString().length) return false
+        largePreview.chatDocument = chatActions.documentIdentity
+        largePreview.chatFocusItem = focusItem
+        largePreview.chatRequestId = reply.requestId
+        largePreview.cardTitle = reply.text
+        largePreview.actualSize = false
+        largePreview.previewSource = source
+        largePreview.open()
+        return true
     }
     function beginImageImport() {
         if (!currentCard || !flush()) return
@@ -927,13 +966,41 @@ Page {
             stage: fields.stage || "", brief: composition.brief || "", style: composition.style || "",
             direction: currentCard.art_prompt || "", window: artworkWindow})
     }
+    function focusCodexChat() {
+        if (!chatAvailable || chatPresentationBusy || largePreview.visible) return
+        imageMenu.close()
+        chatPanel.show()
+    }
+    function toggleCodexChat() {
+        if (largePreview.visible) return
+        if (chatPanel.open) {
+            chatPanel.hide()
+            cardList.forceActiveFocus(Qt.ShortcutFocusReason)
+        } else {
+            focusCodexChat()
+        }
+    }
     function openCodexArtwork() {
+        if (codexArtwork.chatRequestId.length && (codexArtwork.busy || codexArtwork.ready)) {
+            focusCodexChat()
+            return false
+        }
         if (!currentCard || !flush() || (!currentCardPreviewSource && !controller.showCard(selectedCardId))) return false
         if (currentPreview.artwork_visible === false) {
             localError = qsTr("Choose a layout that shows artwork before generating an image.")
             return false
         }
-        return codexDialog.openFor(selectedCardId, cardName(currentCard), artworkBrief(), currentCardPreviewSource, previewCanvasSize)
+        return codexDialog.openFor(selectedCardId, cardName(currentCard), artworkBrief(),
+            currentCardPreviewSource, previewCanvasSize)
+    }
+    function applyCodexArtwork() {
+        if (!flush() || !codexArtwork.canApply) return false
+        const before = composition, cardId = selectedCardId
+        if (!codexArtwork.apply()) return false
+        if (before !== composition) history.remember(before, cardId)
+        layoutBatchUndo = null; localError = ""
+        previewTimer.restart()
+        return true
     }
     function useShapeImage() {
         const target = imageTask.target
@@ -1023,6 +1090,10 @@ Page {
             inspectorScroll.contentItem.contentY = 0
     }
     onInspectorPageChanged: Qt.callLater(resetInspectorScroll)
+    Keys.onEscapePressed: event => {
+        event.accepted = chatOpen && !chatPresentationBusy && !largePreview.visible && !chatPromptComposing
+        if (event.accepted) toggleCodexChat()
+    }
     Connections {
         target: root.controller
         function onDocumentChanged() {
@@ -1066,6 +1137,14 @@ Page {
         }
     }
     CardDraftHistory { id: history }
+    CardChatActions {
+        id: chatActions
+        objectName: "deckCardChatActions"
+        workspace: root
+        chat: root.codexChat
+        draftHistory: history
+        selectionIdentity: chatPanel.selectionIdentity
+    }
     Shortcut {
         objectName: "deckFindCardsShortcut"
         sequences: [StandardKey.Find]
@@ -1077,8 +1156,8 @@ Page {
             cardSearch.selectAll()
         }
     }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: root.visible && root.canUndoDraft; onActivated: root.restoreDraft(false) }
-    Shortcut { sequences: [StandardKey.Redo]; enabled: root.visible && root.canRedoDraft; onActivated: root.restoreDraft(true) }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: root.visible && root.canUndoDraft && !chatPanel.usesPromptUndo; onActivated: root.restoreDraft(false) }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: root.visible && root.canRedoDraft && !chatPanel.usesPromptRedo; onActivated: root.restoreDraft(true) }
     Timer { id: saveTimer; interval: 500; onTriggered: root.flush() }
     Timer {
         id: previewTimer
@@ -1207,6 +1286,36 @@ Page {
                             ? qsTr("Cards checked") : qsTr("Check cards")
                         onClicked: if (root.attentionOnly) root.clearCardFilter(); else root.checkCards()
                     }
+                    RowLayout {
+                        visible: root.chatOpen
+                        Layout.fillWidth: true
+                        spacing: Theme.spaceXs
+                        ShapeButton {
+                            objectName: "deckCodexChatSelectVisible"
+                            compact: true; quiet: true
+                            text: root.cardQuery.trim().length || root.attentionOnly ? qsTr("Select shown") : qsTr("Select all")
+                            enabled: root.visibleChatCardIds.some(id => !chatPanel.selectedCardIds.includes(id))
+                            onClicked: chatPanel.addCards(root.visibleChatCardIds)
+                        }
+                        ShapeButton {
+                            objectName: "deckCodexChatClearSelection"
+                            compact: true; quiet: true
+                            text: qsTr("Clear")
+                            Accessible.name: qsTr("Clear chat card selection")
+                            enabled: chatPanel.selectedCardIds.length > 0
+                            onClicked: chatPanel.clearSelection()
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: root.chatOpen && chatPanel.selectedCardIds.length > 0
+                        text: root.hiddenChatSelectionCount > 0
+                            ? qsTr("%1 selected · %2 hidden by filters").arg(chatPanel.selectedCardIds.length).arg(root.hiddenChatSelectionCount)
+                            : qsTr("%1 selected").arg(chatPanel.selectedCardIds.length)
+                        color: Theme.muted; font.pixelSize: Theme.fontSection
+                        wrapMode: Text.WordWrap
+                    }
                     Label {
                         Layout.fillWidth: true; Layout.topMargin: 12
                         visible: root.visibleRows.length === 0
@@ -1277,6 +1386,17 @@ Page {
                             }
                             contentItem: RowLayout {
                                 spacing: 10
+                                ShapeCheckBox {
+                                    objectName: "deckCodexChatSelectCard"
+                                    readonly property string cardId: cardRow.card.id || ""
+                                    visible: root.chatOpen
+                                    enabled: cardId.length > 0
+                                    Layout.preferredWidth: 18
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Accessible.name: qsTr("Select %1 for chat").arg(root.cardName(cardRow.card))
+                                    checked: chatPanel.selectedCardIds.includes(cardId)
+                                    onToggled: chatPanel.setCardSelected(cardId, checked)
+                                }
                                 Rectangle {
                                     Layout.preferredWidth: root.narrowWorkbench ? 40 : 44
                                     Layout.preferredHeight: root.narrowWorkbench ? 56 : 62
@@ -1327,7 +1447,6 @@ Page {
                         text: root.totalCopies === 1 ? qsTr("1 copy in this set") : qsTr("%1 copies in this set").arg(root.totalCopies)
                         font.pixelSize: Theme.fontSection; color: Theme.muted; wrapMode: Text.WordWrap
                     }
-                    ShapeButton { objectName: "deckCreateWithAI"; iconSource: "../../icons/sparkle.svg"; expanded: true; Layout.fillWidth: true; quiet: true; text: qsTr("Draft with Infer…"); visible: !root.editingSetLayout && !root.frontTemplate; enabled: root.cards.length < 64 && !root.assistant.busy; onClicked: root.openAssistant() }
                 }
             }
             Rectangle { Layout.fillHeight: true; implicitWidth: 1; color: Theme.border }
@@ -1427,14 +1546,13 @@ Page {
                     }
                 }
                 Rectangle {
-                    Layout.fillWidth: true; implicitHeight: Math.max(29, canvasStatus.implicitHeight + 12); color: Theme.canvas
+                    Layout.fillWidth: true; implicitHeight: 29; color: Theme.canvas
                     Label {
-                        id: canvasStatus
                         anchors.centerIn: parent; width: Math.max(0, parent.width - 32)
                         text: root.editingSetLayout ? (root.layoutPreviewSource.length ? qsTr("Artwork and card text dimmed") : "")
                             : root.currentCard ? root.cardState(root.currentCard) : ""
                         color: !root.editingSetLayout && root.currentCard && root.cardNeedsAttention(root.currentCard) ? Theme.warning : Theme.muted
-                        font.pixelSize: Theme.fontSection; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
+                        font.pixelSize: Theme.fontSection; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter
                     }
                 }
             }
@@ -1450,10 +1568,11 @@ Page {
                         Layout.fillWidth: true
                         padding: 0
                         spacing: 0
-                        currentIndex: root.editingSetLayout ? 1 : 0
+                        currentIndex: root.chatOpen ? 2 : root.inspectorPage === "setLayout" ? 1 : 0
                         onCurrentIndexChanged: {
-                            if (currentIndex === 1 && !root.editingSetLayout) root.openSetLayout()
-                            else if (currentIndex === 0 && root.editingSetLayout) root.showCardContent()
+                            if (currentIndex === 2 && !root.chatOpen) root.focusCodexChat()
+                            else if (currentIndex === 1 && !root.editingSetLayout) root.openSetLayout()
+                            else if (currentIndex === 0 && (root.chatOpen || root.editingSetLayout)) root.showCardContent()
                         }
                         background: Rectangle {
                             color: Theme.chrome
@@ -1472,11 +1591,22 @@ Page {
                             objectName: "deckLayoutTab"
                             text: qsTr("Layout")
                         }
+                        InspectorTab {
+                            objectName: "deckCodexChatOpen"
+                            text: qsTr("Codex")
+                            enabled: root.chatAvailable && !root.chatPresentationBusy
+                            ToolTip.visible: hovered || visualFocus
+                            ToolTip.text: root.codexChat.busy || chatActions.working ? qsTr("Codex is working…") : root.codexChatShortcutText
+                            ToolTip.delay: 450
+                            onClicked: if (!root.chatPromptFocused) root.focusCodexChat()
+                        }
                     }
                     ScrollView {
                         id: inspectorScroll
                         objectName: "deckInspectorScroll"
                         Layout.fillWidth: true; Layout.fillHeight: true
+                        visible: !root.chatOpen
+                        enabled: visible
                         contentWidth: availableWidth; clip: true
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         ColumnLayout {
@@ -1562,7 +1692,7 @@ Page {
                                     card: root.currentCard || ({})
                                     cards: root.cards
                                     colors: (root.previewSnapshot.template || {}).colors || []
-                                    identity: root.menuIdentity(true)
+                                    identity: root.chatOpen ? "" : root.menuIdentity(true)
                                     savePalette: (name, swatches, identity) => root.saveTemplatePalette(name, swatches, identity)
                                     error: root.controller.error
                                     onTextEdited: (slot, value) => root.setTemplateText(slot, value)
@@ -1720,6 +1850,21 @@ Page {
                             Item { Layout.preferredHeight: 18 }
                         }
                     }
+                    CodexChatPanel {
+                        id: chatPanel
+                        visible: root.chatOpen
+                        Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 0
+                        chat: root.codexChat
+                        actions: chatActions
+                        returnSends: root.chatReturnSends
+                        identity: root.chatAvailable ? root.menuIdentity(false) : ""
+                        cards: root.cards
+                        currentCardId: root.selectedCardId
+                        currentCardName: root.currentCard ? root.cardName(root.currentCard) : ""
+                        onArtworkPreviewRequested: (reply, focusItem) => root.openChatArtworkPreview(reply, focusItem)
+                        onSettingsRequested: root.codexSettingsRequested()
+                        onFocusReturned: cardList.forceActiveFocus(Qt.OtherFocusReason)
+                    }
                 }
             }
         }
@@ -1858,7 +2003,7 @@ Page {
         ShapeMenuItem { objectName: "cardKitAddImages"; icon.source: "../../icons/image.svg"; icon.color: Theme.text; text: root.frontTemplate ? qsTr("Cards from artwork…") : qsTr("Existing card images…"); enabled: addMenu.targetCurrent && root.cards.length < 64; onTriggered: if (addMenu.targetCurrent) root.beginCardImages() }
         ShapeMenuItem { objectName: "cardKitAddFromList"; icon.source: "../../icons/layout.svg"; icon.color: Theme.text; text: qsTr("Cards from a list…"); visible: !root.frontTemplate; enabled: addMenu.targetCurrent && root.cards.length < 64; onTriggered: if (addMenu.targetCurrent) root.openCardList() }
         ShapeMenuSeparator { visible: !root.frontTemplate }
-        ShapeMenuItem { objectName: "deckAddAICards"; icon.source: "../../icons/sparkle.svg"; icon.color: Theme.text; text: qsTr("Create cards with AI…"); visible: !root.frontTemplate; enabled: addMenu.targetCurrent && root.cards.length < 64 && !root.assistant.busy; onTriggered: if (addMenu.targetCurrent) root.openAssistant() }
+        ShapeMenuItem { objectName: "deckAddAICards"; icon.source: "../../icons/sparkle.svg"; icon.color: Theme.text; text: qsTr("Draft with Infer…"); visible: !root.frontTemplate; enabled: addMenu.targetCurrent && root.cards.length < 64 && !root.assistant.busy; onTriggered: if (addMenu.targetCurrent) root.openAssistant() }
     }
     ShapeMenu {
         popupType: Popup.Item
@@ -1891,13 +2036,7 @@ Page {
         codex: root.codexArtwork
         generate: (cardId, prompt, reference) => root.flush() && root.selectedCardId === cardId
             && root.codexArtwork.start(cardId, prompt, reference)
-        applyCandidate: () => {
-            if (!root.flush()) return false
-            const before = root.composition, cardId = root.selectedCardId
-            if (!root.codexArtwork.apply()) return false
-            if (before !== root.composition) history.remember(before, cardId)
-            root.localError = ""; previewTimer.restart(); return true
-        }
+        applyCandidate: () => root.applyCodexArtwork()
         onSettingsRequested: root.codexSettingsRequested()
     }
     ShapeMenu {
@@ -2026,42 +2165,120 @@ Page {
     ShapeDialog {
         id: largePreview
         objectName: "cardKitLargePreview"
-        property string svgSource: ""
+        property url previewSource: ""
         property string cardTitle: ""
         property int canvasWidth: 750
         property int canvasHeight: 1050
+        property size artworkSize: Qt.size(0, 0)
         property bool actualSize: true
+        property string chatDocument: ""
+        property string chatRequestId: ""
+        property Item chatFocusItem: null
+        readonly property bool showsArtwork: chatRequestId.length > 0
+        readonly property bool previewStillCurrent: showsArtwork && root.chatOpen && chatActions.artworkReady
+            && chatActions.documentIdentity === chatDocument && chatActions.artworkRequestId === chatRequestId
+            && chatActions.artworkImageSource.toString() === previewSource.toString()
+        function readArtworkSize() {
+            if (previewStillCurrent && largeImage.status === Image.Ready)
+                artworkSize = largeImage.sourceSize
+        }
+        function closeStaleArtwork() {
+            if (visible && showsArtwork && !previewStillCurrent) close()
+        }
         parent: Overlay.overlay; anchors.centerIn: parent
         width: parent ? Math.min(1200, parent.width - 60) : 1100
         height: parent ? parent.height - 60 : 800
-        modal: true; title: cardTitle || qsTr("Card preview"); closePolicy: Popup.CloseOnEscape
+        modal: true; focus: true; title: cardTitle || qsTr("Card preview"); closePolicy: Popup.CloseOnEscape
+        onPreviewStillCurrentChanged: if (visible && showsArtwork && !previewStillCurrent)
+            Qt.callLater(largePreview.closeStaleArtwork)
+        onOpened: {
+            previewScroll.resetPosition()
+            if (showsArtwork) closePreviewButton.forceActiveFocus(Qt.PopupFocusReason)
+        }
+        onClosed: {
+            const focusItem = chatFocusItem
+            const restoreChat = showsArtwork && root.chatOpen && chatActions.documentIdentity === chatDocument
+            previewSource = ""
+            cardTitle = ""
+            artworkSize = Qt.size(0, 0)
+            chatRequestId = ""
+            chatDocument = ""
+            chatFocusItem = null
+            if (restoreChat) chatPanel.restoreArtworkPreviewFocus(focusItem)
+        }
         contentItem: ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true
-                Label { Layout.fillWidth: true; text: largePreview.actualSize ? qsTr("Actual size · Scroll to inspect the whole card") : qsTr("Fit to window"); color: Theme.muted; wrapMode: Text.WordWrap }
-                ShapeIconButton { objectName: "cardKitPreviewFit"; source: "../../icons/fit.svg"; toolTipText: qsTr("Fit to window"); selected: !largePreview.actualSize; onClicked: largePreview.actualSize = false }
-                ShapeIconButton { objectName: "cardKitPreviewActual"; source: "../../icons/zoom-in.svg"; toolTipText: qsTr("Actual size"); selected: largePreview.actualSize; onClicked: largePreview.actualSize = true }
+                Label {
+                    Layout.fillWidth: true; color: Theme.muted; wrapMode: Text.WordWrap
+                    text: !largePreview.actualSize ? qsTr("Fit to window") : largePreview.showsArtwork
+                        ? qsTr("Actual size · Scroll to inspect the whole image")
+                        : qsTr("Actual size · Scroll to inspect the whole card")
+                }
+                ShapeIconButton {
+                    objectName: "cardKitPreviewFit"; source: "../../icons/fit.svg"; toolTipText: qsTr("Fit to window")
+                    selected: !largePreview.actualSize
+                    onClicked: { largePreview.actualSize = false; previewScroll.resetPosition() }
+                }
+                ShapeIconButton {
+                    objectName: "cardKitPreviewActual"; source: "../../icons/zoom-in.svg"; toolTipText: qsTr("Actual size")
+                    enabled: !largePreview.showsArtwork || largePreview.artworkSize.width > 0
+                    selected: largePreview.actualSize
+                    onClicked: largePreview.actualSize = true
+                }
             }
             ScrollView {
                 id: previewScroll
                 Layout.fillWidth: true; Layout.fillHeight: true
-                contentWidth: largeImage.width; contentHeight: largeImage.height
+                contentWidth: largePreview.showsArtwork ? Math.max(availableWidth, largeImage.width) : largeImage.width
+                contentHeight: largePreview.showsArtwork ? Math.max(availableHeight, largeImage.height) : largeImage.height
                 clip: true
                 background: Rectangle { color: Theme.panelInset; radius: Theme.controlRadius }
+                function resetPosition() {
+                    contentItem.contentX = 0
+                    contentItem.contentY = 0
+                }
                 Image {
                     id: largeImage
                     objectName: "cardKitLargeImage"
-                    readonly property real fitScale: Math.min(1, previewScroll.availableWidth / largePreview.canvasWidth, previewScroll.availableHeight / largePreview.canvasHeight)
-                    width: largePreview.canvasWidth * (largePreview.actualSize ? 1 : fitScale)
-                    height: largePreview.canvasHeight * (largePreview.actualSize ? 1 : fitScale)
-                    source: largePreview.svgSource
-                    sourceSize: root.previewRasterSize(width, height,
+                    readonly property int displayWidth: largePreview.showsArtwork ? Math.max(1, largePreview.artworkSize.width) : largePreview.canvasWidth
+                    readonly property int displayHeight: largePreview.showsArtwork ? Math.max(1, largePreview.artworkSize.height) : largePreview.canvasHeight
+                    readonly property real fitScale: Math.min(largePreview.showsArtwork ? Infinity : 1,
+                        previewScroll.availableWidth / displayWidth, previewScroll.availableHeight / displayHeight)
+                    x: largePreview.showsArtwork ? Math.max(0, (previewScroll.availableWidth - width) / 2) : 0
+                    y: largePreview.showsArtwork ? Math.max(0, (previewScroll.availableHeight - height) / 2) : 0
+                    width: displayWidth * (largePreview.actualSize ? 1 : fitScale)
+                    height: displayHeight * (largePreview.actualSize ? 1 : fitScale)
+                    source: largePreview.showsArtwork && !largePreview.previewStillCurrent ? "" : largePreview.previewSource
+                    sourceSize: largePreview.showsArtwork ? Qt.size(-1, -1) : root.previewRasterSize(width, height,
                         Qt.size(largePreview.canvasWidth, largePreview.canvasHeight), Screen.devicePixelRatio)
                     fillMode: Image.PreserveAspectFit
+                    visible: !largePreview.showsArtwork || largePreview.artworkSize.width > 0
+                    asynchronous: largePreview.showsArtwork
                     cache: false
+                    Accessible.name: largePreview.showsArtwork ? qsTr("Candidate artwork") : qsTr("Card preview")
+                    onStatusChanged: if (status === Image.Ready && largePreview.showsArtwork)
+                        Qt.callLater(largePreview.readArtworkSize)
+                }
+                BusyIndicator {
+                    anchors.centerIn: parent
+                    running: largePreview.showsArtwork && largeImage.status === Image.Loading
+                    visible: running
+                    Accessible.ignored: true
+                }
+                Label {
+                    anchors.centerIn: parent
+                    visible: largePreview.showsArtwork && largeImage.status === Image.Error
+                    text: qsTr("Preview unavailable")
+                    color: Theme.muted
                 }
             }
-            ShapeButton { objectName: "cardKitPreviewClose"; Layout.alignment: Qt.AlignRight; text: qsTr("Back to cards"); onClicked: largePreview.close() }
+            ShapeButton {
+                id: closePreviewButton
+                objectName: "cardKitPreviewClose"; Layout.alignment: Qt.AlignRight
+                text: largePreview.showsArtwork ? qsTr("Back to chat") : qsTr("Back to cards")
+                onClicked: largePreview.close()
+            }
         }
     }
     ShapeDialog {

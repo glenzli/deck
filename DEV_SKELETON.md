@@ -47,9 +47,28 @@ own implementation facts. This initial repository is under active development.
   per-card artwork. Deck CLI stages portable source folders through the existing project publisher.
   The document controller calls that service and the workspace edits the same saved draft.
 - The Codex artwork controller owns a single local App Server task, validated temporary
-  images and the explicit apply action. The CLI previews one candidate through the existing
-  CardKit renderer at the captured draft digest. Deck imports the chosen PNG through its
-  normal material intake and uses CardKit's saved-draft check for the change to the card.
+  images and the explicit apply action for manual and chat requests. Chat can reference
+  the card's pinned original or a selected image. The CLI previews one candidate through
+  the existing CardKit renderer at the captured draft digest. Deck imports the chosen PNG
+  through its normal material intake and uses CardKit's saved-draft check for the change
+  to the card.
+- The workspace switches the right inspector between Content, Layout and Codex while
+  keeping the canvas geometry independent of the conversation. The Codex chat panel owns
+  the message view, composer, chat selection and attachment choices. The card
+  under the pointer, the card on the canvas and the cards selected for editing can differ.
+  `CardChatActions` captures the requested scope and current draft before sending, checks
+  the target again on return and records the actual outcome for follow-up messages.
+  `CardChatPlan` defines the model's allowed operations and the routing between a text reply,
+  a card operation and an artwork request. An artwork request starts the controller and
+  returns a candidate to chat for review. An edit goes through the workbench's existing save
+  and history path as one change. A restored draft can have the same digest as an earlier
+  draft, so an outstanding turn also depends on the editing generation.
+  Chat preflight must never enter the print dialog's automatic draft adoption path.
+- `CodexChatController` owns App Server discovery, the model and effort choices, request
+  transport and cancellation. Chat and artwork share the installed CLI selection. A chat
+  response carries data for Deck to validate. Only Deck can save a card, start artwork
+  generation, adopt a version or export a file. Keep file selection and attachment decoding
+  separate from model-proposed operations.
 - Explicit integration adapters exchange selected material snapshots and receipts with Shape and
   Shadow. A connection must not become a second writable owner of either application's project.
 - CLI/AI actions use the same card services as the desktop. Actual PDF export must consume the

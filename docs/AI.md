@@ -1,5 +1,85 @@
 # Deck CLI and AI calls
 
+## Edit cards in Codex chat
+
+Open a card set and choose **Codex** beside **Content** and **Layout** in the right
+inspector. Press **⌘K** on macOS or **Ctrl+K** elsewhere to focus the message box.
+The conversation scrolls above the composer while the card keeps its full preview area.
+Chat uses the CLI's existing account and may use its quota.
+On macOS, automatic discovery looks for the desktop app's bundled Codex before searching
+the shell path. An explicit choice in **Settings → Codex CLI** takes priority. If a model
+is missing, check that selection and refresh the model list from the chat menu.
+
+Click the model and effort beside the send button. Use the slider to change reasoning
+effort, or click the model name above it to choose another model. The available stops
+come from the selected model. Deck starts with GPT-6.2 Sol when the catalog offers it,
+with High effort when supported. Saved model and effort choices take priority.
+Reset restores the starting effort for the selected model.
+
+Press **Return** to send or **Shift+Return** for a line break. To use Return for line
+breaks, turn off **Press Return to send Codex messages** under **Deck preferences → Codex CLI**.
+**⌘Return** on macOS and **Ctrl+Enter** elsewhere send in either mode. Switch to **Content**
+or **Layout** to edit by hand. Returning to **Codex** in the same card set restores the
+conversation and any unsent text.
+
+### Try it with [Pocket Museum](examples/pocket-museum/README.md)
+
+1. Open the sample as a new project. Select the Lantern Fox and ask “Shorten the note to
+   one sentence. Keep the title, picture and colors.” Check the result on the canvas.
+2. Select a different named palette manually. Keep that card on the canvas as the reference, tick two other
+   cards in the left list, then choose **Selected** and ask “Use this card's palette on
+   those two cards.” The two changes share one entry in the draft undo history.
+3. Choose **All** and ask “Check these cards for layout problems.” Follow up with “Check
+   whether these cards fit on A4, two columns by three rows.” Print preflight accepts one
+   card or the complete set. Selecting every card works too. Fronts and duplex jobs check
+   the relevant card faces before checking the sheet. Backs-only jobs check the shared
+   back and the sheet. The check never adopts a draft, creates a PDF or operates a printer.
+4. In the successful reply, choose **Adopt and preview** to accept the checked draft
+   and open the sheet with the requested layout. An already accepted version offers
+   **Print preview**. If you change the selection or edit the cards, ask for another
+   preview so Deck can check the new contents.
+
+For a new text set, paste notes or attach a text file and ask for one study card per topic.
+The separate **Draft with Infer…** command is available from the card list's **+** menu.
+On flexible cards, ask for changes to type size, alignment, image placement or existing
+blocks. Shared SVG cards expose their bound text slots and palettes. Their frame stays
+shared. Ask for a new illustration or a redraw to start generation from the conversation.
+For example, select the Lantern Fox and ask “Redraw this card's illustration at dusk.
+Keep the fox and its lantern.” Deck uses the card's pinned illustration as the image
+reference. Review the candidate in the right inspector and choose whether to use it in
+the draft. If the request includes other card edits, review the image first and ask for
+those edits in a follow-up. Questions, advice and requests to write a prompt receive a
+text reply.
+
+### What goes to Codex
+
+The scope picker determines which existing cards can change. Deck supplies their card data,
+the current card's reference style, relevant layout and template settings, and bounded recent
+context. A card's image is optional. Use the attachment menu to send the current rendered
+face when discussing a visual issue. You can also select PNG, JPEG or UTF-8 text files
+(`.txt`, `.md`, `.markdown`, `.csv`, `.tsv` or `.json`). A message can have up to four attachments
+including the rendered face. Text attachments share a 64 KiB budget. Selected image files
+can be up to 5 MiB each and 4,096 pixels on either axis, with an 8 MiB combined image
+budget. Deck sends the image pixels and strips file metadata. Review the attachments
+and scope before sending. Write the intended changes in the message itself.
+
+The model picker reads the CLI catalog. Refresh it from the chat menu after an account
+change. Hidden entries can be displayed separately. A catalog entry does not establish
+account access. Deck checks the model and effort when the thread starts and rejects a
+reported model change. The same artwork service handles generation from chat and from
+the manual artwork dialog. It prefers GPT-6.2 Sol with High effort when available for
+image requests. The image generation tool receives the image brief and the artwork
+reference when needed.
+
+Deck runs a temporary App Server session for each request. Its developer instructions
+describe the available card operations and when to request image generation. Deck
+validates the structured action and rechecks the captured project, draft and scope
+before running it. Card edits use the same draft service as manual edits. If the draft
+has changed while waiting, review the latest state and send a new request. Use the
+workbench's **Undo** to take a completed edit back. The conversation is held in memory
+for the active set. Deck can restore unsent input for recently opened sets in the same
+window.
+
 ## Card text suggestions
 
 `deck-cli assist request.json` uses the official Infer Runtime SDK at the existing locked
@@ -29,8 +109,8 @@ appends fresh card IDs only after explicit review while that snapshot is still c
 card data and accepted history remain owned by the CardKit draft service. AI callers likewise
 apply reviewed text through the normal exact-digest `draft_save` action.
 
-Image generation continues through the existing Shape handoff and Shape's Infer Runtime access;
-Shadow remains the independent specialist image editor.
+**Create image in Shape…** uses the Shape handoff and Shape's Infer Runtime access.
+**Refine in Shadow…** opens the specialist image editor.
 
 ## Card authoring and printing
 
@@ -150,7 +230,7 @@ optionally choose a PNG or JPEG reference before generating. Deck starts a tempo
 with the installed Codex CLI through App Server on standard input and output. The request sends
 the displayed prompt and the selected reference. Deck uses the existing Codex sign-in and
 selects an image-capable model from that account's model catalog.
-Generation may use image quota. Choose a CLI executable under **Settings → Artwork · Codex**
+Generation may use image quota. Choose a CLI executable under **Settings → Codex CLI**
 if Deck cannot find it automatically.
 
 The prompt includes the template's display title, stage and actual SVG image-window ratio where

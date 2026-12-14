@@ -72,11 +72,16 @@ qt_add_executable(deck-desktop
     src/card_layout_preview.cpp src/card_layout_preview.hpp
     src/screen_color_picker.cpp src/screen_color_picker.hpp
     src/codex_artwork_controller.cpp src/codex_artwork_controller.hpp
+    src/codex_cli_settings.cpp src/codex_cli_settings.hpp
+    src/codex_chat_controller.cpp src/codex_chat_controller.hpp
+    src/codex_chat_input.cpp src/codex_chat_input.hpp
     tests/deck_native_smoke.cpp tests/deck_native_smoke.hpp
     tests/card_draft_assistant_smoke.cpp tests/card_draft_assistant_smoke.hpp
     tests/card_layout_preset_store_smoke.cpp tests/card_layout_preset_store_smoke.hpp
     tests/card_layout_workflow_smoke.cpp tests/card_layout_workflow_smoke.hpp
     tests/card_block_workflow_smoke.cpp tests/card_block_workflow_smoke.hpp
+    tests/codex_chat_smoke.cpp tests/codex_chat_smoke.hpp
+    tests/card_chat_workflow_smoke.cpp tests/card_chat_workflow_smoke.hpp
     ${adapter_sources}
     src/card_print_controller.cpp src/card_print_controller.hpp
     "${upstream}/src/material_edit_controller.hpp" "${upstream}/src/audio_preview_controller.hpp"
@@ -102,6 +107,8 @@ qt_add_qml_module(deck-desktop URI Shape.Desktop VERSION 1.0
         qml/components/CardBackEditor.qml qml/components/CardTemplateFields.qml
         qml/components/CardPaletteEditor.qml qml/components/CardColorPicker.qml qml/components/CardPalette.js
         qml/components/CodexArtworkDialog.qml
+        qml/components/CodexChatPanel.qml qml/components/CodexModelPicker.qml
+        qml/components/CardChatActions.qml qml/components/CardChatPlan.js
         qml/components/CardBlockEditor.qml qml/components/CardBlockOverlay.qml
     RESOURCES ${icons})
 # Keep runtime/window branding and the macOS bundle on the same approved artwork.

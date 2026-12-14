@@ -1,5 +1,6 @@
 #include "codex_artwork_controller.hpp"
 #include "card_kit_controller.hpp"
+#include "codex_cli_settings.hpp"
 #include "desktop_backend.hpp"
 
 #include <QBuffer>
@@ -9,7 +10,7 @@
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QSaveFile>
-#include <QStandardPaths>
+#include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <stdexcept>
@@ -21,13 +22,18 @@ constexpr qsizetype lineLimit = 30 * 1024 * 1024;
 constexpr int promptLimit = 24 * 1024;
 constexpr int startupTimeout = 25 * 1000;
 constexpr int generationTimeout = 10 * 60 * 1000;
-constexpr auto executableKey = "integrations/codexExecutable";
-enum RequestId { Initialize = 1, ListModels, StartThread, StartTurn, Interrupt };
-
-bool executableFile(const QString& path) {
-    const QFileInfo file(path);
-    return file.isFile() && file.isExecutable();
-}
+constexpr auto preferredArtworkModel = "gpt-6.2-sol";
+constexpr int preferredModelPriority = 3;
+enum RequestId {
+    Initialize = 1,
+    ReadConfig,
+    ReadAccount,
+    ListModels,
+    StartThread,
+    StartTurn,
+    ReadImage,
+    Interrupt
+};
 
 bool saveFile(const QString& path, const QByteArray& bytes) {
     QSaveFile file(path);
@@ -57,26 +63,52 @@ QByteArray readImage(const QString& path) {
     return file.open(QIODevice::ReadOnly) ? file.read(imageLimit + 1) : QByteArray{};
 }
 
+QByteArray decodeImage(QStringView encoded) {
+    if (encoded.isEmpty() || encoded.size() > 4 * ((imageLimit + 2) / 3))
+        return {};
+    auto decoded =
+        QByteArray::fromBase64Encoding(encoded.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+    if (!decoded || decoded.decoded.size() > imageLimit)
+        return {};
+    return std::move(decoded.decoded);
+}
+
 QJsonObject rpc(int id, const QString& method, const QJsonObject& params) {
     return {{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}};
 }
 
-QString modelForArtwork(const QJsonArray& models) {
-    QString fallback;
+struct ArtworkModel {
+    QString name;
+    QString effort;
+    int priority = 0;
+};
+
+ArtworkModel modelForArtwork(const QJsonArray& models) {
+    ArtworkModel selected;
     for (const auto& entry : models) {
         const auto model = entry.toObject();
         const auto name = model.value("model").toString();
         const auto modalities = model.value("inputModalities").toArray();
-        if (name.isEmpty()
-            || (!modalities.isEmpty()
-                && (!modalities.contains("text") || !modalities.contains("image"))))
+        const bool supportsImages = modalities.contains("text") && modalities.contains("image");
+        if (!deck_codex::safeIdentifier(name, 200) || (!supportsImages && !modalities.isEmpty()))
             continue;
-        if (model.value("isDefault").toBool())
-            return name;
-        if (fallback.isEmpty())
-            fallback = name;
+        QStringList efforts;
+        for (const auto& value : model.value("supportedReasoningEfforts").toArray()) {
+            const auto effort = value.toObject().value("reasoningEffort").toString();
+            if (deck_codex::safeIdentifier(effort, 32))
+                efforts.append(effort);
+        }
+        if (name == preferredArtworkModel && supportsImages && efforts.contains("high"))
+            return {name, "high", preferredModelPriority};
+        if (model.value("hidden").toBool())
+            continue;
+        const auto priority = model.value("isDefault").toBool() ? 2 : 1;
+        if (priority > selected.priority) {
+            const auto effort = model.value("defaultReasoningEffort").toString();
+            selected = {name, efforts.contains(effort) ? effort : efforts.value(0), priority};
+        }
     }
-    return fallback;
+    return selected;
 }
 
 QString errorDetail(const QJsonValue& error) {
@@ -103,6 +135,13 @@ CodexArtworkController::CodexArtworkController(
     deadline_.setSingleShot(true);
     connect(&backend_, &DesktopBackend::projectChanged, this, &CodexArtworkController::changed);
     connect(&cards_, &CardKitController::documentChanged, this, &CodexArtworkController::changed);
+    connect(&cards_, &CardKitController::previewChanged, this, &CodexArtworkController::changed);
+    connect(
+        &reference_,
+        &QFutureWatcher<QString>::finished,
+        this,
+        &CodexArtworkController::finishReference
+    );
     connect(
         &preview_,
         &QFutureWatcher<Preview>::finished,
@@ -123,7 +162,9 @@ CodexArtworkController::CodexArtworkController(
             send(rpc(
                 Initialize,
                 "initialize",
-                {{"clientInfo", QJsonObject{{"name", "deck"}, {"title", "Deck"}, {"version", "1"}}}}
+                {{"clientInfo", QJsonObject{{"name", "deck"}, {"title", "Deck"}, {"version", "1"}}},
+                 {"capabilities",
+                  QJsonObject{{"experimentalApi", true}, {"requestAttestation", false}}}}
             ));
     });
     connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -132,16 +173,28 @@ CodexArtworkController::CodexArtworkController(
     });
     connect(&process_, &QProcess::finished, this, [this] {
         readFrames();
+        if (process_.state() != QProcess::NotRunning)
+            return;
+        if (std::exchange(restartPending_, false)) {
+            launchServer();
+            return;
+        }
         if (phase_ == Phase::Stopping) {
-            if (renderPending_)
+            if (referencePending_ || renderPending_)
                 return;
             phase_ = Phase::Stopped;
             deadline_.stop();
             resetResult();
-        } else if (busy() && phase_ != Phase::Rendering) {
+        } else if (phase_ == Phase::Rendering) {
+            if (!renderPending_)
+                finishPreview();
+            return;
+        } else if (taskActive()) {
             fail(tr("Codex App Server closed before returning an image."));
             return;
         }
+        if (!ready())
+            session_.reset();
         emit changed();
     });
     connect(&deadline_, &QTimer::timeout, this, [this] {
@@ -149,7 +202,7 @@ CodexArtworkController::CodexArtworkController(
             phase_ = Phase::Stopped;
             stopServer();
             emit changed();
-        } else if (busy()) {
+        } else if (taskActive()) {
             fail(tr("Codex timed out. You can retry this request."));
         }
     });
@@ -164,7 +217,11 @@ CodexArtworkController::~CodexArtworkController() {
 }
 
 bool CodexArtworkController::busy() const {
-    return phase_ >= Phase::Connecting && phase_ <= Phase::Stopping;
+    return taskActive() || process_.state() != QProcess::NotRunning;
+}
+
+bool CodexArtworkController::taskActive() const {
+    return phase_ >= Phase::PreparingReference && phase_ <= Phase::Stopping;
 }
 
 bool CodexArtworkController::ready() const {
@@ -176,7 +233,8 @@ bool CodexArtworkController::targetCurrent() const {
     return !target_.card.isEmpty() && backend_.projectOpen()
            && backend_.projectId() == target_.project && backend_.bundlePath() == target_.path
            && draft.value("artifact_id").toString() == target_.kit
-           && draft.value("draft_digest").toString() == target_.digest;
+           && draft.value("draft_digest").toString() == target_.digest
+           && cards_.reviewGeneration() == target_.generation;
 }
 
 bool CodexArtworkController::canApply() const {
@@ -184,34 +242,17 @@ bool CodexArtworkController::canApply() const {
 }
 
 QString CodexArtworkController::executable() const {
-    const auto selected = settings_.value(executableKey).toString();
-    if (!selected.isEmpty())
-        return executableFile(selected) ? selected : QString{};
-    const auto path = QStandardPaths::findExecutable("codex");
-    if (!path.isEmpty())
-        return path;
-    for (const auto& fallback :
-         {QDir::home().filePath(".local/bin/codex"),
-          QString("/opt/homebrew/bin/codex"),
-          QString("/usr/local/bin/codex")})
-        if (executableFile(fallback))
-            return fallback;
-    return {};
+    return deck_codex::executable(settings_);
 }
 
 bool CodexArtworkController::setExecutable(const QUrl& file) {
     if (busy())
         return false;
-    if (file.isEmpty()) {
-        settings_.remove(executableKey);
-    } else if (file.isLocalFile() && executableFile(file.toLocalFile())) {
-        settings_.setValue(executableKey, file.toLocalFile());
-    } else {
+    if (!deck_codex::setExecutable(settings_, file)) {
         error_ = tr("Choose an executable Codex CLI file.");
         emit changed();
         return false;
     }
-    settings_.sync();
     error_.clear();
     emit changed();
     return true;
@@ -219,12 +260,17 @@ bool CodexArtworkController::setExecutable(const QUrl& file) {
 
 QString CodexArtworkController::status() const {
     switch (phase_) {
+    case Phase::PreparingReference:
+        return tr("Preparing the reference image…");
     case Phase::Connecting:
+    case Phase::CheckingConfiguration:
+    case Phase::CheckingAccount:
     case Phase::FindingModel:
     case Phase::StartingThread:
     case Phase::StartingTurn:
         return tr("Connecting to Codex…");
     case Phase::Generating:
+    case Phase::ReadingImage:
         return tr("Codex is generating an image…");
     case Phase::Rendering:
         return tr("Rendering the candidate in the card frame…");
@@ -308,11 +354,56 @@ bool CodexArtworkController::start(
     const QString& prompt,
     const QUrl& reference
 ) {
-    if (busy() || process_.state() != QProcess::NotRunning)
+    if (ready() && !chatRequestId_.isEmpty())
+        return false;
+    QString path;
+    if (reference.isLocalFile() && reference.host().isEmpty() && !reference.hasQuery()
+        && !reference.hasFragment() && QDir::isAbsolutePath(reference.toLocalFile()))
+        path = reference.toLocalFile();
+    return startJob(
+        {},
+        cardId,
+        cards_.draft().value("draft_digest").toString(),
+        prompt,
+        reference.isEmpty() ? Reference::None : Reference::LocalFile,
+        path
+    );
+}
+
+bool CodexArtworkController::startFromChat(
+    const QString& requestId,
+    const QString& cardId,
+    const QString& expectedDraftDigest,
+    const QString& prompt,
+    const QString& referenceKind,
+    const QString& attachmentData
+) {
+    if (ready() || !deck_codex::safeIdentifier(requestId, 128))
+        return false;
+    auto kind = Reference::Invalid;
+    if (referenceKind == "none")
+        kind = Reference::None;
+    else if (referenceKind == "current")
+        kind = Reference::Current;
+    else if (referenceKind == "attachment")
+        kind = Reference::Attachment;
+    return startJob(requestId, cardId, expectedDraftDigest, prompt, kind, attachmentData);
+}
+
+bool CodexArtworkController::startJob(
+    const QString& requestId,
+    const QString& cardId,
+    const QString& expectedDraftDigest,
+    const QString& prompt,
+    Reference referenceKind,
+    const QString& reference
+) {
+    if (busy())
         return false;
     resetResult();
-    const auto program = executable();
-    if (program.isEmpty()) {
+    chatRequestId_ = requestId;
+    program_ = executable();
+    if (program_.isEmpty()) {
         fail(tr("Install Codex CLI or choose its executable in Deck settings."));
         return false;
     }
@@ -325,68 +416,173 @@ bool CodexArtworkController::start(
         backend_.projectId(),
         backend_.bundlePath(),
         draft.value("artifact_id").toString(),
-        draft.value("draft_digest").toString(),
-        cardId
+        expectedDraftDigest,
+        cardId,
+        cards_.reviewGeneration()
     };
     const auto composition = draft.value("composition").toMap();
     const auto cards = composition.value("cards").toList();
-    const bool hasCard = std::any_of(cards.begin(), cards.end(), [&cardId](const QVariant& card) {
+    const auto card = std::find_if(cards.cbegin(), cards.cend(), [&cardId](const QVariant& card) {
         return card.toMap().value("id").toString() == cardId;
     });
-    if (target_.kit.isEmpty() || target_.digest.isEmpty() || !targetCurrent() || !hasCard) {
-        fail(tr("Save and select a card before generating its artwork."));
+    if (target_.kit.isEmpty() || target_.digest.isEmpty() || !targetCurrent()
+        || card == cards.cend()) {
+        fail(
+            chatRequestId_.isEmpty()
+                ? tr("Save and select a card before generating its artwork.")
+                : tr("The saved draft changed. Generate again from the current card.")
+        );
         return false;
     }
-    session_ = std::make_shared<QTemporaryDir>(QDir::temp().filePath("deck-codex-XXXXXX"));
-    if (!session_->isValid() || !QDir(session_->path()).mkdir("input")) {
+    if (referenceKind == Reference::Invalid
+        || ((referenceKind == Reference::None || referenceKind == Reference::Current)
+            && !reference.isEmpty())
+        || (referenceKind == Reference::Attachment && reference.isEmpty())) {
+        fail(tr("Choose one artwork reference for this request."));
+        return false;
+    }
+    const auto source = QJsonObject::fromVariantMap(card->toMap().value("artwork").toMap());
+    if (referenceKind == Reference::Current
+        && (source.value("artifact_id").toString().isEmpty()
+            || source.value("revision_id").toString().isEmpty())) {
+        fail(tr("This card has no artwork to use as a reference."));
+        return false;
+    }
+    const auto root = QDir::temp().canonicalPath();
+    if (!root.isEmpty())
+        session_ = std::make_shared<QTemporaryDir>(QDir(root).filePath("deck-codex-XXXXXX"));
+    if (!session_ || !session_->isValid() || !QDir(session_->path()).mkdir("input")) {
         fail(tr("Could not create a temporary Codex workspace."));
         return false;
     }
-    const auto work = session_->filePath("input");
+    profile_ = "deck_artwork_" + QUuid::createUuid().toString(QUuid::Id128);
     input_ = QJsonArray{
         QJsonObject{{"type", "text"}, {"text", prompt}, {"text_elements", QJsonArray{}}}
     };
-    if (!reference.isEmpty()) {
-        const auto data =
-            reference.isLocalFile() ? readImage(reference.toLocalFile()) : QByteArray{};
-        const auto format = imageFormat(data, false);
-        const auto path = QDir(work).filePath("reference." + QString::fromLatin1(format));
-        if (format.isEmpty() || !saveFile(path, data)) {
-            fail(
-                tr("Choose a readable PNG or JPEG reference up to 20 MiB and 4096 pixels per side.")
-            );
-            return false;
-        }
-        input_.append(QJsonObject{{"type", "localImage"}, {"path", path}});
+    if (referenceKind == Reference::None) {
+        launchServer();
+        return true;
     }
-    process_.setWorkingDirectory(work);
-    process_.setProgram(program);
-    process_.setArguments(
-        {"--enable",
-         "image_generation",
-         "--disable",
-         "shell_tool",
-         "--disable",
-         "multi_agent",
-         "--disable",
-         "plugins",
-         "-c",
-         "mcp_servers={}",
-         "-c",
-         "web_search=\"disabled\"",
-         "app-server",
-         "--listen",
-         "stdio://"}
+    referenceKind_ = referenceKind;
+    phase_ = Phase::PreparingReference;
+    referencePending_ = true;
+    reference_.setFuture(
+        QtConcurrent::run(
+            [cli = cli_, target = target_, source, referenceKind, reference, files = session_] {
+                QByteArray bytes;
+                QByteArray expectedFormat;
+                if (referenceKind == Reference::Current) {
+                    try {
+                        const auto request = files->filePath("reference.json");
+                        DeckCliClient::publishJson(
+                            request,
+                            {{"project_id", target.project},
+                             {"target",
+                              QJsonObject{
+                                  {"artifact_id", target.kit},
+                                  {"draft_digest", target.digest},
+                                  {"card_id", target.card}
+                              }}}
+                        );
+                        const auto result =
+                            cli.run({"artwork-reference", target.path, request}, 15000);
+                        if (result.value("source").toObject() != source)
+                            return QString{};
+                        bytes = decodeImage(result.value("png").toString());
+                        expectedFormat = "png";
+                    } catch (const std::exception&) {
+                        return QString{};
+                    }
+                } else if (referenceKind == Reference::Attachment) {
+                    constexpr QStringView png = u"data:image/png;base64,";
+                    constexpr QStringView jpeg = u"data:image/jpeg;base64,";
+                    if (reference.startsWith(png)) {
+                        bytes = decodeImage(QStringView(reference).sliced(png.size()));
+                        expectedFormat = "png";
+                    } else if (reference.startsWith(jpeg)) {
+                        bytes = decodeImage(QStringView(reference).sliced(jpeg.size()));
+                        expectedFormat = "jpeg";
+                    }
+                } else if (!reference.isEmpty()) {
+                    bytes = readImage(reference);
+                }
+                const auto format = imageFormat(bytes, false);
+                if (format.isEmpty() || (!expectedFormat.isEmpty() && format != expectedFormat))
+                    return QString{};
+                const auto path = files->filePath("input/reference." + QString::fromLatin1(format));
+                return saveFile(path, bytes) ? path : QString{};
+            }
+        )
     );
-    phase_ = Phase::Connecting;
-    deadline_.start(startupTimeout);
-    process_.start();
     emit changed();
     return true;
 }
 
+void CodexArtworkController::finishReference() {
+    referencePending_ = false;
+    if (phase_ == Phase::Stopping) {
+        phase_ = Phase::Stopped;
+        resetResult();
+        emit changed();
+        return;
+    }
+    if (phase_ != Phase::PreparingReference)
+        return;
+    if (!targetCurrent()) {
+        fail(tr("The saved draft changed. Generate again from the current card."));
+        return;
+    }
+    const auto path = reference_.result();
+    if (path.isEmpty()) {
+        fail(
+            referenceKind_ == Reference::Current
+                ? tr("Deck could not read the card’s saved artwork as a reference.")
+                : tr("Choose a readable PNG or JPEG reference up to 20 MiB and 4096 pixels per "
+                     "side.")
+        );
+        return;
+    }
+    input_.append(QJsonObject{{"type", "localImage"}, {"path", path}});
+    launchServer();
+}
+
+void CodexArtworkController::launchServer() {
+    if (!targetCurrent()) {
+        fail(tr("The saved draft changed. Generate again from the current card."));
+        return;
+    }
+    auto args =
+        deck_codex::serverArguments(profile_, disabledServers_, deck_codex::SessionMode::Artwork);
+    if (args.isEmpty()) {
+        fail(tr("Deck could not verify a Codex session limited to image generation."));
+        return;
+    }
+    buffer_.clear();
+    model_.clear();
+    effort_.clear();
+    modelCursors_.clear();
+    modelPriority_ = 0;
+    process_.setWorkingDirectory(session_->filePath("input"));
+    process_.setProgram(
+        instructionSandbox_.isEmpty() ? program_ : QString("/usr/bin/sandbox-exec")
+    );
+    if (!instructionSandbox_.isEmpty())
+        args = instructionSandbox_ + QStringList{program_} + args;
+    process_.setArguments(args);
+    phase_ = Phase::Connecting;
+    deadline_.start(startupTimeout);
+    process_.start();
+    emit changed();
+}
+
+void CodexArtworkController::restartServer() {
+    restartPending_ = true;
+    stopServer();
+}
+
 void CodexArtworkController::resetResult() {
-    session_.reset();
+    if (process_.state() == QProcess::NotRunning)
+        session_.reset();
     target_ = {};
     input_ = {};
     imported_.clear();
@@ -398,6 +594,16 @@ void CodexArtworkController::resetResult() {
     png_.clear();
     svg_.clear();
     error_.clear();
+    program_.clear();
+    profile_.clear();
+    model_.clear();
+    effort_.clear();
+    modelCursors_.clear();
+    modelPriority_ = 0;
+    disabledServers_.clear();
+    instructionSandbox_.clear();
+    restartPending_ = false;
+    referenceKind_ = Reference::None;
     cropLimited_ = false;
 }
 
@@ -416,11 +622,13 @@ void CodexArtworkController::fail(const QString& message) {
 }
 
 void CodexArtworkController::cancel() {
-    if (!busy() || phase_ == Phase::Stopping)
+    if (!taskActive() || phase_ == Phase::Stopping)
         return;
-    if (phase_ == Phase::Rendering) {
+    if (phase_ == Phase::PreparingReference || phase_ == Phase::Rendering) {
         phase_ = Phase::Stopping;
-    } else if (turn_.isEmpty() || process_.state() != QProcess::Running) {
+    } else if (
+        phase_ == Phase::ReadingImage || turn_.isEmpty() || process_.state() != QProcess::Running
+    ) {
         phase_ = Phase::Stopped;
         stopServer();
         resetResult();
@@ -433,11 +641,12 @@ void CodexArtworkController::cancel() {
 }
 
 void CodexArtworkController::discard() {
-    if (busy()) {
+    if (taskActive()) {
         cancel();
         return;
     }
     resetResult();
+    chatRequestId_.clear();
     phase_ = Phase::Idle;
     emit changed();
 }
@@ -448,7 +657,7 @@ void CodexArtworkController::send(const QJsonObject& message) {
 
 void CodexArtworkController::readFrames() {
     const auto chunk = process_.readAllStandardOutput();
-    if (!busy() || renderPending_)
+    if (!taskActive() || restartPending_ || phase_ == Phase::Rendering)
         return;
     for (qsizetype start = 0; start < chunk.size();) {
         const auto newline = chunk.indexOf('\n', start);
@@ -470,7 +679,7 @@ void CodexArtworkController::readFrames() {
             return;
         }
         handleFrame(document.object());
-        if (!busy() || phase_ == Phase::Rendering)
+        if (!taskActive() || restartPending_ || phase_ == Phase::Rendering)
             return;
     }
 }
@@ -478,68 +687,200 @@ void CodexArtworkController::readFrames() {
 void CodexArtworkController::handleResponse(const QJsonObject& message) {
     const int id = message.value("id").toInt();
     if (!((id == Initialize && phase_ == Phase::Connecting)
+          || (id == ReadConfig && phase_ == Phase::CheckingConfiguration)
+          || (id == ReadAccount && phase_ == Phase::CheckingAccount)
           || (id == ListModels && phase_ == Phase::FindingModel)
           || (id == StartThread && phase_ == Phase::StartingThread)
-          || (id == StartTurn && phase_ == Phase::StartingTurn)))
+          || (id == StartTurn && (phase_ == Phase::StartingTurn || phase_ == Phase::Generating))
+          || (id == ReadImage && phase_ == Phase::ReadingImage)))
         return;
-    if (!message.value("result").isObject()) {
+    if (message.contains("error") || !message.value("result").isObject()) {
+        if (id == ReadImage) {
+            fail(tr("Codex could not return the generated image."));
+            return;
+        }
         const auto detail = errorDetail(message.value("error"));
         fail(detail.isEmpty() ? tr("Codex could not start this image request.") : detail);
         return;
     }
     const auto result = message.value("result").toObject();
-    if (id == Initialize) {
-        phase_ = Phase::FindingModel;
+    switch (id) {
+    case Initialize:
+        phase_ = Phase::CheckingConfiguration;
         deadline_.start(startupTimeout);
         send({{"jsonrpc", "2.0"}, {"method", "initialized"}});
-        send(rpc(ListModels, "model/list", {{"limit", 40}, {"includeHidden", false}}));
-    } else if (id == ListModels) {
-        const auto model = modelForArtwork(result.value("data").toArray());
-        if (model.isEmpty()) {
-            fail(tr("Codex did not list an available model that accepts image references."));
+        send(
+            rpc(ReadConfig,
+                "config/read",
+                {{"cwd", process_.workingDirectory()}, {"includeLayers", false}})
+        );
+        break;
+    case ReadConfig: {
+        const auto config = result.value("config").toObject();
+        const auto active = deck_codex::enabledServers(config);
+        if (!deck_codex::isolatedConfiguration(config, profile_, deck_codex::SessionMode::Artwork)
+            || !active || (!active->isEmpty() && !disabledServers_.isEmpty())) {
+            fail(tr("Deck could not verify a Codex session limited to image generation."));
             return;
         }
-        phase_ = Phase::StartingThread;
+        if (!active->isEmpty()) {
+            disabledServers_ = *active;
+            restartServer();
+            return;
+        }
+        phase_ = Phase::CheckingAccount;
         deadline_.start(startupTimeout);
-        send(
-            rpc(StartThread,
-                "thread/start",
-                {{"ephemeral", true},
-                 {"model", model},
-                 {"cwd", process_.workingDirectory()},
-                 {"approvalPolicy", "never"},
-                 {"sandbox", "read-only"},
-                 {"developerInstructions",
-                  "Generate exactly one image with the image generation tool. "
-                  "Use only the supplied image brief and optional image reference. "
-                  "Do not inspect local files or use other tools."}})
-        );
-    } else if (id == StartThread) {
+        send(rpc(ReadAccount, "account/read", {{"refreshToken", false}}));
+        break;
+    }
+    case ReadAccount:
+        if (!result.value("account").isObject()) {
+            fail(tr("Sign in with the Codex CLI to generate images."));
+            return;
+        }
+        listModels();
+        break;
+    case ListModels:
+        acceptModelPage(result);
+        break;
+    case StartThread: {
+        const auto sources = result.value("instructionSources");
+        if (!deck_codex::isolatedThread(result, process_.workingDirectory(), profile_)
+            || !sources.isArray()) {
+            fail(tr("Deck could not verify a Codex session limited to image generation."));
+            return;
+        }
+        if (!verifyModelSelection(
+                result.value("model").toString(),
+                result.value("reasoningEffort").toString()
+            ))
+            return;
+        if (!sources.toArray().isEmpty()) {
+            if (instructionSandbox_.isEmpty()) {
+                instructionSandbox_ = deck_codex::instructionSandboxArguments(
+                    sources.toArray(),
+                    process_.workingDirectory()
+                );
+                if (!instructionSandbox_.isEmpty()) {
+                    restartServer();
+                    return;
+                }
+            }
+            fail(tr("Deck could not isolate Codex from external instruction files."));
+            return;
+        }
+        if (!targetCurrent()) {
+            fail(tr("The saved draft changed. Generate again from the current card."));
+            return;
+        }
         thread_ = result.value("thread").toObject().value("id").toString();
-        if (thread_.isEmpty()) {
+        if (!deck_codex::safeIdentifier(thread_, 128)) {
             fail(tr("Codex did not create an image task."));
             return;
         }
         phase_ = Phase::StartingTurn;
         deadline_.start(startupTimeout);
-        send(
-            rpc(StartTurn,
-                "turn/start",
-                {{"threadId", thread_},
-                 {"input", input_},
-                 {"approvalPolicy", "never"},
-                 {"sandboxPolicy", QJsonObject{{"type", "readOnly"}, {"networkAccess", false}}}})
-        );
-    } else {
-        turn_ = result.value("turn").toObject().value("id").toString();
-        if (turn_.isEmpty()) {
+        QJsonObject params{
+            {"threadId", thread_},
+            {"input", std::exchange(input_, QJsonArray{})},
+            {"approvalPolicy", "never"},
+            {"model", model_}
+        };
+        if (!effort_.isEmpty())
+            params.insert("effort", effort_);
+        send(rpc(StartTurn, "turn/start", params));
+        break;
+    }
+    case StartTurn: {
+        const auto turn = result.value("turn").toObject().value("id").toString();
+        if (!deck_codex::safeIdentifier(turn, 128) || (!turn_.isEmpty() && turn_ != turn)) {
             fail(tr("Codex did not start an image turn."));
             return;
         }
+        turn_ = turn;
         phase_ = Phase::Generating;
         deadline_.start(generationTimeout);
+        break;
+    }
+    case ReadImage:
+        if (saveCandidate(result.value("result").toString()))
+            renderCandidate();
+        return;
+    default:
+        return;
     }
     emit changed();
+}
+
+void CodexArtworkController::listModels(const QString& cursor) {
+    QJsonObject params{{"limit", 40}, {"includeHidden", true}};
+    if (!cursor.isEmpty())
+        params.insert("cursor", cursor);
+    phase_ = Phase::FindingModel;
+    deadline_.start(startupTimeout);
+    send(rpc(ListModels, "model/list", params));
+}
+
+void CodexArtworkController::acceptModelPage(const QJsonObject& result) {
+    const auto data = result.value("data");
+    if (!data.isArray() || data.toArray().size() > 1024) {
+        fail(tr("Codex returned an invalid model list."));
+        return;
+    }
+    const auto candidate = modelForArtwork(data.toArray());
+    if (candidate.priority > modelPriority_) {
+        model_ = candidate.name;
+        effort_ = candidate.effort;
+        modelPriority_ = candidate.priority;
+    }
+    const auto cursor = result.value("nextCursor").toString();
+    if (modelPriority_ != preferredModelPriority && !cursor.isEmpty()) {
+        if (!deck_codex::safeIdentifier(cursor, 2048) || modelCursors_.size() >= 31
+            || modelCursors_.contains(cursor)) {
+            fail(tr("Codex returned an invalid model list."));
+            return;
+        }
+        modelCursors_.insert(cursor);
+        listModels(cursor);
+        return;
+    }
+    if (model_.isEmpty()) {
+        fail(tr("Codex did not list an available model that accepts image references."));
+        return;
+    }
+    phase_ = Phase::StartingThread;
+    deadline_.start(startupTimeout);
+    QJsonObject params{
+        {"ephemeral", true},
+        {"model", model_},
+        {"cwd", process_.workingDirectory()},
+        {"approvalPolicy", "never"},
+        {"permissions", profile_},
+        {"dynamicTools", QJsonArray{}},
+        {"environments", QJsonArray{}},
+        {"runtimeWorkspaceRoots", QJsonArray{}},
+        {"personality", "none"},
+        {"allowProviderModelFallback", false},
+        {"baseInstructions",
+         "Generate exactly one image with the image generation tool. "
+         "Use only the supplied image brief and optional image reference. "
+         "Do not inspect local files or use other tools."}
+    };
+    if (!effort_.isEmpty())
+        params.insert("config", QJsonObject{{"model_reasoning_effort", effort_}});
+    send(rpc(StartThread, "thread/start", params));
+}
+
+bool CodexArtworkController::verifyModelSelection(const QString& model, const QString& effort) {
+    if (model != model_) {
+        fail(tr("Codex reported a different model for this request."));
+        return false;
+    }
+    if (!effort_.isEmpty() && effort != effort_) {
+        fail(tr("Codex reported a different reasoning effort for this request."));
+        return false;
+    }
+    return true;
 }
 
 void CodexArtworkController::handleFrame(const QJsonObject& message) {
@@ -561,17 +902,46 @@ void CodexArtworkController::handleFrame(const QJsonObject& message) {
         return;
     }
     const auto parameters = message.value("params").toObject();
-    if (turn_.isEmpty() || parameters.value("threadId").toString() != thread_)
+    if (thread_.isEmpty() || parameters.value("threadId").toString() != thread_)
         return;
+    if (method == "thread/settings/updated") {
+        if (phase_ != Phase::Stopping) {
+            const auto settings = parameters.value("threadSettings").toObject();
+            verifyModelSelection(
+                settings.value("model").toString(),
+                settings.value("effort").toString()
+            );
+        }
+        return;
+    }
+    if (method == "model/rerouted") {
+        const auto rerouted = parameters.value("turnId").toString();
+        if (phase_ != Phase::Stopping && deck_codex::safeIdentifier(rerouted, 128)
+            && (rerouted == turn_ || (turn_.isEmpty() && phase_ == Phase::StartingTurn))
+            && parameters.value("toModel").toString() != model_) {
+            fail(
+                tr("Codex routed this request to a different model. Deck discarded the response.")
+            );
+        }
+        return;
+    }
+    if (method == "turn/started" && phase_ == Phase::StartingTurn) {
+        const auto started = parameters.value("turn").toObject().value("id").toString();
+        if (deck_codex::safeIdentifier(started, 128)) {
+            turn_ = started;
+            phase_ = Phase::Generating;
+            deadline_.start(generationTimeout);
+            emit changed();
+        }
+        return;
+    }
     if (method == "item/completed" && phase_ == Phase::Generating
         && parameters.value("turnId").toString() == turn_) {
-        const auto item = parameters.value("item").toObject();
-        const auto failure = item.value("failure");
-        if (item.value("type") == "imageGeneration" && item.value("status") == "completed"
-            && (failure.isUndefined() || failure.isNull()) && !saveCandidate(item))
-            return;
+        receiveCandidate(parameters.value("item").toObject());
+        return;
     }
-    if (method != "turn/completed")
+    if (method != "turn/completed" || turn_.isEmpty()
+        || (phase_ != Phase::Generating && phase_ != Phase::Stopping))
         return;
     const auto turn = parameters.value("turn").toObject();
     if (turn.value("id").toString() != turn_)
@@ -585,14 +955,33 @@ void CodexArtworkController::handleFrame(const QJsonObject& message) {
     } else if (status != "completed") {
         const auto detail = errorDetail(turn.value("error"));
         fail(detail.isEmpty() ? tr("Codex could not finish this image request.") : detail);
-    } else if (png_.isEmpty()) {
-        fail(tr("Codex finished without returning an image. Try a more direct image prompt."));
     } else {
-        renderCandidate();
+        for (const auto& value : turn.value("items").toArray())
+            if (!receiveCandidate(value.toObject()))
+                return;
+        if (!png_.isEmpty()) {
+            renderCandidate();
+        } else if (!item_.isEmpty()) {
+            // Use the reported attachment identity from this completed turn.
+            phase_ = Phase::ReadingImage;
+            deadline_.start(startupTimeout);
+            send(
+                rpc(ReadImage,
+                    "thread/images/read",
+                    {{"threadId", thread_}, {"turnId", turn_}, {"itemId", item_}, {"index", 0}})
+            );
+            emit changed();
+        } else {
+            fail(tr("Codex finished without returning an image. Try a more direct image prompt."));
+        }
     }
 }
 
-bool CodexArtworkController::saveCandidate(const QJsonObject& item) {
+bool CodexArtworkController::receiveCandidate(const QJsonObject& item) {
+    const auto failure = item.value("failure");
+    if (item.value("type") != "imageGeneration" || item.value("status") != "completed"
+        || (!failure.isUndefined() && !failure.isNull()))
+        return true;
     const auto id = item.value("id").toString();
     if (!item_.isEmpty()) {
         if (id == item_)
@@ -600,22 +989,29 @@ bool CodexArtworkController::saveCandidate(const QJsonObject& item) {
         fail(tr("Codex returned more than one image. Ask for a single illustration."));
         return false;
     }
-    const auto encoded = item.value("result").toString();
-    if (id.isEmpty() || encoded.isEmpty() || encoded.size() > 4 * ((imageLimit + 2) / 3)) {
+    if (!deck_codex::safeIdentifier(id, 128)) {
         fail(tr("Codex returned an empty or oversized image."));
         return false;
     }
-    const auto decoded =
-        QByteArray::fromBase64Encoding(encoded.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+    item_ = id;
+    if (deck_codex::safeIdentifier(item.value("fileId").toString(), 320))
+        return true;
+    return saveCandidate(item.value("result").toString());
+}
+
+bool CodexArtworkController::saveCandidate(const QString& encoded) {
+    if (encoded.isEmpty() || encoded.size() > 4 * ((imageLimit + 2) / 3)) {
+        fail(tr("Codex returned an empty or oversized image."));
+        return false;
+    }
+    const auto decoded = decodeImage(encoded);
     const auto path = session_->filePath("codex-" + target_.card + ".png");
-    if (!decoded || imageFormat(decoded.decoded, true).isEmpty()
-        || !saveFile(path, decoded.decoded)) {
+    if (imageFormat(decoded, true).isEmpty() || !saveFile(path, decoded)) {
         fail(tr("Codex did not return a readable PNG within Deck’s image limits."));
         return false;
     }
-    item_ = id;
     png_ = path;
-    candidateHash_ = QCryptographicHash::hash(decoded.decoded, QCryptographicHash::Sha256);
+    candidateHash_ = QCryptographicHash::hash(decoded, QCryptographicHash::Sha256);
     return true;
 }
 
@@ -666,6 +1062,8 @@ void CodexArtworkController::finishPreview() {
         phase_ = Phase::Stopped;
         resetResult();
     } else if (phase_ == Phase::Rendering) {
+        if (process_.state() != QProcess::NotRunning)
+            return;
         const auto result = preview_.result();
         if (!result.rendered) {
             fail(tr(

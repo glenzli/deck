@@ -11,6 +11,7 @@ publish.workspace = true
 desktop = ["dep:shape-desktop-bridge"]
 
 [dependencies]
+base64 = "0.22.1"
 shape-core.workspace = true
 shape-domain.workspace = true
 shape-execution.workspace = true

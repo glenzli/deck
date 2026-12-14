@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QObject>
 #include <QProcess>
+#include <QSet>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -27,6 +28,7 @@ class CodexArtworkController final : public QObject {
     Q_PROPERTY(QString executable READ executable NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
+    Q_PROPERTY(QString chatRequestId READ chatRequestId NOTIFY changed)
     Q_PROPERTY(QUrl imageSource READ imageSource NOTIFY changed)
     Q_PROPERTY(QUrl cardSource READ cardSource NOTIFY changed)
 
@@ -47,11 +49,22 @@ class CodexArtworkController final : public QObject {
     QString error() const {
         return error_;
     }
+    QString chatRequestId() const {
+        return chatRequestId_;
+    }
     QUrl imageSource() const;
     QUrl cardSource() const;
     Q_INVOKABLE QString makePrompt(const QVariantMap& details) const;
     Q_INVOKABLE bool setExecutable(const QUrl& file);
     Q_INVOKABLE bool start(const QString& cardId, const QString& prompt, const QUrl& reference);
+    Q_INVOKABLE bool startFromChat(
+        const QString& requestId,
+        const QString& cardId,
+        const QString& expectedDraftDigest,
+        const QString& prompt,
+        const QString& referenceKind,
+        const QString& attachmentData
+    );
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void discard();
     Q_INVOKABLE bool apply();
@@ -62,11 +75,15 @@ class CodexArtworkController final : public QObject {
   private:
     enum class Phase {
         Idle,
+        PreparingReference,
         Connecting,
+        CheckingConfiguration,
+        CheckingAccount,
         FindingModel,
         StartingThread,
         StartingTurn,
         Generating,
+        ReadingImage,
         Rendering,
         Stopping,
         Ready,
@@ -74,14 +91,28 @@ class CodexArtworkController final : public QObject {
         Cancelled,
         Stopped
     };
+    enum class Reference { None, Current, Attachment, LocalFile, Invalid };
     struct Target {
         QString project, path, kit, digest, card;
+        quint64 generation = 0;
     };
     struct Preview {
         bool rendered = false;
         bool cropLimited = false;
     };
+    bool taskActive() const;
     bool targetCurrent() const;
+    bool startJob(
+        const QString& requestId,
+        const QString& cardId,
+        const QString& expectedDraftDigest,
+        const QString& prompt,
+        Reference referenceKind,
+        const QString& reference
+    );
+    void finishReference();
+    void launchServer();
+    void restartServer();
     void resetResult();
     void fail(const QString& message);
     void stopServer();
@@ -89,7 +120,11 @@ class CodexArtworkController final : public QObject {
     void readFrames();
     void handleFrame(const QJsonObject& message);
     void handleResponse(const QJsonObject& message);
-    bool saveCandidate(const QJsonObject& item);
+    void listModels(const QString& cursor = {});
+    void acceptModelPage(const QJsonObject& result);
+    bool verifyModelSelection(const QString& model, const QString& effort);
+    bool receiveCandidate(const QJsonObject& item);
+    bool saveCandidate(const QString& encoded);
     void renderCandidate();
     void finishPreview();
 
@@ -99,6 +134,7 @@ class CodexArtworkController final : public QObject {
     QSettings settings_;
     QProcess process_;
     QTimer deadline_;
+    QFutureWatcher<QString> reference_;
     QFutureWatcher<Preview> preview_;
     std::shared_ptr<QTemporaryDir> session_;
     QByteArray buffer_, candidateHash_;
@@ -106,7 +142,14 @@ class CodexArtworkController final : public QObject {
     QVariantMap imported_;
     Target target_;
     Phase phase_ = Phase::Idle;
+    Reference referenceKind_ = Reference::None;
+    QString chatRequestId_, program_, profile_, model_, effort_;
+    QStringList disabledServers_, instructionSandbox_;
+    QSet<QString> modelCursors_;
+    int modelPriority_ = 0;
     QString thread_, turn_, item_, png_, svg_, error_;
+    bool restartPending_ = false;
+    bool referencePending_ = false;
     bool cropLimited_ = false;
     bool renderPending_ = false;
 };

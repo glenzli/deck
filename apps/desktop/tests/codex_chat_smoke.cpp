@@ -1,0 +1,755 @@
+#include "codex_chat_smoke.hpp"
+#include "codex_chat_controller.hpp"
+#include "codex_cli_settings.hpp"
+#include "icon_image_provider.hpp"
+
+#include <QColor>
+#include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QScopeGuard>
+#include <QSettings>
+#include <QThread>
+#include <QUrl>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+
+namespace {
+constexpr auto modelPreferenceKey = "integrations/codexChatModel";
+constexpr auto effortPreferenceKey = "integrations/codexChatEfforts";
+
+const auto fixture = R"PY(#!/usr/bin/env python3
+import base64
+import json
+import pathlib
+import re
+import struct
+import sys
+import time
+
+root = pathlib.Path(__file__).resolve().parent
+catalog_mode_path = root / "catalog-mode"
+catalog_mode = catalog_mode_path.read_text(encoding="utf-8") if catalog_mode_path.exists() else ""
+assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
+overrides = sys.argv[5::2]
+assert all(arg == "-c" for arg in sys.argv[4::2])
+features = {}
+for arg in overrides:
+    if arg.startswith("features."):
+        name, enabled = arg[9:].split("=")
+        features[name] = enabled == "true"
+profile = next(re.match(r"permissions=\{(deck_chat_[a-f0-9]+)=", arg).group(1)
+               for arg in overrides if arg.startswith("permissions="))
+mcp_overrides = [arg for arg in overrides if arg.startswith("mcp_servers=")]
+isolated = bool(mcp_overrides)
+if isolated:
+    assert len(mcp_overrides) == 1
+    assert '"alpha"={enabled=false}' in mcp_overrides[0]
+    assert '"beta.dot"={enabled=false}' in mcp_overrides[0]
+assert not features["shell_tool"] and not features["unified_exec"]
+assert not features["plugins"] and not features["hooks"] and not features["image_generation"]
+cwd = pathlib.Path.cwd()
+assert cwd.name.startswith("deck-chat-") and not any(cwd.iterdir())
+thread_id, turn_id = cwd.name + "-thread", cwd.name + "-turn"
+
+def frame(message):
+    print(json.dumps(message), flush=True)
+
+def result(message, data):
+    frame({"id": message["id"], "result": data})
+
+def event(method, **params):
+    frame({"method": method, "params": params})
+
+def item(text, phase="final_answer"):
+    event("item/completed", threadId=thread_id, turnId=turn_id,
+          item={"type": "agentMessage", "phase": phase, "text": text, "id": "fixture"})
+
+def finish(status="completed"):
+    event("turn/completed", threadId=thread_id, turn={"id": turn_id, "status": status})
+
+def reroute(turn=turn_id, thread=thread_id):
+    event("model/rerouted", threadId=thread, turnId=turn, fromModel=thread_model,
+          toModel="other-fixture", reason="highRiskCyberActivity")
+
+def model(model_id, display, efforts, default, hidden=False, images=False, is_default=False):
+    return {"id": "catalog-id-" + model_id, "model": model_id, "displayName": display,
+            "hidden": hidden, "isDefault": is_default, "defaultReasoningEffort": default,
+            "inputModalities": ["text", "image"] if images else ["text"],
+            "supportedReasoningEfforts": [{"reasoningEffort": value} for value in efforts]}
+
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message["method"]
+    params = message.get("params", {})
+    if method == "initialize":
+        assert params["capabilities"]["experimentalApi"]
+        result(message, {})
+    elif method == "initialized":
+        continue
+    elif method == "config/read":
+        assert pathlib.Path(params["cwd"]) == cwd and not params["includeLayers"]
+        result(message, {"config": {
+            "approval_policy": "never", "sandbox_mode": "read-only", "web_search": "disabled",
+            "features": features, "plugins": {"_default": {"enabled": False}},
+            "project_doc_max_bytes": 0,
+            "permissions": {profile: {"filesystem": {":minimal": "read"}, "network": {"enabled": False}}},
+            "mcp_servers": {"alpha": {"enabled": not isolated}, "beta.dot": {"enabled": not isolated}}
+        }})
+    elif method == "model/list":
+        assert isolated and params["includeHidden"]
+        if catalog_mode == "failure":
+            result(message, {"data": None})
+        elif not params.get("cursor"):
+            result(message, {"data": [model("hidden-fixture", "Hidden Fixture", ["low"], "low", hidden=True),
+                                      model("deck-text-v1", "Deck Text", ["medium", "high"], "medium")],
+                             "nextCursor": "page 2 / opaque"})
+        else:
+            assert params["cursor"] == "page 2 / opaque"
+            extras = [model(f"extra-{number}", f"Extra Model {number}", ["low"], "low")
+                      for number in range(1, 7)]
+            page = [model("deck-vision-v2", "Deck Vision", ["low", "high", "max"], "low",
+                          images=True, is_default=True)] + extras
+            if catalog_mode != "without-sol":
+                efforts = ["low", "max"] if catalog_mode == "sol-without-high" else ["low", "high", "max"]
+                page.insert(0, model("gpt-6.2-sol", "GPT-6.2-Sol", efforts, "low",
+                                     hidden=catalog_mode == "hidden-sol", images=True))
+            result(message, {"data": page, "nextCursor": None})
+    elif method == "account/read":
+        assert isolated and params["refreshToken"] is False
+        result(message, {"requiresOpenaiAuth": True, "account": {"type": "apiKey"}})
+    elif method == "thread/start":
+        assert isolated and params["ephemeral"] and params["permissions"] == profile
+        assert params["dynamicTools"] == params["environments"] == params["runtimeWorkspaceRoots"] == []
+        assert params["approvalPolicy"] == "never" and pathlib.Path(params["cwd"]) == cwd
+        assert params["developerInstructions"] == "Review the proposed layout."
+        assert params["allowProviderModelFallback"] is False
+        thread_model = params["model"]
+        thread_effort = params["config"]["model_reasoning_effort"]
+        assert thread_effort == ("max" if thread_model == "gpt-6.2-sol" else "high")
+        result(message, {"thread": {"id": thread_id, "ephemeral": True}, "cwd": str(cwd),
+                         "activePermissionProfile": {"id": profile}, "approvalPolicy": "never",
+                         "model": "other-fixture" if (root / "change-model").exists() else thread_model,
+                         "reasoningEffort": "other-effort" if (root / "change-effort").exists() else thread_effort,
+                         "instructionSources": [str(cwd / "unrelated.md")] if (root / "foreign-instruction").exists() else [],
+                         "sandbox": {"type": "readOnly", "networkAccess": (root / "deny-profile").exists()}})
+    elif method == "turn/start":
+        for marker in ("deny-profile", "change-model", "change-effort", "foreign-instruction"):
+            assert not (root / marker).exists(), "inference must not start: " + marker
+        assert params["threadId"] == thread_id and params["approvalPolicy"] == "never"
+        assert params["model"] == thread_model and params["effort"] == thread_effort
+        assert "sandboxPolicy" not in params
+        assert params["outputSchema"] == {"type": "object", "required": ["reply"],
+                                          "properties": {"reply": {"type": "string"}},
+                                          "additionalProperties": False}
+        request_id = params["clientUserMessageId"]
+        request = json.loads(params["input"][0]["text"])
+        expected_model, expected_effort = {
+            "first": ("gpt-6.2-sol", "max"),
+            "cancel-known": ("deck-text-v1", "high"),
+            "stale-project": ("deck-text-v1", "high"),
+            "fresh-project": ("deck-text-v1", "high")
+        }.get(request_id, ("deck-text-v1", "high"))
+        assert params["model"] == expected_model and params["effort"] == expected_effort
+        if request_id == "first":
+            assert request == {"request": "Draft a tiny moss exhibit.", "context": {"scope": "moss"}}
+            plain, picture, face = params["input"][1:]
+            assert plain["text"] == "Text attachment 1:\nAn original test fixture."
+            assert not any(part in line for part in ("fixture.txt", "fixture.png", "<svg", "<rect"))
+            for image, size in [(picture, (2, 3)), (face, (550, 1100))]:
+                assert image["type"] == "image" and image["url"].startswith("data:image/png;base64,")
+                png = base64.b64decode(image["url"].split(",", 1)[1])
+                assert struct.unpack(">II", png[16:24]) == size
+                assert b"image metadata must be discarded" not in png
+            (root / "actual-attachment-input").write_text(picture["url"], encoding="ascii")
+        elif request_id == "fresh-project":
+            assert request == {"request": "Draft a bell exhibit.", "context": {"scope": "bell"}}
+            assert len(params["input"]) == 1 and "moss" not in line
+        if request_id == "disconnect":
+            sys.exit(6)
+        if request_id == "reroute-before-start":
+            reroute()
+        event("turn/started", threadId=thread_id, turn={"id": turn_id})
+        result(message, {"turn": {"id": turn_id, "status": "inProgress"}})
+        if request_id == "reroute":
+            reroute()
+        event("thread/settings/updated", threadId=thread_id,
+              threadSettings={"model": thread_model,
+                              "effort": "other-effort" if request_id == "changed-effort" else thread_effort})
+        event("item/agentMessage/delta", threadId=thread_id, turnId=turn_id, itemId="fixture",
+              delta='{"reply":"partial')
+        if request_id in ("cancel-known", "stale-project"):
+            continue
+        if request_id == "first":
+            for _ in range(500):
+                if (root / "release-first").exists():
+                    break
+                time.sleep(0.01)
+            else:
+                sys.exit(7)
+        if request_id == "tool-call":
+            frame({"id": "unwanted-tool", "method": "item/commandExecution/requestApproval", "params": {}})
+            continue
+        reroute(turn="other-turn")
+        reroute(thread="other-thread")
+        event("turn/completed", threadId=thread_id, turn={"id": "other-turn", "status": "completed"})
+        event("turn/completed", threadId="other-thread", turn={"id": turn_id, "status": "completed"})
+        item('{"reply":"commentary"}', "commentary")
+        if request_id == "invalid":
+            item('not a Deck response')
+        else:
+            item(json.dumps({"reply": request_id}))
+        finish()
+        finish()
+    elif method == "turn/interrupt":
+        assert params == {"threadId": thread_id, "turnId": turn_id}
+        (root / "interrupt").write_text("matched", encoding="utf-8")
+        result(message, {})
+        item('{"reply":"cancelled result must be discarded"}')
+        finish()
+    else:
+        assert False, method
+)PY";
+
+void require(bool value, const char* message) {
+    if (!value)
+        throw std::runtime_error(message);
+}
+
+void write(const QString& path, const QByteArray& bytes) {
+    QFile file(path);
+    require(
+        file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size(),
+        "write chat fixture"
+    );
+}
+
+void writeExecutable(const QString& path, const QByteArray& bytes) {
+    require(QDir().mkpath(QFileInfo(path).absolutePath()), "create executable directory");
+    write(path, bytes);
+    require(
+        QFile::setPermissions(
+            path,
+            QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+        ),
+        "make fake Codex executable"
+    );
+}
+
+void verifyExecutableSelection(const QDir& folder) {
+    constexpr auto runtimeVariable = "CODEX_APP_RUNTIME_CLI_PATH";
+    const auto previousRuntime = qgetenv(runtimeVariable);
+    const auto previousPath = qgetenv("PATH");
+    const auto restoreEnvironment = qScopeGuard([&] {
+        if (previousRuntime.isNull())
+            qunsetenv(runtimeVariable);
+        else
+            qputenv(runtimeVariable, previousRuntime);
+        if (previousPath.isNull())
+            qunsetenv("PATH");
+        else
+            qputenv("PATH", previousPath);
+    });
+    const auto systemApps = folder.absoluteFilePath("System Applications");
+    const auto userApps = folder.absoluteFilePath("User Applications");
+    const QStringList applications{systemApps, userApps};
+    const auto embedded = QDir(userApps).filePath(
+        "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+    );
+    const auto legacy = QDir(systemApps).filePath("Codex.app/Contents/Resources/codex");
+    const auto desktopRuntime = folder.absoluteFilePath("Runtime CLI/codex");
+    const auto pathCli = folder.absoluteFilePath("path/codex");
+    const auto selected = folder.absoluteFilePath("Selected CLI/codex");
+    for (const auto& program : {embedded, legacy, desktopRuntime, pathCli, selected})
+        writeExecutable(program, "#!/bin/sh\nexit 0\n");
+    qputenv(runtimeVariable, QFile::encodeName(desktopRuntime));
+    qputenv("PATH", QFile::encodeName(QFileInfo(pathCli).absolutePath()));
+    QSettings settings(folder.absoluteFilePath("selection.conf"), QSettings::IniFormat);
+    const auto resolve = [&] { return deck_codex::executable(settings, applications); };
+    require(
+        deck_codex::setExecutable(settings, QUrl::fromLocalFile(selected)) && resolve() == selected,
+        "prefer an explicitly chosen CLI over desktop discovery"
+    );
+    require(
+        QFile::remove(selected) && resolve().isEmpty()
+            && deck_codex::hasExplicitExecutable(settings),
+        "retain an unavailable explicit choice without executing a fallback"
+    );
+    CodexChatController unavailable(settings.fileName());
+    unavailable.refreshModels();
+    require(
+        !unavailable.loadingModels() && unavailable.error().contains("selected Codex CLI"),
+        "explain an unavailable explicit choice in chat"
+    );
+    require(
+        deck_codex::setExecutable(settings, {}) && resolve() == desktopRuntime,
+        "prefer the desktop runtime environment over installed bundles and PATH"
+    );
+    qputenv(runtimeVariable, QFile::encodeName(folder.absolutePath()));
+    require(
+        resolve() == embedded,
+        "recover from an invalid runtime path using the current app bundle"
+    );
+    require(QFile::remove(embedded) && resolve() == legacy, "discover the older macOS app layout");
+    require(
+        QFile::remove(legacy) && resolve() == pathCli,
+        "retain standalone CLI discovery on PATH"
+    );
+}
+
+bool waitFor(const std::function<bool()>& predicate) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!predicate() && timer.elapsed() < 6000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(5);
+    }
+    return predicate();
+}
+
+void verifyPicker(CodexChatController& chat, const QDir& folder, const QSettings& settings) {
+    QQuickWindow window;
+    window.resize(430, 340);
+    QQmlEngine engine;
+    engine.addImageProvider("deck-icons", new DeckIconImageProvider);
+    QQmlComponent component(&engine);
+    component.loadFromModule("Shape.Desktop", "CodexModelPicker");
+    const std::unique_ptr<QObject> control(
+        component.createWithInitialProperties({{"chat", QVariant::fromValue(&chat)}})
+    );
+    auto* trigger = qobject_cast<QQuickItem*>(control.get());
+    if (!trigger)
+        throw std::runtime_error(component.errorString().toStdString());
+    trigger->setParentItem(window.contentItem());
+    trigger->setPosition(QPointF(240, 280));
+    trigger->setSize(QSizeF(155, 32));
+    window.show();
+    window.requestActivate();
+    require(waitFor([&] { return window.isExposed(); }), "expose the packaged model picker");
+
+    auto* spinner = trigger->findChild<QQuickItem*>("deckCodexChatModelsBusy");
+    require(spinner && !spinner->isVisible(), "hide the discovery spinner before loading");
+    const auto refresh = [&] {
+        QCoreApplication::processEvents();
+        const auto idleWidth = trigger->implicitWidth();
+        chat.refreshModels();
+        require(
+            chat.loadingModels() && spinner->isVisible() && spinner->property("running").toBool()
+                && trigger->property("text").toString() == QStringLiteral("Loading models…")
+                && qFuzzyCompare(trigger->implicitWidth(), idleWidth),
+            "show discovery feedback in the model button without changing its size"
+        );
+        require(waitFor([&] { return !chat.loadingModels(); }), "finish offline model discovery");
+        require(
+            !spinner->isVisible() && !spinner->property("running").toBool(),
+            "stop discovery feedback at the terminal result"
+        );
+    };
+    const auto catalogMode = folder.filePath("catalog-mode");
+    write(catalogMode, "failure");
+    refresh();
+    require(
+        chat.error().contains("invalid model list") && chat.models().isEmpty(),
+        "report a terminal model catalog failure"
+    );
+    write(catalogMode, "hidden-sol");
+    refresh();
+    require(
+        chat.error().isEmpty() && chat.model() == "deck-vision-v2" && chat.effort() == "low"
+            && !settings.contains(modelPreferenceKey),
+        "use the provider default when Sol is hidden and leave settings untouched"
+    );
+    require(QFile::remove(catalogMode), "restore the visible Sol fixture");
+    refresh();
+    const auto catalog = chat.models();
+    require(
+        chat.error().isEmpty() && catalog.size() == 10
+            && catalog[0].toMap().value("hidden").toBool()
+            && catalog[0].toMap().value("model").toString() == "hidden-fixture"
+            && catalog[1].toMap().value("displayName").toString() == "Deck Text"
+            && chat.model() == "gpt-6.2-sol" && chat.effort() == "high"
+            && chat.efforts() == QStringList{"low", "high", "max"} && !chat.canResetEffort()
+            && !settings.contains(modelPreferenceKey) && !settings.contains(effortPreferenceKey),
+        "finish model pagination and choose visible Sol High without writing preferences"
+    );
+    chat.selectModel(chat.model());
+    require(
+        settings.value(modelPreferenceKey).toString() == "gpt-6.2-sol",
+        "store an explicit selection of the currently displayed model"
+    );
+
+    auto* popup = trigger->findChild<QObject*>("deckCodexChatModelPopup");
+    require(popup, "find the packaged model popup");
+    const auto pointer = [&](QQuickItem& item,
+                             QEvent::Type type,
+                             qreal fraction,
+                             Qt::MouseButton button,
+                             Qt::MouseButtons buttons) {
+        const auto scene = item.mapToScene(QPointF(item.width() * fraction, item.height() / 2));
+        const auto global = window.mapToGlobal(scene.toPoint());
+        QMouseEvent event(type, scene, global, button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &event);
+    };
+    const auto click = [&](QQuickItem& item, qreal fraction = 0.5) {
+        // Changing pages moves the popup. Click the geometry of the next rendered frame.
+        bool rendered = false;
+        QObject frame;
+        QObject::connect(
+            &window,
+            &QQuickWindow::afterFrameEnd,
+            &frame,
+            [&] { rendered = true; },
+            Qt::QueuedConnection
+        );
+        window.update();
+        require(waitFor([&] { return rendered; }), "render the picker before pointer input");
+        pointer(item, QEvent::MouseMove, fraction, Qt::NoButton, Qt::NoButton);
+        pointer(item, QEvent::MouseButtonPress, fraction, Qt::LeftButton, Qt::LeftButton);
+        pointer(item, QEvent::MouseButtonRelease, fraction, Qt::LeftButton, Qt::NoButton);
+        QCoreApplication::processEvents();
+    };
+    const auto pressKey = [&](Qt::Key key) {
+        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+        QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &press);
+        QCoreApplication::sendEvent(&window, &release);
+        QCoreApplication::processEvents();
+    };
+    click(*trigger);
+    require(
+        waitFor([&] { return popup->property("opened").toBool(); }),
+        "open the picker by click"
+    );
+    const auto height = popup->property("height").toReal();
+    require(height >= 98 && height <= 102, "keep the effort popup close to 100 logical pixels");
+    auto* content = popup->property("contentItem").value<QQuickItem*>();
+    require(content, "access the packaged popup content");
+    const auto item = [&](const char* name) -> QQuickItem& {
+        auto* found = content->findChild<QQuickItem*>(QString::fromLatin1(name));
+        require(found, name);
+        return *found;
+    };
+    auto& slider = item("deckCodexChatEffort");
+    require(slider.property("to").toInt() == 2, "render just the server's three Sol efforts");
+    click(slider, 0.96);
+    require(
+        chat.effort() == "max" && trigger->property("text").toString() == "GPT-6.2 Sol Max",
+        "select the last effort by pointer and format the display name without modifying the model"
+    );
+    pressKey(Qt::Key_Left);
+    require(chat.effort() == "high", "adjust effort from the keyboard");
+    pointer(slider, QEvent::MouseButtonPress, 0.5, Qt::LeftButton, Qt::LeftButton);
+    pointer(slider, QEvent::MouseMove, 0.04, Qt::NoButton, Qt::LeftButton);
+    require(chat.effort() == "high", "preview a dragged step without persisting before release");
+    pointer(slider, QEvent::MouseButtonRelease, 0.04, Qt::LeftButton, Qt::NoButton);
+    require(chat.effort() == "low", "commit the dragged step on release");
+    click(slider, 0.96);
+
+    auto& browse = item("deckCodexChatBrowseModels");
+    auto& list = item("deckCodexChatModelList");
+    click(browse);
+    require(waitFor([&] { return list.hasActiveFocus(); }), "focus the model list after browsing");
+    auto& count = item("deckCodexChatModelCount");
+    require(
+        count.property("text").toString() == "9" && item("deckCodexChatModelScroll").isVisible(),
+        "show the full visible count and a persistent scrollbar when the model list overflows"
+    );
+    pressKey(Qt::Key_Up);
+    pressKey(Qt::Key_Return);
+    require(
+        chat.model() == "deck-text-v1" && chat.effort() == "medium"
+            && slider.property("to").toInt() == 1,
+        "choose a different model by keyboard and reflect its own effort choices"
+    );
+    click(browse);
+    require(waitFor([&] { return list.hasActiveFocus(); }), "return focus to the model list");
+    pressKey(Qt::Key_Down);
+    pressKey(Qt::Key_Return);
+    require(
+        chat.model() == "gpt-6.2-sol" && chat.effort() == "max",
+        "restore the model's saved effort"
+    );
+    click(item("deckCodexChatResetEffort"));
+    require(
+        chat.effort() == "high" && !chat.canResetEffort(),
+        "reset the active model through the picker"
+    );
+    click(browse);
+    trigger->setProperty("showHiddenModels", true);
+    require(
+        waitFor([&] { return count.property("text").toString() == "10"; }),
+        "count hidden models when shown"
+    );
+    pressKey(Qt::Key_Escape);
+    require(
+        waitFor([&] { return !popup->property("visible").toBool(); }),
+        "dismiss the picker from the keyboard"
+    );
+
+    chat.selectEffort("max");
+    write(catalogMode, "without-sol");
+    refresh();
+    require(
+        chat.error().isEmpty() && chat.model() == "deck-vision-v2" && chat.effort() == "low"
+            && settings.value(modelPreferenceKey).toString() == "gpt-6.2-sol",
+        "use the provider fallback without overwriting the saved model missing from this catalog"
+    );
+    require(QFile::remove(catalogMode), "restore the full catalog after the fallback");
+    refresh();
+    require(
+        chat.model() == "gpt-6.2-sol" && chat.effort() == "max" && chat.canResetEffort(),
+        "restore the saved model and effort when a refresh brings it back"
+    );
+    chat.resetEffort();
+    write(catalogMode, "sol-without-high");
+    refresh();
+    require(
+        chat.error().isEmpty() && chat.model() == "gpt-6.2-sol" && chat.effort() == "low"
+            && chat.efforts() == QStringList{"low", "max"},
+        "use Sol's provider default when High is unavailable"
+    );
+    chat.selectEffort("max");
+    chat.resetEffort();
+    require(chat.effort() == "low" && !chat.canResetEffort(), "reset Sol to its available default");
+    require(QFile::remove(catalogMode), "restore all Sol effort options");
+    refresh();
+    require(chat.effort() == "high", "restore the High default when it becomes available");
+}
+} // namespace
+
+QJsonObject codex_chat_smoke::verify(const QString& directory) {
+    const QDir folder(directory);
+    require(QDir().mkpath(directory), "create Codex chat smoke directory");
+    verifyExecutableSelection(folder);
+    const auto executable = folder.filePath("codex-fixture");
+    const auto settingsPath = folder.filePath("chat.conf");
+    writeExecutable(executable, fixture);
+    QSettings settings(settingsPath, QSettings::IniFormat);
+    settings.setValue("integrations/codexExecutable", executable);
+    settings.sync();
+    const auto textPath = folder.filePath("fixture.txt");
+    const auto imagePath = folder.filePath("fixture.png");
+    const auto selectedImage = QUrl::fromLocalFile(imagePath);
+    write(textPath, "An original test fixture.");
+    QImage image(2, 3, QImage::Format_ARGB32);
+    image.fill(QColor(51, 111, 75));
+    image.setText("Description", "image metadata must be discarded");
+    require(image.save(imagePath), "write Codex chat smoke image");
+    const auto face = QStringLiteral(
+        R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 120">
+        <rect width="60" height="120" fill="#143b32"/></svg>)svg"
+    );
+    CodexChatController chat(settingsPath);
+    QStringList passed, failures;
+    QString message;
+    QString completedAttachment;
+    bool rejectedOtherAttachmentIdentities = false;
+    QObject::connect(
+        &chat,
+        &CodexChatController::completed,
+        &chat,
+        [&](const QString& id, const QVariantMap& result) {
+            if (id == "first") {
+                completedAttachment = chat.artworkReference(id, selectedImage);
+                rejectedOtherAttachmentIdentities =
+                    chat.artworkReference("other-request", selectedImage).isEmpty()
+                    && chat.artworkReference(id, QUrl::fromLocalFile(textPath)).isEmpty();
+            }
+            passed.append(
+                result.value("reply").toString() == id ? id : QStringLiteral("wrong answer")
+            );
+        }
+    );
+    QObject::connect(
+        &chat,
+        &CodexChatController::failed,
+        &chat,
+        [&](const QString& id, const QString& error) {
+            failures.append(id);
+            message = error;
+        }
+    );
+    const QVariantMap schema{
+        {"type", "object"},
+        {"required", QStringList{"reply"}},
+        {"properties", QVariantMap{{"reply", QVariantMap{{"type", "string"}}}}},
+        {"additionalProperties", false}
+    };
+    const auto send = [&](const QString& id,
+                          const QString& prompt = "Draft a tiny moss exhibit.",
+                          const QString& scope = "moss",
+                          const QVariantList& files = {}) {
+        return chat
+            .send(id, prompt, {{"scope", scope}}, schema, "Review the proposed layout.", files);
+    };
+
+    verifyPicker(chat, folder, settings);
+    chat.selectEffort("max");
+    require(
+        send(
+            "first",
+            "Draft a tiny moss exhibit.",
+            "moss",
+            {QUrl::fromLocalFile(textPath),
+             selectedImage,
+             QVariantMap{{"cardFaceSvg", face}}}
+        ),
+        "admit a chat with explicit attachments"
+    );
+    require(
+        !send("overlap") && waitFor([&] { return chat.status() == "Receiving the response…"; })
+            && chat.busy() && passed.isEmpty() && waitFor([&] { return chat.elapsedSeconds() >= 1; }),
+        "show streaming progress without accepting a partial or overlapping result"
+    );
+    chat.selectModel("deck-text-v1");
+    require(
+        chat.effort() == "medium" && chat.efforts() == QStringList{"medium", "high"} && chat.busy(),
+        "changing the model keeps the admitted turn active"
+    );
+    chat.selectEffort("high");
+    QFile sentAttachment(folder.filePath("actual-attachment-input"));
+    require(sentAttachment.open(QIODevice::ReadOnly), "read the exact fixture attachment input");
+    const auto attachmentInput = QString::fromLatin1(sentAttachment.readAll());
+    sentAttachment.close();
+    QImage replacement(5, 7, QImage::Format_RGB32);
+    replacement.fill(QColor("#DF4029"));
+    require(!attachmentInput.isEmpty() && replacement.save(imagePath)
+                && chat.artworkReference("first", selectedImage).isEmpty(),
+            "overwrite the selected path after planning input is admitted");
+    write(folder.filePath("release-first"), "ready");
+    require(
+        waitFor([&] { return !chat.busy(); }) && passed == QStringList{"first"}
+            && chat.error().isEmpty() && chat.elapsedSeconds() == 0,
+        "finish the first turn exactly once"
+    );
+    require(completedAttachment == attachmentInput && rejectedOtherAttachmentIdentities
+                && chat.artworkReference("first", selectedImage).isEmpty(),
+            "only the matching completion exposes the exact raster sent before replacement");
+    chat.selectModel("gpt-6.2-sol");
+    require(
+        chat.effort() == "max" && chat.canResetEffort(),
+        "restore the independently selected Max effort"
+    );
+    chat.resetEffort();
+    require(
+        chat.effort() == "high" && !chat.canResetEffort(),
+        "restore only the active model's default effort"
+    );
+    chat.selectModel("deck-text-v1");
+    require(chat.effort() == "high" && chat.canResetEffort(), "keep the second model's override");
+    chat.selectEffort("low");
+    require(chat.effort() == "high", "reject an effort unavailable for the selected model");
+    require(
+        !send(
+            "untrusted-url",
+            "Try an attachment.",
+            "moss",
+            {QUrl("https://example.invalid/fixture.png")}
+        ),
+        "reject remote attachment locations before starting a request"
+    );
+    require(
+        send("wrong-modality", "Try an attachment.", "moss", {QUrl::fromLocalFile(imagePath)})
+            && waitFor([&] { return !chat.busy(); }) && failures == QStringList{"wrong-modality"},
+        "respect catalog input modalities"
+    );
+
+    require(
+        send("cancel-known") && waitFor([&] { return chat.status() == "Receiving the response…"; }),
+        "start an interruptible turn"
+    );
+    chat.cancel();
+    require(
+        waitFor([&] { return !chat.busy(); }) && failures.last() == "cancel-known"
+            && QFileInfo::exists(folder.filePath("interrupt")) && passed.size() == 1,
+        "interrupt the exact turn and discard its racing completion"
+    );
+    require(send("cancel-early"), "admit a turn before App Server startup");
+    chat.cancel();
+    require(!chat.busy() && failures.last() == "cancel-early", "cancel before a turn ID exists");
+
+    require(
+        send("stale-project")
+            && waitFor([&] { return chat.status() == "Receiving the response…"; }),
+        "start a turn in the previous project"
+    );
+    chat.reset();
+    require(
+        !chat.busy() && failures.last() == "stale-project" && chat.error().isEmpty(),
+        "reset a project session and dismiss its outstanding request"
+    );
+    require(
+        send("fresh-project", "Draft a bell exhibit.", "bell") && waitFor([&] {
+            return !chat.busy();
+        }) && passed == QStringList{"first", "fresh-project"},
+        "use only the newly supplied project scope after reset"
+    );
+    for (const auto& id : {QString("invalid"), QString("disconnect"), QString("tool-call")}) {
+        require(
+            send(id) && waitFor([&] { return !chat.busy(); }) && failures.last() == id
+                && !chat.error().isEmpty() && passed.size() == 2,
+            "validate terminal chat failure"
+        );
+    }
+    write(folder.filePath("deny-profile"), "deny");
+    require(
+        send("bad-isolation") && waitFor([&] { return !chat.busy(); })
+            && failures.last() == "bad-isolation" && message.contains("verify"),
+        "reject an unverified thread before any inference"
+    );
+    QFile::remove(folder.filePath("deny-profile"));
+    for (const auto& [marker, error] :
+         {std::pair{"change-model", "different model"},
+          std::pair{"change-effort", "different reasoning effort"},
+          std::pair{"foreign-instruction", "external instruction files"}}) {
+        const auto markerPath = folder.filePath(marker);
+        write(markerPath, "active");
+        require(
+            send(marker) && waitFor([&] { return !chat.busy(); }) && failures.last() == marker
+                && message.contains(error) && passed.size() == 2,
+            "reject threads with unexpected models, efforts, or instruction sources before "
+            "inference"
+        );
+        require(QFile::remove(markerPath), "remove App Server fixture override");
+    }
+    for (const auto& id :
+         {QString("reroute"), QString("reroute-before-start"), QString("changed-effort")}) {
+        require(
+            send(id) && waitFor([&] { return !chat.busy(); }) && failures.last() == id
+                && message.contains("different") && passed.size() == 2,
+            "discard a turn after a model reroute or effort change"
+        );
+    }
+
+    CodexChatController reopened(settingsPath);
+    reopened.refreshModels();
+    require(
+        waitFor([&] { return !reopened.loadingModels(); }) && reopened.model() == "deck-text-v1"
+            && reopened.effort() == "high",
+        "restore model and effort from the isolated settings"
+    );
+    return {
+        {"cli_selection", true},
+        {"paginated_catalog", true},
+        {"model_picker", true},
+        {"turn_elapsed_time", true},
+        {"per_model_effort", true},
+        {"verified_model_and_effort", true},
+        {"scoped_stdio", true},
+        {"card_face_raster", true},
+        {"artwork_attachment_snapshot", true},
+        {"cancel_and_reset", true},
+        {"terminal_failures", true}
+    };
+}

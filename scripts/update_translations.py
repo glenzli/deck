@@ -27,7 +27,14 @@ for context in tree.getroot().findall("context"):
         value=local.get(source) or known.get((context.findtext("name"),source))
         if value:
             if translation is None:translation=ET.SubElement(message,"translation")
-            translation.attrib.pop("type",None);translation.text=value
+            translation.attrib.pop("type", None)
+            if message.get("numerus") == "yes":
+                translation.text = None
+                for form in translation.findall("numerusform"):
+                    translation.remove(form)
+                ET.SubElement(translation, "numerusform").text = value
+            else:
+                translation.text = value
 ET.indent(tree,space="    ")
 tree.write(path,encoding="utf-8",xml_declaration=True)
 subprocess.run(["python3",str(root/"scripts/check_translations.py")],check=True)

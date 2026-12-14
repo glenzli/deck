@@ -5,6 +5,7 @@
 #include "card_print_controller.hpp"
 #include "card_preview_controller.hpp"
 #include "codex_artwork_controller.hpp"
+#include "codex_chat_controller.hpp"
 #include "deck_cli_client.hpp"
 #include "deck_document_controller.hpp"
 #include "deck_exchange_controller.hpp"
@@ -30,6 +31,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QUrl>
 #include <QUuid>
 #include <iostream>
 #include <string_view>
@@ -142,6 +144,7 @@ int main(int argc, char* argv[]) {
     CardPrintController print(backend, cli, settings, &app);
     CardPreviewController cardPreviews(backend, cli, &app);
     CodexArtworkController codexArtwork(backend, cards, cli, settings, &app);
+    CodexChatController codexChat(settings, &app);
     MaterialEditController material(backend, settings, &app);
     DeckDocumentController documents(backend, cli, settings, &app);
     DeckExchangeController exchange(backend, cards, documents, settings, &app);
@@ -149,6 +152,15 @@ int main(int argc, char* argv[]) {
         backend, cards, documents, settings, smoke ? evidence : QString{}, &app
     );
     CardDraftAssistant assistant(cliPath, settings, &app);
+    QObject::connect(
+        &preferences, &UiPreferences::languageModeChanged, &codexChat, &CodexChatController::changed
+    );
+    QObject::connect(
+        &preferences,
+        &UiPreferences::languageModeChanged,
+        &codexArtwork,
+        &CodexArtworkController::changed
+    );
     QObject::connect(
         &preferences,
         &UiPreferences::languageModeChanged,
@@ -212,12 +224,14 @@ int main(int argc, char* argv[]) {
          {"cardPrint", QVariant::fromValue(&print)},
          {"cardPreviews", QVariant::fromValue(&cardPreviews)},
          {"codexArtwork", QVariant::fromValue(&codexArtwork)},
+         {"codexChat", QVariant::fromValue(&codexChat)},
          {"materialEdit", QVariant::fromValue(&material)},
          {"preferences", QVariant::fromValue(&preferences)},
          {"documents", QVariant::fromValue(&documents)},
          {"exchange", QVariant::fromValue(&exchange)},
          {"imageTask", QVariant::fromValue(&imageTask)},
          {"assistant", QVariant::fromValue(&assistant)},
+         {"settingsLocation", QUrl::fromLocalFile(QFileInfo(settings).absoluteFilePath())},
          {"initialProject", parser.value("project")},
          {"initialKit", parser.value("kit")},
          {"smokeMode", smoke}}

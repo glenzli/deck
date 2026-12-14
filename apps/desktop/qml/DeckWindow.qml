@@ -1,4 +1,5 @@
 pragma ComponentBehavior: Bound
+import QtCore
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -15,12 +16,14 @@ ApplicationWindow {
     required property CardPrintController cardPrint
     required property CardPreviewController cardPreviews
     required property CodexArtworkController codexArtwork
+    required property CodexChatController codexChat
     required property MaterialEditController materialEdit
     required property UiPreferences preferences
     required property DeckDocumentController documents
     required property DeckExchangeController exchange
     required property ExternalImageTaskController imageTask
     required property CardDraftAssistant assistant
+    required property url settingsLocation
     property string initialProject: ""
     property string initialKit: ""
     property bool smokeMode: false
@@ -42,6 +45,13 @@ ApplicationWindow {
     palette.button: Theme.buttonSurface; palette.buttonText: Theme.text
     palette.base: Theme.control; palette.highlight: Theme.accent; palette.highlightedText: Theme.accentText
 
+    Settings {
+        id: chatSettings
+        location: window.settingsLocation
+        category: "ui"
+        property bool chatReturnSends: true
+    }
+
     function openDocument(path, kit) {
         if (!cards.flush()) return false
         if (!documents.openLocalProject(path)) return false
@@ -51,6 +61,13 @@ ApplicationWindow {
     }
     function showProjects() {
         if (!exchange.active && !documents.openingProject) projectsDialog.open()
+    }
+    function showCodexSettings() {
+        settingsDialog.open()
+        Qt.callLater(settingsDialog.showCodexSection)
+    }
+    function selectCodexExecutable(file) {
+        if (codexArtwork.setExecutable(file) && cards.chatOpen) codexChat.refreshModels()
     }
     function prepareProjectSwitch() {
         if (!exchange.active && !projectWorkActive && !newProjectDialog.visible
@@ -214,6 +231,7 @@ ApplicationWindow {
         if (codexArtwork.busy) { codexArtwork.cancel(); close.accepted = false; return }
         if (cardPrint.running || documents.importingTemplate || !cards.flush()) { close.accepted = false; return }
         if (exchange.active && !exchange.cancel()) close.accepted = false
+        if (close.accepted) codexChat.reset()
     }
     Connections { target: window.assistant; function onChanged() { if (window.closeAfterAssistant && !window.assistant.busy) window.close() } }
     Shortcut { sequences: [StandardKey.Open]; enabled: !window.exchange.active && !window.documents.openingProject; onActivated: window.showProjects() }
@@ -225,6 +243,14 @@ ApplicationWindow {
         onActivated: cards.saveVersion()
     }
     Shortcut { sequences: [StandardKey.Print]; enabled: window.backend.projectOpen && !window.cardPrint.running && !cards.versionSaving && !window.cardKit.reviewing && !window.documents.openingProject; onActivated: cards.acceptAndPrint() }
+    Shortcut {
+        id: codexChatShortcut
+        sequence: "Ctrl+K"
+        enabled: cards.chatAvailable && !cards.chatPresentationBusy && !cards.chatPromptComposing
+            && !window.documents.openingProject
+        autoRepeat: false
+        onActivated: if (cards.chatPromptFocused) cards.toggleCodexChat(); else cards.focusCodexChat()
+    }
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsDialog.open() }
     component TitleBarButton: ShapeIconButton {
         Layout.alignment: Qt.AlignVCenter
@@ -492,12 +518,15 @@ ApplicationWindow {
             backend: window.backend; controller: window.cardKit; cardPrint: window.cardPrint
             previews: window.cardPreviews
             codexArtwork: window.codexArtwork
+            codexChat: window.codexChat
+            codexChatShortcutText: codexChatShortcut.nativeText
+            chatReturnSends: chatSettings.chatReturnSends
             materialEdit: window.materialEdit; audioPreview: null; imageTask: window.imageTask
             assistant: window.assistant
             layoutPresets: window.layoutPresets
             assistantLanguage: window.preferences.languageMode === "zh_CN" || (window.preferences.languageMode === "system" && Qt.locale().name.startsWith("zh")) ? "zh_CN" : "en"
             onAssistantSettingsRequested: settingsDialog.open()
-            onCodexSettingsRequested: settingsDialog.open()
+            onCodexSettingsRequested: window.showCodexSettings()
             onProjectsRequested: window.showProjects()
             onCopyProjectPathRequested: window.documents.copyText(window.backend.bundlePath)
             onReplaceTemplateRequested: window.openTemplateOutput(replaceTemplateFile)
@@ -730,6 +759,10 @@ ApplicationWindow {
         height: Math.min(implicitHeight, parent.height - 40)
         spacing: Theme.spaceMd
         modal: true; title: qsTr("Deck preferences")
+        function showCodexSection() {
+            const page = settingsScroll.contentItem
+            page.contentY = Math.min(codexSettingsHeading.y, Math.max(0, page.contentHeight - page.height))
+        }
 
         component SettingsAction: ShapeButton {
             compact: true
@@ -817,24 +850,34 @@ ApplicationWindow {
                 }
 
                 SectionDivider {}
-                SectionHeading { text: qsTr("Artwork · Codex") }
+                SectionHeading { id: codexSettingsHeading; text: qsTr("Codex CLI") }
                 SettingsNote {
                     text: window.codexArtwork.executable || qsTr("Codex CLI was not found.")
                     wrapMode: Text.WrapAnywhere
                 }
                 SettingsAction {
                     objectName: "deckChooseCodex"
-                    text: qsTr("Choose Codex CLI…"); enabled: !window.codexArtwork.busy
+                    text: qsTr("Choose Codex CLI…")
+                    enabled: !window.codexArtwork.busy && !window.codexChat.busy && !window.codexChat.loadingModels
                     onClicked: codexExecutable.open()
                 }
                 SettingsAction {
                     objectName: "deckDetectCodex"
-                    text: qsTr("Detect automatically"); enabled: !window.codexArtwork.busy
-                    onClicked: window.codexArtwork.setExecutable("")
+                    text: qsTr("Detect automatically")
+                    enabled: !window.codexArtwork.busy && !window.codexChat.busy && !window.codexChat.loadingModels
+                    onClicked: window.selectCodexExecutable("")
                 }
                 SettingsNote {
                     Layout.columnSpan: 3
                     visible: text.length > 0; text: window.codexArtwork.error; color: Theme.danger
+                }
+                ShapeCheckBox {
+                    objectName: "deckCodexReturnSends"
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    text: qsTr("Press Return to send Codex messages")
+                    checked: chatSettings.chatReturnSends
+                    onToggled: chatSettings.chatReturnSends = checked
                 }
 
                 SectionDivider {}
@@ -884,7 +927,7 @@ ApplicationWindow {
         }
     }
     FileDialog { id: shapeExecutable; title: qsTr("Choose Shape application or executable"); onAccepted: window.documents.setShapeExecutable(selectedFile) }
-    FileDialog { id: codexExecutable; title: qsTr("Choose the Codex CLI executable"); onAccepted: window.codexArtwork.setExecutable(selectedFile) }
+    FileDialog { id: codexExecutable; title: qsTr("Choose the Codex CLI executable"); onAccepted: window.selectCodexExecutable(selectedFile) }
     FileDialog { id: inferCredential; title: qsTr("Choose Deck's Infer Runtime credential file"); onAccepted: if (window.assistant.setCredentialFile(selectedFile)) window.assistant.probe() }
     FileDialog { id: shadowExecutable; title: qsTr("Choose Shadow application or executable"); onAccepted: window.materialEdit.setShadowExecutable(selectedFile) }
 }

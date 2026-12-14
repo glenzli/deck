@@ -1,5 +1,6 @@
 #include "deck_native_smoke.hpp"
 #include "card_block_workflow_smoke.hpp"
+#include "card_chat_workflow_smoke.hpp"
 #include "card_draft_assistant_smoke.hpp"
 #include "card_kit_controller.hpp"
 #include "card_layout_preset_store.hpp"
@@ -7,6 +8,8 @@
 #include "card_print_controller.hpp"
 #include "card_print_export.hpp"
 #include "codex_artwork_controller.hpp"
+#include "codex_chat_input.hpp"
+#include "codex_chat_smoke.hpp"
 #include "deck_cli_client.hpp"
 #include "deck_document_controller.hpp"
 #include "deck_exchange_controller.hpp"
@@ -284,7 +287,7 @@ void verifyCodexArtwork(
 ) {
     QFile server(folder.filePath("codex-fixture"));
     const QByteArray script = R"python(#!/usr/bin/env python3
-import base64, json, pathlib, struct, sys, time, zlib
+import base64, json, pathlib, re, struct, sys, time, zlib
 
 def send(message, fragmented=False):
     data = (json.dumps(message) + "\n").encode()
@@ -307,44 +310,100 @@ def picture():
     pixels = (b"\0" + bytes((90, 154, 106)) * 120) * 70
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
 
-assert sys.argv[-3:] == ["app-server", "--listen", "stdio://"]
+assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
+root = pathlib.Path(__file__).resolve().parent
+cwd = pathlib.Path.cwd()
+assert cwd.name == "input" and cwd.parent.name.startswith("deck-codex-")
+overrides = sys.argv[5::2]
+features = dict(arg[9:].split("=") for arg in overrides if arg.startswith("features."))
+features = {key: enabled == "true" for key, enabled in features.items()}
+assert features["image_generation"] and not any(features[key] for key in ("shell_tool", "unified_exec", "plugins", "hooks", "multi_agent", "apps"))
+profile = next(re.match(r"permissions=\{(deck_artwork_[a-f0-9]+)=", arg).group(1)
+               for arg in overrides if arg.startswith("permissions="))
+mcp_override = 'mcp_servers={"unrelated.fixture"={enabled=false}}'
+isolated = mcp_override in overrides
+completed = False
+fallback = (root / "fallback-model").exists()
+selected_model, selected_effort = ("gpt-6.3-astra", "max") if fallback else ("gpt-6.2-sol", "high")
+
+def model(name, efforts, default, is_default=False, hidden=False):
+    return {"model": name, "isDefault": is_default, "hidden": hidden, "inputModalities": ["text", "image"],
+            "supportedReasoningEfforts": [{"reasoningEffort": effort} for effort in efforts],
+            "defaultReasoningEffort": default}
+
 for line in sys.stdin:
     request = json.loads(line)
     method = request["method"]
     params = request.get("params", {})
     if method == "initialize":
-        assert params["clientInfo"]["name"] == "deck"
+        assert params["clientInfo"]["name"] == "deck" and params["capabilities"]["experimentalApi"]
         send({"id": request["id"], "result": {}})
+    elif method == "config/read":
+        assert pathlib.Path(params["cwd"]) == cwd and params["includeLayers"] is False
+        send({"id": request["id"], "result": {"config": {
+            "approval_policy": "never", "sandbox_mode": "read-only", "web_search": "disabled",
+            "features": features, "plugins": {"_default": {"enabled": False}}, "project_doc_max_bytes": 0,
+            "permissions": {profile: {"filesystem": {":minimal": "read"}, "network": {"enabled": False}}},
+            "mcp_servers": {"unrelated.fixture": {"enabled": not isolated}},
+        }}})
+    elif method == "account/read":
+        assert isolated and params["refreshToken"] is False
+        send({"id": request["id"], "result": {"requiresOpenaiAuth": True, "account": {"type": "chatgpt"}}})
     elif method == "model/list":
-        send({"id": request["id"], "result": {"data": [
-            {"model": "text-only", "isDefault": False, "inputModalities": ["text"]},
-            {"model": "image-capable", "isDefault": True, "inputModalities": ["text", "image"]},
-        ]}})
+        assert params["includeHidden"] and isolated
+        if not params.get("cursor"):
+            page = [model("gpt-6.3-astra", ["high", "max"], "max", is_default=True)]
+            send({"id": request["id"], "result": {"data": page, "nextCursor": "fixture-sol"}})
+        else:
+            assert params["cursor"] == "fixture-sol"
+            efforts = ["low", "max"] if fallback else ["low", "high", "max"]
+            page = [model("gpt-6.2-sol", efforts, "low", hidden=True)]
+            send({"id": request["id"], "result": {"data": page, "nextCursor": None}})
     elif method == "thread/start":
-        assert params["ephemeral"] and params["sandbox"] == "read-only" and params["approvalPolicy"] == "never"
-        assert params["model"] == "image-capable"
-        assert pathlib.Path(params["cwd"]).resolve() == pathlib.Path.cwd()
-        send({"id": request["id"], "result": {"thread": {"id": "fixture-thread"}}})
+        assert isolated and params["ephemeral"] and params["permissions"] == profile
+        assert params["approvalPolicy"] == "never" and params["model"] == selected_model
+        assert params["config"]["model_reasoning_effort"] == selected_effort
+        assert params["allowProviderModelFallback"] is False
+        assert params["dynamicTools"] == params["environments"] == params["runtimeWorkspaceRoots"] == []
+        assert pathlib.Path(params["cwd"]) == cwd
+        send({"id": request["id"], "result": {
+            "thread": {"id": "fixture-thread", "ephemeral": True}, "cwd": str(cwd),
+            "model": selected_model, "reasoningEffort": selected_effort, "approvalPolicy": "never",
+            "activePermissionProfile": {"id": profile},
+            "instructionSources": [str(cwd / "external.md")] if (root / "foreign-instruction").exists() else [],
+            "sandbox": {"type": "readOnly", "networkAccess": False},
+        }})
     elif method == "turn/start":
-        assert params["threadId"] == "fixture-thread" and params["sandboxPolicy"]["networkAccess"] is False
+        assert not (root / "foreign-instruction").exists(), "unverified thread received a prompt"
+        assert params["threadId"] == "fixture-thread" and params["approvalPolicy"] == "never"
+        assert "sandboxPolicy" not in params and params["model"] == selected_model and params["effort"] == selected_effort
         prompt = params["input"][0]["text"]
-        if prompt == "generate one woodland illustration":
+        if prompt.startswith(("generate one woodland illustration", "chat use current original", "chat use attachment")):
             reference = params["input"][1]
             assert reference["type"] == "localImage" and len(params["input"]) == 2
             path = pathlib.Path(reference["path"]).resolve()
-            assert path.parent == pathlib.Path.cwd() and path.read_bytes().startswith(b"\x89PNG")
+            assert path.parent == cwd and [path] == list(cwd.iterdir())
+            expected = root / ("pinned-reference.png" if prompt.startswith("chat use current original")
+                               else "attached-reference.png" if prompt.startswith("chat use attachment") else "art-c.png")
+            assert path.read_bytes() == expected.read_bytes()
         else:
-            assert len(params["input"]) == 1
+            assert len(params["input"]) == 1 and not any(cwd.iterdir())
         send({"id": request["id"], "result": {"turn": {"id": "fixture-turn"}}})
-        if prompt == "wait for cancel":
+        if prompt.startswith("wait for cancel"):
             continue
         item = {"id": "art", "type": "imageGeneration", "status": "completed",
                 "savedPath": "/unused-reported-path", "result": "invalid"}
         notify("item/completed", threadId="wrong-thread", turnId="fixture-turn", item=item)
-        if prompt != "return damaged image":
+        if prompt.startswith("generate one woodland illustration"):
             item["result"] = base64.b64encode(picture()).decode()
+        elif not prompt.startswith("return damaged image"):
+            item["fileId"] = "fixture-generated-image"
         notify("item/completed", threadId="fixture-thread", turnId="fixture-turn", item=item)
         notify("turn/completed", threadId="fixture-thread", turn={"id": "fixture-turn", "status": "completed"})
+        completed = True
+    elif method == "thread/images/read":
+        assert completed and params == {"threadId": "fixture-thread", "turnId": "fixture-turn", "itemId": "art", "index": 0}
+        send({"id": request["id"], "result": {"result": base64.b64encode(picture()).decode()}})
     elif method == "turn/interrupt":
         assert params == {"threadId": "fixture-thread", "turnId": "fixture-turn"}
         send({"id": request["id"], "result": {}})
@@ -357,7 +416,7 @@ for line in sys.stdin:
             "configure the local App Server fixture");
     const auto before = cards.draft();
     const auto accepted = cards.source();
-    const auto materials = backend.artifacts();
+    auto materials = backend.artifacts();
     auto& dialog = child(root, "deckCodexArtworkDialog");
     auto& prompt = child(root, "deckCodexPrompt");
     auto& generate = child(root, "deckCodexGenerate");
@@ -371,7 +430,10 @@ for line in sys.stdin:
             "Codex opens with the bound title, stage and actual artwork ratio");
     prompt.setProperty("text", "return damaged image");
     click(window, generate);
-    require(wait([&] { return !codex.busy() && codex.error().contains("readable PNG"); }, 5000)
+    require(wait([&] {
+                return !codex.busy() && generate.property("enabled").toBool()
+                       && codex.error().contains("readable PNG");
+            }, 5000)
                 && !codex.ready() && cards.draft() == before && backend.artifacts() == materials,
             "damaged results cannot become card candidates or project materials");
     prompt.setProperty("text", "wait for cancel");
@@ -382,6 +444,68 @@ for line in sys.stdin:
     require(wait([&] { return !codex.busy(); }, 5000) && !codex.ready() && codex.error().isEmpty()
                 && cards.draft() == before,
             "interrupting a generation never updates the draft");
+
+    click(window, child(root, "deckCodexClose"));
+    require(!dialog.property("opened").toBool(), "close the manual prompt before testing the chat entry");
+    const auto firstCard = before.value("composition").toMap().value("cards").toList().first().toMap();
+    const auto cardId = firstCard.value("id").toString();
+    const auto oldPin = firstCard.value("artwork").toMap();
+    const auto asset = oldPin.value("artifact_id").toString();
+    const auto digest = before.value("draft_digest").toString();
+    require(backend.exportAcceptedMaterial(asset, QUrl::fromLocalFile(folder.filePath("pinned-reference.png")))
+                && backend.proposeRasterCrop(asset, 0, 0, 80, 70)
+                && backend.acceptCandidate(backend.candidateId()),
+            "capture the exact original artwork then advance the material head");
+    materials = backend.artifacts();
+    require(std::any_of(materials.cbegin(), materials.cend(), [&asset, &oldPin](const QVariant& entry) {
+                const auto material = entry.toMap();
+                return material.value("id").toString() == asset
+                       && material.value("acceptedRevisionId") != oldPin.value("revision_id");
+            }) && cards.draft() == before,
+            "the card retains its old raster pin after the image head advances");
+    require(!codex.startFromChat("stale-draft", cardId, "stale", "never send", "current", {})
+                && codex.chatRequestId() == "stale-draft" && codex.error().contains("saved draft changed"),
+            "reject a stale chat target before starting Codex");
+    require(codex.startFromChat("pinned-artwork", cardId, digest, "chat use current original", "current", {})
+                && wait([&] { return !codex.busy(); }, 8000)
+                && codex.ready() && codex.canApply() && codex.chatRequestId() == "pinned-artwork"
+                && QSvgRenderer(codex.cardSource().toLocalFile()).isValid()
+                && cards.draft() == before && cards.source() == accepted && backend.artifacts() == materials,
+            "chat uses the exact historical raster and renders a reviewable file-ID result without writing");
+    require(!codex.startFromChat("competing-artwork", cardId, digest, "never send", "none", {})
+                && codex.chatRequestId() == "pinned-artwork" && codex.ready(),
+            "a new chat request cannot replace an existing candidate");
+    codex.discard();
+    require(codex.chatRequestId().isEmpty() && !codex.ready(), "discard clears only the temporary candidate");
+    const auto selectedFile = QUrl::fromLocalFile(folder.filePath("art-c.png"));
+    const auto attachment = deck_codex::readChatAttachments({{selectedFile, {}}}, true);
+    const auto imageData = attachment.items.at(0).toObject().value("url").toString();
+    require(imageData.startsWith("data:image/png;base64,"), "capture normalized artwork bytes from chat input");
+    const auto normalized = QByteArray::fromBase64(imageData.mid(imageData.indexOf(',') + 1).toLatin1());
+    QFile staged(folder.filePath("attached-reference.png"));
+    require(staged.open(QIODevice::WriteOnly) && staged.write(normalized) == normalized.size(),
+            "retain fixture bytes to compare the planner snapshot with the image input");
+    staged.close();
+    const auto fallbackModel = folder.filePath("fallback-model");
+    write(fallbackModel, {{"present", true}});
+    require(codex.startFromChat("attached-artwork", cardId, digest, "chat use attachment", "attachment", imageData)
+                && wait([&] { return !codex.busy(); }, 5000)
+                && codex.ready() && codex.chatRequestId() == "attached-artwork"
+                && cards.draft() == before && backend.artifacts() == materials,
+            "chat stages the exact planner attachment and uses the compatible catalog fallback when Sol lacks High");
+    require(QFile::remove(fallbackModel), "restore the preferred artwork model fixture");
+    codex.discard();
+    const auto foreignSource = folder.filePath("foreign-instruction");
+    write(foreignSource, {{"present", true}});
+    require(codex.startFromChat("unverified-artwork", cardId, digest, "never send", "none", {})
+                && wait([&] { return !codex.busy(); }, 5000) && !codex.ready()
+                && codex.error().contains("external instruction") && cards.draft() == before,
+            "an unverified thread never receives the prompt");
+    require(QFile::remove(foreignSource), "clear the unverified thread fixture");
+    codex.discard();
+
+    click(window, launch);
+    require(dialog.property("opened").toBool(), "the manual entry still opens after chat artwork");
     prompt.setProperty("text", "generate one woodland illustration");
     dialog.setProperty("reference", QUrl::fromLocalFile(folder.filePath("art-c.png")));
     click(window, generate);
@@ -2046,7 +2170,10 @@ bool deck_native_smoke::verify(
         require(imageTask.begin("A spring tree", 750, 1050, "spring")
                     && wait([&] { return !imageTask.running(); }, 6000) && !imageTask.error().isEmpty(),
                 "an independent Shape error remains scoped to its original project");
-        click(*window, child(root, "deckCreateWithAI"));
+        click(*window, child(root, "cardKitAddMenuButton"));
+        require(child(root, "cardKitAddMenu").property("visible").toBool(),
+                "the card list Add menu offers the Infer workflow");
+        click(*window, child(root, "deckAddAICards"));
         require(
             child(root, "deckAssistantDialog").property("visible").toBool(),
             "AI workflow opens from the card list"
@@ -2731,6 +2858,12 @@ bool deck_native_smoke::verify(
                         && backend.bundlePath() == nextProject && documents.error().isEmpty(),
                     "a recent row opens its own inspected project after returning to the event loop");
         }
+        const QDir chatCatalogDirectory(QDir(directory).filePath("codex-chat"));
+        const auto codexChat = codex_chat_smoke::verify(chatCatalogDirectory.absolutePath());
+        const auto cardChatWorkflow = card_chat_workflow_smoke::verify(
+            root, backend, cards, documents, QDir(directory).filePath("chat-workflow"),
+            chatCatalogDirectory.absoluteFilePath("codex-fixture")
+        );
         write(
             QDir(directory).filePath("report.json"),
             {{"status", "passed"},
@@ -2777,6 +2910,8 @@ bool deck_native_smoke::verify(
              {"pdf_missing_or_stale_destination_rejected", true},
              {"layout_workflow", layoutWorkflow},
              {"block_workflow", blockWorkflow},
+             {"codex_chat_protocol", codexChat},
+             {"card_chat_workflow", cardChatWorkflow},
              {"template_workflow", true},
              {"workbench_screenshots", uiEvidence}}
         );

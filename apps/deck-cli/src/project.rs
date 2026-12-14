@@ -1,11 +1,12 @@
 //! Deck project admission and direct use of the existing `CardKit` actions.
 use crate::{Result, fail, files::ProjectStage};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use shape_core::ShapeProject;
 use shape_domain::{
-    ArtifactId, ArtifactKind, CARD_KIT_DATA_TYPE, CARD_KIT_OPERATOR_TYPE, CardKitRequest,
-    ContentDigest, MaterialEditConfiguration, WorkingInput,
+    ArtifactContentContract, ArtifactId, ArtifactKind, CARD_KIT_DATA_TYPE, CARD_KIT_OPERATOR_TYPE,
+    CardKitRequest, ContentDigest, MaterialEditConfiguration, ProjectId, WorkingInput,
 };
 use std::path::Path;
 
@@ -158,6 +159,54 @@ struct ArtworkTarget {
     draft_digest: String,
     card_id: String,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArtworkReference {
+    project_id: ProjectId,
+    target: ArtworkTarget,
+}
+
+/// Reads the original raster on one exact saved card, including historical pins.
+pub fn artwork_reference(path: &Path, request: &Path) -> Result<Value> {
+    let request: ArtworkReference =
+        serde_json::from_slice(&crate::files::read(request, 64 * 1024)?)?;
+    // Admission uses the non-migrating inspector before opening the current-schema project.
+    require_card_project(path)?;
+    let project = ShapeProject::open(path)?;
+    let snapshot = project.snapshot()?;
+    if snapshot.metadata.id != request.project_id {
+        return Err(fail("card_target", "the project identity changed"));
+    }
+    let draft =
+        project.checked_card_kit_draft(request.target.artifact_id, &request.target.draft_digest)?;
+    let source = draft
+        .composition
+        .cards
+        .iter()
+        .find(|card| card.id == request.target.card_id)
+        .and_then(|card| card.artwork)
+        .ok_or_else(|| fail("artwork_reference", "the saved card has no artwork pin"))?;
+    let revision = project.revision(source.revision_id)?;
+    if revision.id != source.revision_id
+        || revision.artifact_id != source.artifact_id
+        || !snapshot.artifacts.iter().any(|artifact| {
+            artifact.id == source.artifact_id && artifact.kind == ArtifactKind::ImageRaster
+        })
+        || revision.content.media_type != "image/png"
+        || revision.content.byte_length > 20 * 1024 * 1024
+        || !matches!(revision.content_contract, Some(ArtifactContentContract::ImageRaster(raster))
+            if (1..=4096).contains(&raster.width) && (1..=4096).contains(&raster.height))
+    {
+        return Err(fail(
+            "artwork_reference",
+            "the pinned artwork exceeds the reference image limits or has an invalid raster contract",
+        ));
+    }
+    let content = project.read_revision_content(source.revision_id)?;
+    Ok(json!({"source":source,"png":STANDARD.encode(content.bytes)}))
+}
+
 pub fn import_raster(path: &Path, request: &Path) -> Result<Value> {
     let request: ImportRaster = serde_json::from_slice(&crate::files::read(request, 64 * 1024)?)?;
     let bytes = crate::files::read(&request.path, 128 * 1024 * 1024)?;

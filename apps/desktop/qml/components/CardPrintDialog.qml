@@ -132,13 +132,13 @@ ShapeDialog {
         selectedCardId = cardChoices.some(c => c.id === preferred) ? preferred
             : cardChoices.some(c => c.id === selectedId) ? selectedId : cardChoices.length ? cardChoices[0].id : ""
     }
-    function openForSource(source, defaults, cards, selectedId, physicalSize = null) {
-        return openLayout(source, null, defaults, cards, selectedId, physicalSize)
+    function openForSource(source, defaults, cards, selectedId, physicalSize = null, preflight = null) {
+        return openLayout(source, null, defaults, cards, selectedId, physicalSize, preflight)
     }
-    function openForDraft(draft, defaults, cards, selectedId, physicalSize) {
-        return openLayout(null, draft, defaults, cards, selectedId, physicalSize)
+    function openForDraft(draft, defaults, cards, selectedId, physicalSize = null, preflight = null) {
+        return openLayout(null, draft, defaults, cards, selectedId, physicalSize, preflight)
     }
-    function openLayout(source, draft, defaults, cards, selectedId, physicalSize) {
+    function openLayout(source, draft, defaults, cards, selectedId, physicalSize, preflight) {
         if (busy) return false
         rememberLayout()
         destination.close(); clearPendingExport()
@@ -153,13 +153,25 @@ ShapeDialog {
         sourceDefaults = Object.assign({paper: "a4", margin_mm: 5}, defaults || {},
             {cut_line_style: "dashed_grid", gap_mm: 0.2, stroke_width_mm: 0.2})
         authoredPrintSize = physicalSize || null
-        const saved = sessionLayouts.find(item => item.key === layoutIdentity)
-        const stored = saved ? saved.settings : controller.savedLayout(layoutIdentity)
-        restoreLayout(stored && stored.options ? stored : null, selectedId)
-        if (rejectedLayouts.includes(requestIdentity(printOptions(), printImposition())))
-            restoreLayout(null, selectedId)
+        if (preflight) {
+            const imposition = preflight.imposition
+            restoreLayout({options: preflight.options, sizeAnchor: imposition.columns ? "" : "both",
+                keepProportions: true, gridColumns: imposition.columns || 0, gridRows: imposition.rows || 0,
+                contentMode: ["quantities", "one_each", "repeat"].indexOf(imposition.content),
+                fillSheet: imposition.copies === undefined, repeatCopies: imposition.copies || 9,
+                selectedCardId: imposition.card_id || selectedId, advanced: false,
+                sideMode: ["fronts", "duplex", "backs"].indexOf(imposition.sides),
+                flipEdge: imposition.flip_edge === "short" ? 1 : 0,
+                backOffsetX: imposition.back_offset_x_mm, backOffsetY: imposition.back_offset_y_mm}, selectedId)
+        } else {
+            const saved = sessionLayouts.find(item => item.key === layoutIdentity)
+            const stored = saved ? saved.settings : controller.savedLayout(layoutIdentity)
+            restoreLayout(stored && stored.options ? stored : null, selectedId)
+            if (rejectedLayouts.includes(requestIdentity(printOptions(), printImposition())))
+                restoreLayout(null, selectedId)
+        }
         controller.closePreview()
-        open(); return refresh(false)
+        open(); return refresh(false, preflight)
     }
     function closeLayout() {
         if (busy) return false
@@ -205,17 +217,19 @@ ShapeDialog {
         }
         queueRefresh()
     }
-    function refresh(keepPreviewPage = true) {
+    function refresh(keepPreviewPage = true, preflight = null) {
         if (busy || !visible || !currentProject) return false
         refreshTimer.stop()
         draftPreflight = null; draftError = ""
         rememberLayout()
-        const request = printOptions()
-        const imposition = printImposition()
+        const settings = printOptions()
+        const placement = printImposition()
+        const request = preflight ? preflight.options : settings
+        const imposition = preflight ? preflight.imposition : placement
         if (pendingDraft) {
             if (!controller.preflightDraft(pendingDraft, request, imposition)) return false
             draftPreflight = {version: controller.version, draft: pendingDraft, request: request,
-                identity: requestIdentity(request, imposition), imposition: imposition}
+                identity: requestIdentity(settings, placement), imposition: imposition}
             return true
         }
         return controller.prepareAsync(sourcePin, request, imposition, keepPreviewPage)
