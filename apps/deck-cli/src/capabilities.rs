@@ -16,7 +16,7 @@ pub fn report() -> Value {
                 "request":{"artifact_id":"<kit UUID>","draft_digest":"<current draft digest>","card_id":"<stable card ID>","png":"<local PNG path>"},
                 "returns":"result.svg, result.crop_limited; no project material or review receipt is created"},
             "card-kit":{"argv":["deck-cli","card-kit","<project.deck>","<request.json>"],
-                "actions":["draft_new","draft_list","draft_load","draft_save","draft_discard","preview","accept","read","export","print_plan"],
+                "actions":["draft_new","draft_list","draft_load","draft_save","draft_discard","preview","accept","read","export","print_preflight","print_plan"],
                 "requests":{
                     "load":{"action":"draft_load","artifact_id":"<kit UUID>"},
                     "save":{"action":"draft_save","artifact_id":"<kit UUID>","draft_digest":"<last loaded/saved digest>","composition":"<patch the complete loaded composition, preserving other fields>"},
@@ -24,6 +24,7 @@ pub fn report() -> Value {
                     "accept":{"action":"accept","artifact_id":"<kit UUID>","draft_digest":"<current draft digest>","review_digest":"<reviewed exact preview result.review_digest>"},
                     "read":{"action":"read","source":{"artifact_id":"<kit UUID>","revision_id":"<accepted revision UUID>"}},
                     "export":{"action":"export","source":{"artifact_id":"<kit UUID>","revision_id":"<accepted revision UUID>"},"destination":"<new ZIP path>"},
+                    "print_preflight":{"action":"print_preflight","artifact_id":"<kit UUID>","draft_digest":"<current saved digest>","options":{"paper":"a4"},"imposition":{"columns":3,"rows":3,"content":"quantities"}},
                     "print_plan":{"action":"print_plan","source":{"artifact_id":"<kit UUID>","revision_id":"<accepted revision UUID>"}},
                     "print_plan_duplex":{"action":"print_plan","source":{"artifact_id":"<kit UUID>","revision_id":"<accepted revision including the shared back UUID>"},"options":{"paper":"a4"},"imposition":{"columns":3,"rows":3,"content":"quantities","sides":"duplex","flip_edge":"long","back_offset_x_mm":0,"back_offset_y_mm":0}}}},
             "import-raster":{"argv":["deck-cli","import-raster","<project.deck>","<request.json>"],

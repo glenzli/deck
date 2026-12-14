@@ -243,6 +243,25 @@
         </message>
     </context>
     <context>
+        <name>CardColorPicker</name>
+        <message>
+            <source>Saturation and brightness</source>
+            <translation>饱和度和明度</translation>
+        </message>
+        <message>
+            <source>Hue</source>
+            <translation>色相</translation>
+        </message>
+        <message>
+            <source>Cancel</source>
+            <translation>取消</translation>
+        </message>
+        <message>
+            <source>Apply</source>
+            <translation>应用</translation>
+        </message>
+    </context>
+    <context>
         <name>CardDraftAssistant</name>
         <message>
             <source>Connect Deck's own Infer Runtime access in Settings, then try again.</source>
@@ -470,6 +489,14 @@
             <translation>已采用此卡牌版本。</translation>
         </message>
         <message>
+            <source>Could not save this version. Your working draft is still saved.</source>
+            <translation>未能保存此版本。工作草稿已保留。</translation>
+        </message>
+        <message>
+            <source>The version was saved. Reopen this project to refresh it.</source>
+            <translation>版本已保存。请重新打开项目以刷新状态。</translation>
+        </message>
+        <message>
             <source>The cards or a material changed. Reopen the draft and check again before using this version.</source>
             <translation>卡牌或素材已更改。请重新打开草稿并检查后，再采用此版本。</translation>
         </message>
@@ -488,10 +515,6 @@
     </context>
     <context>
         <name>CardKitWorkspace</name>
-        <message>
-            <source>Choose accepted artwork…</source>
-            <translation>选择已采用的插图…</translation>
-        </message>
         <message>
             <source>Continue saved cards…</source>
             <translation>继续已保存的卡牌…</translation>
@@ -535,6 +558,10 @@
         <message>
             <source>Complete the content needed by each card’s layout before printing.</source>
             <translation>打印前，请补齐每张卡牌所选版式需要的内容。</translation>
+        </message>
+        <message>
+            <source>Layout preview</source>
+            <translation>版式预览</translation>
         </message>
         <message>
             <source>The image was imported. Choose it from accepted artwork to add it to this card.</source>
@@ -601,6 +628,14 @@
             <translation>用 Infer 起草…</translation>
         </message>
         <message>
+            <source>Preview unavailable</source>
+            <translation>预览暂不可用</translation>
+        </message>
+        <message>
+            <source>Artwork and card text dimmed</source>
+            <translation>立绘和卡片文字已淡化</translation>
+        </message>
+        <message>
             <source>Codex…</source>
             <translation>用 Codex 生成…</translation>
         </message>
@@ -625,24 +660,36 @@
             <translation>补充文字（可选）</translation>
         </message>
         <message>
+            <source>Adjust this card’s layout…</source>
+            <translation>调整这张卡的排版…</translation>
+        </message>
+        <message>
+            <source>Back to content</source>
+            <translation>返回内容</translation>
+        </message>
+        <message>
+            <source>Card layout</source>
+            <translation>单卡排版</translation>
+        </message>
+        <message>
+            <source>Choose a set layout…</source>
+            <translation>选择整套版式…</translation>
+        </message>
+        <message>
             <source>Shared SVG frame</source>
             <translation>共用 SVG 外框</translation>
         </message>
         <message>
-            <source>Current palette · %1</source>
-            <translation>当前配色 · %1</translation>
+            <source>Removed %1</source>
+            <translation>已移除「%1」</translation>
         </message>
         <message>
-            <source>Template colors</source>
-            <translation>模板原色</translation>
+            <source>Undo removal</source>
+            <translation>撤销移除</translation>
         </message>
         <message>
-            <source>Edit card content…</source>
-            <translation>编辑卡片内容…</translation>
-        </message>
-        <message>
-            <source>Frame and set options…</source>
-            <translation>外框与整组设置…</translation>
+            <source>Dismiss</source>
+            <translation>关闭提示</translation>
         </message>
         <message>
             <source>Remove image</source>
@@ -849,10 +896,6 @@
             <translation>此图片的宽高比例过于狭长，已保留整套卡牌的当前比例，图片仍会完整放入卡面。</translation>
         </message>
         <message>
-            <source>The card version was accepted. Adjust the print layout in the opened window to continue.</source>
-            <translation>卡牌版本已采用，请在已打开的窗口中调整打印排版后继续。</translation>
-        </message>
-        <message>
             <source>Selected image</source>
             <translation>已选图片</translation>
         </message>
@@ -945,20 +988,24 @@
             <translation>图片选项…</translation>
         </message>
         <message>
-            <source>This card</source>
-            <translation>当前卡片</translation>
+            <source>Project settings</source>
+            <translation>项目设置</translation>
         </message>
         <message>
-            <source>Whole set</source>
-            <translation>整套卡片</translation>
+            <source>Copy project path</source>
+            <translation>复制项目路径</translation>
         </message>
         <message>
-            <source>These cards use their original layout. Choose Whole set to switch to a flexible layout.</source>
-            <translation>这些卡片保留原有版式。选择“整套卡片”可切换为通用版式。</translation>
+            <source>Active card set</source>
+            <translation>当前卡组</translation>
         </message>
         <message>
             <source>Card set name</source>
             <translation>卡组名称</translation>
+        </message>
+        <message>
+            <source>%1 cards · %2 copies</source>
+            <translation>%1 张卡 · %2 份</translation>
         </message>
         <message>
             <source>Name this card set</source>
@@ -1117,6 +1164,10 @@
             <translation>创作方向</translation>
         </message>
         <message>
+            <source>Done</source>
+            <translation>完成</translation>
+        </message>
+        <message>
             <source>Reload the saved draft?</source>
             <translation>重新载入已保存的草稿？</translation>
         </message>
@@ -1147,6 +1198,22 @@
         <message>
             <source>Continue in Shadow…</source>
             <translation>继续在 Shadow 中编辑…</translation>
+        </message>
+        <message>
+            <source>Search project images…</source>
+            <translation>搜索项目图片…</translation>
+        </message>
+        <message>
+            <source>Current artwork</source>
+            <translation>当前立绘</translation>
+        </message>
+        <message>
+            <source>Used on %1 cards</source>
+            <translation>%1 张卡正在使用</translation>
+        </message>
+        <message>
+            <source>No matching images</source>
+            <translation>没有匹配的图片</translation>
         </message>
         <message>
             <source>Paste one card per row, or copy table columns for title, text and image description. A title or body text is enough. A single column keeps every row as a card.</source>
@@ -1534,6 +1601,81 @@
         </message>
     </context>
     <context>
+        <name>CardPaletteEditor</name>
+        <message>
+            <source>Shared palette</source>
+            <translation>共用配色</translation>
+        </message>
+        <message>
+            <source>Choose a replacement color</source>
+            <translation>选择替换颜色</translation>
+        </message>
+        <message>
+            <source>Choose a theme color</source>
+            <translation>选择主题色</translation>
+        </message>
+        <message>
+            <source>Palette name</source>
+            <translation>配色名称</translation>
+        </message>
+        <message>
+            <source>Updates all cards using this palette (%1).</source>
+            <translation>使用此配色的 %1 张卡将同时更新。</translation>
+        </message>
+        <message>
+            <source>A new palette applies to the current card.</source>
+            <translation>新配色将用于当前卡片。</translation>
+        </message>
+        <message>
+            <source>Theme color</source>
+            <translation>主题色</translation>
+        </message>
+        <message>
+            <source>Choose color…</source>
+            <translation>选择颜色…</translation>
+        </message>
+        <message>
+            <source>Pick from screen</source>
+            <translation>屏幕取色</translation>
+        </message>
+        <message>
+            <source>Changing the theme color also updates matching shades and pale accents.</source>
+            <translation>更换主题色时，相近色和浅色装饰也会自动搭配。</translation>
+        </message>
+        <message>
+            <source>Advanced colors</source>
+            <translation>高级调色</translation>
+        </message>
+        <message>
+            <source>Clear a replacement in Advanced colors. A palette can replace up to %1 colors.</source>
+            <translation>每组配色最多替换 %1 种颜色，请在高级调色中清空一个替换项。</translation>
+        </message>
+        <message>
+            <source>Template color</source>
+            <translation>模板颜色</translation>
+        </message>
+        <message>
+            <source>Replacement</source>
+            <translation>替换颜色</translation>
+        </message>
+        <message>
+            <source>Replacement for %1</source>
+            <translation>%1 的替换颜色</translation>
+        </message>
+        <message>
+            <source>Choose replacement for %1</source>
+            <translation>为 %1 选择替换颜色</translation>
+        </message>
+        <message>
+            <source>Cancel</source>
+            <translation>取消</translation>
+        </message>
+        <message>
+            <source>Save palette</source>
+            <translation>保存配色</translation>
+        </message>
+    </context>
+    <context>
         <name>CardPresetSaveDialog</name>
         <message>
             <source>Save layout preset</source>
@@ -1579,10 +1721,6 @@
             <translation>已导出 %1 页，请按 100% 或原始尺寸打印。</translation>
         </message>
         <message>
-            <source>Choose valid rows, columns and a card from this accepted version.</source>
-            <translation>请选择有效的行列数，以及当前已采用版本中的卡片。</translation>
-        </message>
-        <message>
             <source>Add a card back in Whole set settings, then accept this version before printing backs.</source>
             <translation>请先在“整套设置”中添加卡背，并采用此版本，再导出背面。</translation>
         </message>
@@ -1613,6 +1751,14 @@
         <message>
             <source>This artwork is too large for a print job. Use smaller accepted images or fewer card designs.</source>
             <translation>此次打印的插图太大，请选择尺寸更小的已采用图像，或减少不同卡牌的种类。</translation>
+        </message>
+        <message>
+            <source>Choose valid rows, columns and a card from this set.</source>
+            <translation>请选择有效的行列数，以及当前卡组中的卡片。</translation>
+        </message>
+        <message>
+            <source>The selected artwork exceeds the print limit. Choose Repeat one card or use smaller images.</source>
+            <translation>所选立绘超出单次打印上限。请选择「单卡重复」，或使用文件较小的立绘。</translation>
         </message>
         <message>
             <source>This print job has too many copies or pages. Reduce the quantities or split the cards into smaller sets.</source>
@@ -1782,6 +1928,10 @@
             <translation>导出 PDF 后，请按 100%／原始尺寸打印。</translation>
         </message>
         <message>
+            <source>Preparing print preview…</source>
+            <translation>正在准备打印预览…</translation>
+        </message>
+        <message>
             <source>Open PDF</source>
             <translation>打开 PDF</translation>
         </message>
@@ -1806,10 +1956,6 @@
             <translation>拼版示意</translation>
         </message>
         <message>
-            <source>Fix the card content to preview and export.</source>
-            <translation>请先修改卡片内容，再预览和导出。</translation>
-        </message>
-        <message>
             <source>Card: %1</source>
             <translation>卡片：%1</translation>
         </message>
@@ -1824,6 +1970,10 @@
         <message>
             <source>Arrange &amp; export PDF</source>
             <translation>拼版并导出 PDF</translation>
+        </message>
+        <message>
+            <source>The draft could not be adopted. Return to the card set and check the saved draft.</source>
+            <translation>无法采用草稿。请返回卡组，检查已保存的草稿。</translation>
         </message>
         <message>
             <source>The paper margin is the minimum blank space outside the front cut lines.</source>
@@ -1920,6 +2070,10 @@
             <translation>模板原色</translation>
         </message>
         <message>
+            <source>Choose palette</source>
+            <translation>选择配色</translation>
+        </message>
+        <message>
             <source>Edit palette…</source>
             <translation>编辑配色…</translation>
         </message>
@@ -1928,20 +2082,12 @@
             <translation>新建配色…</translation>
         </message>
         <message>
-            <source>Shared palette</source>
-            <translation>共用配色</translation>
+            <source>Search palettes…</source>
+            <translation>搜索配色…</translation>
         </message>
         <message>
-            <source>Palette name</source>
-            <translation>配色名称</translation>
-        </message>
-        <message>
-            <source>Cancel</source>
-            <translation>取消</translation>
-        </message>
-        <message>
-            <source>Save palette</source>
-            <translation>保存配色</translation>
+            <source>No matching palettes</source>
+            <translation>没有匹配的配色</translation>
         </message>
     </context>
     <context>
@@ -2291,10 +2437,6 @@
             <translation>项目</translation>
         </message>
         <message>
-            <source>Settings</source>
-            <translation>设置</translation>
-        </message>
-        <message>
             <source>Not saved</source>
             <translation>尚未保存</translation>
         </message>
@@ -2337,14 +2479,6 @@
         <message>
             <source>Switch card set</source>
             <translation>切换卡组</translation>
-        </message>
-        <message>
-            <source>Card set name &amp; defaults…</source>
-            <translation>卡组名称与默认版式…</translation>
-        </message>
-        <message>
-            <source>Settings…</source>
-            <translation>设置…</translation>
         </message>
         <message>
             <source>Export card files…</source>
@@ -2475,10 +2609,6 @@
             <translation>关闭</translation>
         </message>
         <message>
-            <source>Deck settings</source>
-            <translation>Deck 设置</translation>
-        </message>
-        <message>
             <source>Language</source>
             <translation>语言</translation>
         </message>
@@ -2491,12 +2621,44 @@
             <translation>外观</translation>
         </message>
         <message>
+            <source>Project settings</source>
+            <translation>项目设置</translation>
+        </message>
+        <message>
+            <source>Deck preferences</source>
+            <translation>Deck 偏好设置</translation>
+        </message>
+        <message>
             <source>Light</source>
             <translation>浅色</translation>
         </message>
         <message>
             <source>Dark</source>
             <translation>深色</translation>
+        </message>
+        <message>
+            <source>Project settings…</source>
+            <translation>项目设置…</translation>
+        </message>
+        <message>
+            <source>Deck preferences…</source>
+            <translation>Deck 偏好设置…</translation>
+        </message>
+        <message>
+            <source>Undo</source>
+            <translation>撤销</translation>
+        </message>
+        <message>
+            <source>Redo</source>
+            <translation>重做</translation>
+        </message>
+        <message>
+            <source>Saving version…</source>
+            <translation>正在保存版本…</translation>
+        </message>
+        <message>
+            <source>Save</source>
+            <translation>保存</translation>
         </message>
         <message>
             <source>Start a card project</source>
@@ -2521,6 +2683,22 @@
         <message>
             <source>No recent projects</source>
             <translation>暂无最近项目</translation>
+        </message>
+        <message>
+            <source>New project from images</source>
+            <translation>从图片新建项目</translation>
+        </message>
+        <message>
+            <source>New project from a list</source>
+            <translation>从清单新建项目</translation>
+        </message>
+        <message>
+            <source>Save location</source>
+            <translation>保存位置</translation>
+        </message>
+        <message>
+            <source>Template source</source>
+            <translation>模板来源</translation>
         </message>
         <message>
             <source>Card text · Infer Runtime</source>
@@ -2563,6 +2741,10 @@
             <translation>自动查找</translation>
         </message>
         <message>
+            <source>Companion apps</source>
+            <translation>协作应用</translation>
+        </message>
+        <message>
             <source>Choose Shape to create images. Model and generation access are configured in Shape.</source>
             <translation>选择 Shape 来生成图片；模型和生成服务请在 Shape 中配置。</translation>
         </message>
@@ -2577,6 +2759,10 @@
         <message>
             <source>Open Shape</source>
             <translation>打开 Shape</translation>
+        </message>
+        <message>
+            <source>Shadow has not been selected.</source>
+            <translation>尚未选择 Shadow。</translation>
         </message>
         <message>
             <source>Choose Shadow…</source>

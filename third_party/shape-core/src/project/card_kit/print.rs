@@ -68,6 +68,45 @@ impl ArtworkBudget {
     }
 }
 
+fn select_print_cards(
+    mut request: CardKitRequest,
+    selection: &[(String, u16)],
+) -> Result<(CardKitRequest, BTreeMap<&str, u16>), CardKitError> {
+    let mut quantities = BTreeMap::new();
+    for (id, quantity) in selection {
+        if *quantity == 0 || quantities.insert(id.as_str(), *quantity).is_some() {
+            return Err(print_invalid(
+                "card_print.selection",
+                "select unique cards with positive copy counts",
+            ));
+        }
+    }
+    request
+        .cards
+        .retain(|card| quantities.contains_key(card.id.as_str()));
+    if selection.is_empty() || request.cards.len() != selection.len() {
+        return Err(print_invalid(
+            "card_print.selection",
+            "select cards from this card set",
+        ));
+    }
+    Ok((request, quantities))
+}
+
+fn validate_print_sides(
+    request: &CardKitRequest,
+    sides: &CardPrintSidesOptions,
+) -> Result<(), CardKitError> {
+    sides.validate()?;
+    if sides.sides != CardPrintSides::Fronts && request.back.is_none() {
+        return Err(print_invalid(
+            "card_print.back_required",
+            "choose a shared card back before printing backs",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardPrintPaper {
@@ -255,7 +294,7 @@ impl ShapeProject {
         options: &CardPrintOptions,
     ) -> Result<CardPrintPlan, CardKitError> {
         let request = self.read_card_kit(source)?;
-        self.plan_card_print_composition(source, request, options, None, true)
+        self.plan_card_print_composition(source, request, options, None, CardPrintSides::Fronts)
     }
 
     /// Resolves omitted axes proportionally from this accepted face, then admits one print plan.
@@ -268,7 +307,7 @@ impl ShapeProject {
     ) -> Result<CardPrintPlan, CardKitError> {
         let request = self.read_card_kit(source)?;
         let resolved = options.resolve(&request)?;
-        self.plan_card_print_composition(source, request, &resolved, None, true)
+        self.plan_card_print_composition(source, request, &resolved, None, CardPrintSides::Fronts)
     }
 
     /// Plans transient copy counts for selected faces of an exact accepted kit.
@@ -281,27 +320,38 @@ impl ShapeProject {
         options: &CardPrintRequestOptions,
         selection: &[(String, u16)],
     ) -> Result<CardPrintPlan, CardKitError> {
-        let mut request = self.read_card_kit(source)?;
-        let mut quantities = BTreeMap::new();
-        for (id, quantity) in selection {
-            if *quantity == 0 || quantities.insert(id.as_str(), *quantity).is_some() {
-                return Err(print_invalid(
-                    "card_print.selection",
-                    "select unique accepted cards with positive copy counts",
-                ));
-            }
-        }
-        request
-            .cards
-            .retain(|card| quantities.contains_key(card.id.as_str()));
-        if selection.is_empty() || request.cards.len() != selection.len() {
-            return Err(print_invalid(
-                "card_print.selection",
-                "select cards from this accepted version",
-            ));
-        }
+        let (request, quantities) = select_print_cards(self.read_card_kit(source)?, selection)?;
         let resolved = options.resolve(&request)?;
-        self.plan_card_print_composition(source, request, &resolved, Some(&quantities), true)
+        self.plan_card_print_composition(
+            source,
+            request,
+            &resolved,
+            Some(&quantities),
+            CardPrintSides::Fronts,
+        )
+    }
+
+    /// Checks the selected print job's geometry and material budget before adopting a draft.
+    /// The caller must supply the composition from the exact saved draft it intends to adopt.
+    /// # Errors
+    /// Rejects invalid selections, physical sheet bounds and oversized artwork without rendering.
+    pub fn preflight_card_print_job_request(
+        &self,
+        request: CardKitRequest,
+        options: &CardPrintRequestOptions,
+        selection: &[(String, u16)],
+        grid: Option<(usize, usize)>,
+        sides: &CardPrintSidesOptions,
+    ) -> Result<(), CardKitError> {
+        validate_print_sides(&request, sides)?;
+        let (request, quantities) = select_print_cards(request, selection)?;
+        let resolved = options.resolve(&request)?;
+        let copies = quantities.values().map(|count| usize::from(*count)).sum();
+        Layout::new(&resolved, copies)?;
+        if grid.is_some() {
+            Layout::with_grid(&resolved, copies, grid)?;
+        }
+        self.check_print_artwork(&request, sides.sides)
     }
 
     /// Plans an exact selected job, imposes its sheets once, then adds requested shared backs.
@@ -316,39 +366,16 @@ impl ShapeProject {
         grid: Option<(usize, usize)>,
         sides: &CardPrintSidesOptions,
     ) -> Result<CardPrintPlan, CardKitError> {
-        sides.validate()?;
-        let mut request = self.read_card_kit(source)?;
-        if sides.sides != CardPrintSides::Fronts && request.back.is_none() {
-            return Err(print_invalid(
-                "card_print.back_required",
-                "choose a shared card back before printing backs",
-            ));
-        }
-        let mut quantities = BTreeMap::new();
-        for (id, quantity) in selection {
-            if *quantity == 0 || quantities.insert(id.as_str(), *quantity).is_some() {
-                return Err(print_invalid(
-                    "card_print.selection",
-                    "select unique accepted cards with positive copy counts",
-                ));
-            }
-        }
-        request
-            .cards
-            .retain(|card| quantities.contains_key(card.id.as_str()));
-        if selection.is_empty() || request.cards.len() != selection.len() {
-            return Err(print_invalid(
-                "card_print.selection",
-                "select cards from this accepted version",
-            ));
-        }
+        let request = self.read_card_kit(source)?;
+        validate_print_sides(&request, sides)?;
+        let (request, quantities) = select_print_cards(request, selection)?;
         let resolved = options.resolve(&request)?;
         let mut plan = self.plan_card_print_composition(
             source,
             request.clone(),
             &resolved,
             Some(&quantities),
-            sides.sides != CardPrintSides::Backs,
+            sides.sides,
         )?;
         let mut copies = Vec::new();
         for card in &request.cards {
@@ -360,24 +387,6 @@ impl ShapeProject {
             plan.impose_grid(columns, rows, &copies)?;
         }
         if sides.sides != CardPrintSides::Fronts {
-            let mut budget = ArtworkBudget::default();
-            if sides.sides == CardPrintSides::Duplex {
-                for pin in request
-                    .cards
-                    .iter()
-                    .filter(|card| shows_artwork(&request, card))
-                    .filter_map(|card| card.artwork)
-                {
-                    budget.add(&self.revision(pin.revision_id)?)?;
-                }
-            }
-            if let Some(pin) = request
-                .back
-                .as_ref()
-                .and_then(shape_domain::CardKitBack::artwork)
-            {
-                budget.add(&self.revision(pin.revision_id)?)?;
-            }
             let slot = &plan.pages[0].slots[0];
             let canvas = if request.layout.is_none() {
                 750.0
@@ -395,13 +404,40 @@ impl ShapeProject {
         Ok(plan)
     }
 
+    fn check_print_artwork(
+        &self,
+        request: &CardKitRequest,
+        sides: CardPrintSides,
+    ) -> Result<(), CardKitError> {
+        let mut budget = ArtworkBudget::default();
+        if sides != CardPrintSides::Backs {
+            for pin in request
+                .cards
+                .iter()
+                .filter(|card| shows_artwork(request, card))
+                .filter_map(|card| card.artwork)
+            {
+                budget.add(&self.revision(pin.revision_id)?)?;
+            }
+        }
+        if sides != CardPrintSides::Fronts
+            && let Some(pin) = request
+                .back
+                .as_ref()
+                .and_then(shape_domain::CardKitBack::artwork)
+        {
+            budget.add(&self.revision(pin.revision_id)?)?;
+        }
+        Ok(())
+    }
+
     fn plan_card_print_composition(
         &self,
         source: WorkingInput,
         request: CardKitRequest,
         options: &CardPrintOptions,
         quantities: Option<&BTreeMap<&str, u16>>,
-        render_fronts: bool,
+        sides: CardPrintSides,
     ) -> Result<CardPrintPlan, CardKitError> {
         let quantity = |id: &str, authored| {
             quantities
@@ -415,16 +451,8 @@ impl ShapeProject {
             .map(|c| usize::from(quantity(&c.id, c.quantity)))
             .sum();
         let layout = Layout::new(options, total_copies)?;
-        let mut artwork_budget = ArtworkBudget::default();
-        for pin in request
-            .cards
-            .iter()
-            .filter(|_| render_fronts)
-            .filter(|c| shows_artwork(&request, c))
-            .filter_map(|c| c.artwork)
-        {
-            artwork_budget.add(&self.revision(pin.revision_id)?)?;
-        }
+        self.check_print_artwork(&request, sides)?;
+        let render_fronts = sides != CardPrintSides::Backs;
         let mut fronts = request.clone();
         fronts.back = None;
         let materials = if render_fronts {

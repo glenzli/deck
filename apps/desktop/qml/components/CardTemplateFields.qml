@@ -3,19 +3,29 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Shape.Desktop
-import "CardListImport.js" as CardListImport
+import "CardPalette.js" as Palette
 
 ColumnLayout {
     id: root
     objectName: "cardTemplateFields"
     required property var template
     required property var card
+    required property var cards
     required property var colors
     required property string identity
     required property var savePalette
     property string error: ""
     readonly property var palettes: template.palettes || ({})
     readonly property var names: Object.keys(palettes)
+    readonly property string templateVersion: JSON.stringify(template.source || null)
+    property string cachedColorVersion: ""
+    property var cachedSourceColors: []
+    readonly property var sourceColors: cachedColorVersion === templateVersion ? cachedSourceColors : []
+    readonly property string accentSource: Palette.accentSource(sourceColors)
+    readonly property string paletteLabel: card.palette || qsTr("Template colors")
+    readonly property string paletteColor: Palette.effectiveColor(valueIn(palettes, card.palette), accentSource)
+    readonly property string fieldKey: JSON.stringify((template.bindings || {}).text || [])
+    readonly property var fields: JSON.parse(fieldKey)
     signal textEdited(string slot, string value)
     signal paletteSelected(string name)
     spacing: 8
@@ -33,38 +43,51 @@ ColumnLayout {
         default: return slot === (root.template.bindings || {}).title ? qsTr("Title") : slot
         }
     }
-    function editPalette() {
-        paletteDialog.targetIdentity = identity
-        paletteName.text = card.palette || ""
-        paletteDialog.swatches = JSON.parse(JSON.stringify(valueIn(palettes, card.palette) || {}))
-        paletteDialog.open()
+    function editPalette(expectedIdentity) {
+        if (expectedIdentity !== identity || !sourceColors.length) return
+        paletteDialog.openFor(card.palette || "", valueIn(palettes, card.palette) || ({}))
     }
-    onIdentityChanged: if (paletteDialog.opened) paletteDialog.close()
+    function rememberSourceColors() {
+        // The SVG's color slots survive edits to card text, artwork and palette mappings.
+        if (!template.source || !colors.length) return
+        cachedSourceColors = colors
+        cachedColorVersion = templateVersion
+    }
+    onColorsChanged: rememberSourceColors()
+    Component.onCompleted: rememberSourceColors()
+    onIdentityChanged: if (palettePicker.visible) palettePicker.close()
+    onTemplateVersionChanged: if (paletteDialog && paletteDialog.visible) paletteDialog.close()
 
-    Label { text: qsTr("Palette"); color: Theme.textSoft; font.pixelSize: 11; font.weight: Font.DemiBold }
     RowLayout {
         Layout.fillWidth: true
-        ShapeComboBox {
-            objectName: "cardTemplatePalette"
-            Layout.fillWidth: true
-            model: [qsTr("Template colors")].concat(root.names)
-            selectedIndex: root.names.indexOf(root.card.palette) + 1
-            onActivated: index => root.paletteSelected(index ? root.names[index - 1] : "")
-        }
+        Label { Layout.fillWidth: true; text: qsTr("Palette"); color: Theme.textSoft; font.pixelSize: Theme.fontSection; font.weight: Font.DemiBold }
         ShapeButton {
-            objectName: "cardTemplateEditPalette"
-            text: root.card.palette ? qsTr("Edit palette…") : qsTr("New palette…")
-            enabled: root.colors.length > 0
-            onClicked: root.editPalette()
+            id: paletteChip
+            objectName: "cardTemplatePalette"
+            compact: true; quiet: true; selected: palettePicker.visible
+            Accessible.name: qsTr("Choose palette")
+            Accessible.description: root.paletteLabel
+            ToolTip.visible: (hovered || visualFocus) && !palettePicker.visible
+            ToolTip.text: root.paletteColor ? root.paletteLabel + "  " + root.paletteColor : root.paletteLabel
+            onClicked: {
+                if (palettePicker.visible) palettePicker.close()
+                else palettePicker.openForCurrentCard()
+            }
+            Rectangle {
+                anchors.centerIn: parent
+                width: 19; height: 19; radius: 4
+                color: root.paletteColor || Theme.control
+                border.color: Theme.borderStrong
+            }
         }
     }
     Repeater {
-        model: root.template.bindings ? root.template.bindings.text : []
+        model: root.fields
         delegate: ColumnLayout {
             id: field
             required property string modelData
             Layout.fillWidth: true; spacing: 4
-            Label { text: root.fieldLabel(field.modelData); textFormat: Text.PlainText; color: Theme.textSoft; font.pixelSize: 11 }
+            Label { text: root.fieldLabel(field.modelData); textFormat: Text.PlainText; color: Theme.textSoft; font.pixelSize: Theme.fontSection }
             ShapeTextField {
                 objectName: "cardTemplateField-" + field.modelData
                 Layout.fillWidth: true
@@ -75,77 +98,108 @@ ColumnLayout {
             }
         }
     }
-    ShapeDialog {
+    CardPaletteEditor {
         id: paletteDialog
-        objectName: "cardTemplatePaletteDialog"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(460, parent.width - 40)
-        height: Math.min(510, parent.height - 40)
-        modal: true
+        colors: root.sourceColors
+        cards: root.cards
+        accentSource: root.accentSource
+        activeIdentity: root.identity
+        savePalette: root.savePalette
+        error: root.error
+    }
+    Popup {
+        id: palettePicker
+        objectName: "deckPalettePicker"
+        parent: paletteChip
+        popupType: Popup.Item
+        x: paletteChip.width - width; y: paletteChip.height + 4
+        width: 248; padding: 8; margins: 10
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        background: Rectangle { radius: Theme.panelRadius; color: Theme.panelRaised; border.color: Theme.borderStrong }
         property string targetIdentity: ""
-        property var swatches: ({})
-        readonly property bool validSwatches: Object.values(swatches).every(color => /^#[0-9a-fA-F]{6}$/.test(color))
-        title: qsTr("Shared palette")
+        readonly property var rows: {
+            if (!visible) return []
+            const selected = root.card.palette || ""
+            const query = paletteSearch.text.trim().toLocaleLowerCase()
+            return [""].concat(root.names).map(name => ({
+                name,
+                title: name || qsTr("Template colors"),
+                color: Palette.effectiveColor(root.valueIn(root.palettes, name), root.accentSource),
+                selected: name === selected
+            })).filter(row => row.title.toLocaleLowerCase().includes(query)
+                || row.color.toLocaleLowerCase().includes(query))
+              .sort((a, b) => Number(b.selected) - Number(a.selected))
+        }
+        function openForCurrentCard() {
+            targetIdentity = root.identity
+            paletteSearch.clear()
+            open()
+        }
+        function choose(row) {
+            if (!row || targetIdentity !== root.identity) return
+            root.paletteSelected(row.name)
+            close()
+        }
+        onOpened: paletteSearch.forceActiveFocus()
         contentItem: ColumnLayout {
-            spacing: 12
+            spacing: 8
             ShapeTextField {
-                id: paletteName
-                objectName: "cardTemplatePaletteName"
+                id: paletteSearch
+                objectName: "deckPaletteSearch"
                 Layout.fillWidth: true
-                maximumLength: 64
-                placeholderText: qsTr("Palette name")
+                placeholderText: qsTr("Search palettes…")
+                Accessible.name: placeholderText
+                onAccepted: if (palettePicker.rows.length === 1) palettePicker.choose(palettePicker.rows[0])
             }
-            ScrollView {
-                id: swatchScroll
-                Layout.fillWidth: true; Layout.fillHeight: true
-                contentWidth: availableWidth; clip: true
-                ColumnLayout {
-                    width: swatchScroll.availableWidth
-                    Repeater {
-                        model: root.colors
-                        delegate: RowLayout {
-                            id: swatch
-                            required property string modelData
-                            readonly property string current: root.valueIn(paletteDialog.swatches, modelData)
-                            Layout.fillWidth: true
-                            Rectangle { implicitWidth: 18; implicitHeight: 18; radius: 3; color: swatch.modelData; border.color: Theme.borderStrong }
-                            Label { text: swatch.modelData; color: Theme.muted }
-                            ShapeTextField {
-                                objectName: "cardTemplateSwatch-" + swatch.modelData
-                                Layout.fillWidth: true
-                                text: swatch.current; placeholderText: swatch.modelData
-                                maximumLength: 7
-                                onTextEdited: {
-                                    const next = JSON.parse(JSON.stringify(paletteDialog.swatches))
-                                    if (text.length) next[swatch.modelData] = text
-                                    else delete next[swatch.modelData]
-                                    paletteDialog.swatches = next
-                                }
-                            }
-                            Rectangle {
-                                implicitWidth: 18; implicitHeight: 18; radius: 3; border.color: Theme.borderStrong
-                                color: /^#[0-9a-fA-F]{6}$/.test(swatch.current) ? swatch.current : swatch.modelData
-                            }
+            ListView {
+                id: paletteList
+                objectName: "deckPaletteList"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.max(1, Math.min(6, count)) * (Theme.compactControlHeight + spacing)
+                clip: true; spacing: 2
+                model: palettePicker.rows
+                ScrollBar.vertical: ScrollBar {}
+                delegate: ItemDelegate {
+                    id: entry
+                    required property var modelData
+                    width: ListView.view.width
+                    implicitHeight: Theme.compactControlHeight
+                    highlighted: modelData.selected
+                    Accessible.name: modelData.title
+                    onClicked: palettePicker.choose(modelData)
+                    background: Rectangle {
+                        radius: Theme.compactControlRadius
+                        color: entry.highlighted ? Theme.accentSoft
+                            : entry.hovered || entry.visualFocus ? Theme.surfaceSubtle : "transparent"
+                    }
+                    contentItem: RowLayout {
+                        spacing: 10
+                        Rectangle {
+                            implicitWidth: 15; implicitHeight: 15; radius: 3
+                            color: entry.modelData.color || Theme.control; border.color: Theme.borderStrong
                         }
+                        Label {
+                            Layout.fillWidth: true; text: entry.modelData.title; textFormat: Text.PlainText
+                            elide: Text.ElideRight; color: Theme.text; font.pixelSize: Theme.fontBody
+                        }
+                        Label { text: entry.modelData.color; color: Theme.muted; font.pixelSize: Theme.fontMeta }
                     }
                 }
+                Label {
+                    anchors.centerIn: parent; visible: paletteList.count === 0
+                    text: qsTr("No matching palettes"); color: Theme.muted
+                }
             }
-            Label { visible: root.error.length > 0; Layout.fillWidth: true; text: root.error; textFormat: Text.PlainText; wrapMode: Text.WordWrap; color: Theme.danger }
-            RowLayout {
-                Layout.fillWidth: true
-                ShapeButton { text: qsTr("Cancel"); onClicked: paletteDialog.close() }
-                Item { Layout.fillWidth: true }
-                ShapeButton {
-                    objectName: "cardTemplateSavePalette"
-                    text: qsTr("Save palette")
-                    primary: true
-                    enabled: paletteName.text.trim().length > 0 && CardListImport.utf8Length(paletteName.text.trim()) <= 64
-                        && paletteDialog.validSwatches && paletteDialog.targetIdentity === root.identity
-                    onClicked: {
-                        if (root.savePalette(paletteName.text.trim(), paletteDialog.swatches, paletteDialog.targetIdentity))
-                            paletteDialog.close()
-                    }
+            ShapeButton {
+                objectName: "cardTemplateEditPalette"
+                Layout.fillWidth: true; expanded: true; compact: true; quiet: true; alignContentLeft: true
+                iconSource: "../../icons/edit.svg"; iconSize: 15
+                text: root.card.palette ? qsTr("Edit palette…") : qsTr("New palette…")
+                enabled: root.sourceColors.length > 0
+                onClicked: {
+                    palettePicker.close()
+                    Qt.callLater(root.editPalette, palettePicker.targetIdentity)
                 }
             }
         }

@@ -41,6 +41,7 @@ class DeckDocumentController final : public QObject {
     Q_INVOKABLE bool
     exportTemplate(const QUrl& destination, const QString& kit, const QString& digest);
     Q_INVOKABLE bool openProject(const QUrl& path);
+    Q_INVOKABLE QString displayPath(const QUrl& path) const;
     Q_INVOKABLE bool openLocalProject(const QString& path) {
         return openProject(QUrl::fromLocalFile(path));
     }

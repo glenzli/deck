@@ -55,6 +55,82 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn browsing_only_reads_the_selected_front_but_review_checks_both() {
+    let mut f = Fixture::new();
+    let mut alternate = Vec::new();
+    PngEncoder::new(&mut alternate)
+        .write_image(&[50, 20, 10, 255].repeat(4), 2, 2, ColorType::Rgba8.into())
+        .unwrap();
+    let owl = f.project.import_raster_bytes(alternate, "Owl").unwrap();
+    f.composition.cards[1].artwork = Some(WorkingInput {
+        artifact_id: owl.artifact_id,
+        revision_id: owl.id,
+    });
+    let draft = f.draft();
+    let candidate = f
+        .project
+        .propose_card_kit(draft.artifact_id, &draft.draft_digest)
+        .unwrap();
+    let accepted = f.project.accept_card_kit(candidate).unwrap();
+    let source = WorkingInput {
+        artifact_id: accepted.artifact_id,
+        revision_id: accepted.id,
+    };
+    let expected = f
+        .project
+        .preview_card_kit(&f.composition, Some("fox"))
+        .unwrap();
+    let digest = owl.content.digest.to_string();
+    let object = f
+        .root
+        .join("cards.shape/objects/b3")
+        .join(&digest[..2])
+        .join(&digest[2..]);
+    fs::write(object, b"damaged owl").unwrap();
+    let read = |id: &str| CardKitAction::Read {
+        source,
+        card_id: Some(id.into()),
+    };
+    assert_eq!(
+        f.project.card_kit_action(read("fox")).unwrap()["preview"],
+        expected
+    );
+    assert!(f.project.card_kit_action(read("owl")).is_err());
+    let saved = f.project.open_card_kit_draft(draft.artifact_id).unwrap();
+    let browse = |id: &str, digest: &str| CardKitAction::PreviewDraftCard {
+        artifact_id: saved.artifact_id,
+        draft_digest: digest.into(),
+        card_id: id.into(),
+    };
+    let displayed = f
+        .project
+        .card_kit_action(browse("fox", &saved.draft_digest))
+        .unwrap();
+    assert_eq!(displayed["preview"], expected);
+    assert!(displayed.get("review_digest").is_none());
+    assert!(
+        f.project
+            .card_kit_action(browse("owl", &saved.draft_digest))
+            .is_err()
+    );
+    assert!(f.project.card_kit_action(browse("fox", "stale")).is_err());
+    assert!(
+        f.project
+            .card_kit_action(CardKitAction::Preview {
+                artifact_id: saved.artifact_id,
+                draft_digest: saved.draft_digest,
+                card_id: Some("fox".into()),
+            })
+            .is_err()
+    );
+    assert!(
+        f.project
+            .export_card_kit(source, &f.root.join("complete.zip"))
+            .is_err()
+    );
+}
+
+#[test]
 fn draft_recovers_direction_rows_and_pins_and_saves_use_exact_graph_cas() {
     let mut f = Fixture::new();
     let draft = f.draft();

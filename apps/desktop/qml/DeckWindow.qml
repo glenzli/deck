@@ -13,7 +13,7 @@ ApplicationWindow {
     required property CardKitController cardKit
     required property CardLayoutPresetStore layoutPresets
     required property CardPrintController cardPrint
-    required property CardThumbnailController cardThumbnails
+    required property CardPreviewController cardPreviews
     required property CodexArtworkController codexArtwork
     required property MaterialEditController materialEdit
     required property UiPreferences preferences
@@ -53,20 +53,37 @@ ApplicationWindow {
     component RecentProjectRow: ItemDelegate {
         id: row
         required property string path
-        readonly property string projectName: path.replace(/[/\\]+$/, "").split(/[/\\]/).pop().replace(/\.deck$/i, "")
+        readonly property string cleanPath: path.replace(/[/\\]+$/, "")
+        readonly property int separator: Math.max(cleanPath.lastIndexOf("/"), cleanPath.lastIndexOf("\\"))
+        readonly property string projectName: cleanPath.slice(separator + 1).replace(/\.deck$/i, "")
+        readonly property string location: separator < 0 ? "" : cleanPath.slice(0, Math.max(1, separator))
         padding: 10
         implicitHeight: 50
+        hoverEnabled: true
         Accessible.name: projectName
+        Accessible.description: path
+        ToolTip.visible: hovered && locationLabel.truncated
+        ToolTip.delay: 500
+        ToolTip.text: path
         contentItem: RowLayout {
             spacing: 12
-            ShapeIcon { source: "qrc:/qt/qml/Shape/Desktop/icons/layout.svg"; size: 18 }
+            ShapeIcon { Layout.alignment: Qt.AlignVCenter; source: "qrc:/qt/qml/Shape/Desktop/icons/layout.svg"; size: 18 }
             ColumnLayout {
                 Layout.fillWidth: true; spacing: 2
-                Label { Layout.fillWidth: true; text: row.projectName; textFormat: Text.PlainText; font.weight: Font.DemiBold; color: Theme.text; elide: Text.ElideRight }
-                Label { Layout.fillWidth: true; text: row.path; textFormat: Text.PlainText; font.pixelSize: 11; color: Theme.muted; elide: Text.ElideLeft }
+                Label { Layout.fillWidth: true; text: row.projectName; textFormat: Text.PlainText; font.pixelSize: Theme.fontBody; font.weight: Font.DemiBold; color: Theme.text; elide: Text.ElideRight }
+                Label { id: locationLabel; Layout.fillWidth: true; visible: text.length > 0; text: row.location; textFormat: Text.PlainText; font.pixelSize: Theme.fontSection; color: Theme.muted; elide: Text.ElideLeft }
             }
+            ShapeIcon { Layout.alignment: Qt.AlignVCenter; source: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; size: 15; color: Theme.muted }
         }
-        background: Rectangle { radius: 8; color: row.hovered || row.visualFocus ? Theme.surfaceSelected : Theme.panelRaised }
+        background: Rectangle {
+            radius: Theme.controlRadius
+            border.color: row.visualFocus ? Theme.focusRing : Theme.border
+            color: row.hovered || row.visualFocus ? Theme.surfaceSelected : Theme.panelRaised
+        }
+    }
+    component WelcomeAction: ShapeButton {
+        expanded: true; compact: true; alignContentLeft: true; iconSize: 16
+        Layout.preferredHeight: 36
     }
     function openTemplateFile() {
         if (!window.exchange.active && !window.documents.importingTemplate && cards.flush())
@@ -101,14 +118,25 @@ ApplicationWindow {
         if (exchange.active && !exchange.cancel()) close.accepted = false
     }
     Connections { target: window.assistant; function onChanged() { if (window.closeAfterAssistant && !window.assistant.busy) window.close() } }
-    Shortcut { sequences: [StandardKey.Open]; enabled: !window.exchange.active; onActivated: window.showProjects() }
-    Shortcut { sequences: [StandardKey.New]; enabled: !window.exchange.active; onActivated: window.startProject("blank") }
-    Shortcut { sequences: [StandardKey.Print]; enabled: window.backend.projectOpen && !window.cardPrint.running; onActivated: cards.acceptAndPrint() }
+    Shortcut { sequences: [StandardKey.Open]; enabled: !window.exchange.active && !cards.versionSaving; onActivated: window.showProjects() }
+    Shortcut { sequences: [StandardKey.New]; enabled: !window.exchange.active && !cards.versionSaving; onActivated: window.startProject("blank") }
+    Shortcut {
+        id: saveShortcut
+        sequences: [StandardKey.Save]
+        enabled: cards.canSaveVersion
+        onActivated: cards.saveVersion()
+    }
+    Shortcut { sequences: [StandardKey.Print]; enabled: window.backend.projectOpen && !window.cardPrint.running && !cards.versionSaving; onActivated: cards.acceptAndPrint() }
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsDialog.open() }
+    component TitleBarButton: ShapeIconButton {
+        Layout.alignment: Qt.AlignVCenter
+        buttonSize: Theme.compactControlHeight
+        iconSize: 16
+    }
     header: ToolBar {
         id: titleBar
         objectName: "titleToolBar"
-        implicitHeight: 56
+        implicitHeight: Theme.toolbarHeight
         topPadding: 0; bottomPadding: 0
         leftPadding: Math.max(SafeArea.margins.left, Qt.platform.os === "osx" && window.visibility !== Window.FullScreen ? 96 : 16)
         rightPadding: Math.max(SafeArea.margins.right, Qt.platform.os === "windows" ? 152 : 16)
@@ -119,43 +147,85 @@ ApplicationWindow {
         contentItem: Item {
             RowLayout {
                 anchors.fill: parent
-                spacing: 10
+                spacing: 8
                 Label {
-                    text: "Deck"; font.pixelSize: 20; font.weight: Font.DemiBold; color: Theme.text
+                    objectName: "deckTitleWordmark"
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "Deck"; font.pixelSize: Theme.fontHeading; font.weight: Font.DemiBold; color: Theme.text
                     DragHandler {
                         target: null
                         acceptedButtons: Qt.LeftButton
                         onActiveChanged: if (active) window.startSystemMove()
                     }
                 }
-                Rectangle { implicitWidth: 1; implicitHeight: 24; color: Theme.border; Layout.leftMargin: 6; Layout.rightMargin: 6 }
+                Rectangle { implicitWidth: 1; implicitHeight: 16; color: Theme.border; Layout.alignment: Qt.AlignVCenter; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                 ToolButton {
                     id: projectButton
                     objectName: "deckProjectMenuButton"
-                    readonly property string heading: window.backend.projectOpen
-                        ? window.backend.projectName + " / " + (cards.composition.name || qsTr("Card set"))
-                        : qsTr("Projects")
-                    Layout.minimumWidth: 140
-                    Layout.preferredWidth: Math.round(Math.min(400, window.width * 0.34))
-                    implicitHeight: Theme.iconButtonSize; leftPadding: 8; rightPadding: 8
+                    readonly property string heading: {
+                        if (!window.backend.projectOpen) return qsTr("Projects")
+                        const name = window.backend.projectName
+                        const setName = cards.composition.name || qsTr("Card set")
+                        return name === setName ? name : name + " / " + setName
+                    }
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 116
+                    Layout.preferredWidth: Math.min(320, Math.max(116, Math.ceil(headingText.implicitWidth) + 42))
+                    Layout.maximumWidth: Layout.preferredWidth
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitHeight: Theme.compactControlHeight; leftPadding: 8; rightPadding: 8
+                    topPadding: 0; bottomPadding: 0
                     Accessible.name: qsTr("Project menu")
                     Accessible.description: heading
                     contentItem: RowLayout {
                         spacing: 6
                         Label {
+                            id: headingText
                             objectName: "deckProjectHeading"
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.alignment: Qt.AlignVCenter
                             text: projectButton.heading; textFormat: Text.PlainText; color: Theme.text
-                            font.pixelSize: 13; font.weight: Font.Medium
+                            font.pixelSize: Theme.fontBody; font.weight: Font.Medium
                             elide: Text.ElideRight; maximumLineCount: 1; wrapMode: Text.NoWrap
                         }
-                        ShapeIcon { source: "qrc:/qt/qml/Shape/Desktop/icons/chevron-down.svg"; size: Theme.compactIconSize }
+                        ShapeIcon { Layout.alignment: Qt.AlignVCenter; source: "qrc:/qt/qml/Shape/Desktop/icons/chevron-down.svg"; size: 14 }
                     }
                     ToolTip.visible: hovered
                     ToolTip.delay: 450
                     ToolTip.text: heading
                     background: Rectangle { radius: 8; color: projectButton.hovered ? Theme.surfaceSubtle : "transparent" }
                     onClicked: projectMenu.popup(projectButton, 0, projectButton.height)
+                }
+                ShapeButton {
+                    objectName: "deckProjectSettingsButton"
+                    visible: window.backend.projectOpen
+                    enabled: !cards.versionSaving
+                    compact: true; quiet: true; selected: cards.projectSettingsOpen
+                    Layout.alignment: Qt.AlignVCenter
+                    topPadding: 0; bottomPadding: 0
+                    iconSource: "qrc:/qt/qml/Shape/Desktop/icons/layout.svg"; iconSize: 16
+                    text: qsTr("Project settings")
+                    onClicked: cards.openProjectSettings()
+                }
+                RowLayout {
+                    visible: window.backend.projectOpen
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 2
+                    TitleBarButton {
+                        objectName: "deckUndoDraft"
+                        source: "qrc:/qt/qml/Shape/Desktop/icons/undo.svg"
+                        toolTipText: qsTr("Undo")
+                        enabled: cards.canUndoDraft
+                        onClicked: cards.restoreDraft(false)
+                    }
+                    TitleBarButton {
+                        objectName: "deckRedoDraft"
+                        source: "qrc:/qt/qml/Shape/Desktop/icons/redo.svg"
+                        toolTipText: qsTr("Redo")
+                        enabled: cards.canRedoDraft
+                        onClicked: cards.restoreDraft(true)
+                    }
                 }
                 Item {
                     Layout.fillWidth: true; Layout.fillHeight: true
@@ -165,42 +235,57 @@ ApplicationWindow {
                         onActiveChanged: if (active) window.startSystemMove()
                     }
                 }
-                ShapeIconButton {
+                TitleBarButton {
                     id: languageButton
                     objectName: "deckLanguageButton"
                     source: "qrc:/qt/qml/Shape/Desktop/icons/language.svg"
                     toolTipText: qsTr("Language")
                     onClicked: languageMenu.popup(languageButton, 0, languageButton.height)
                 }
-                ShapeIconButton {
+                TitleBarButton {
                     id: appearanceButton
                     objectName: "deckAppearanceButton"
                     source: window.preferences.dark ? "qrc:/qt/qml/Shape/Desktop/icons/moon.svg" : "qrc:/qt/qml/Shape/Desktop/icons/sun.svg"
                     toolTipText: qsTr("Appearance")
                     onClicked: appearanceMenu.popup(appearanceButton, 0, appearanceButton.height)
                 }
-                ShapeIconButton {
+                TitleBarButton {
                     objectName: "deckSettingsButton"
                     source: "qrc:/qt/qml/Shape/Desktop/icons/settings.svg"
-                    toolTipText: qsTr("Settings")
+                    toolTipText: qsTr("Deck preferences")
                     onClicked: settingsDialog.open()
                 }
-                Rectangle { visible: window.backend.projectOpen; implicitWidth: 1; implicitHeight: 22; color: Theme.border }
+                Rectangle { visible: window.backend.projectOpen; implicitWidth: 1; implicitHeight: 16; color: Theme.border; Layout.alignment: Qt.AlignVCenter; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                 Label {
                     objectName: "deckSaveStatus"
                     visible: window.backend.projectOpen
-                    text: cards.dirty ? (window.cardKit.error.length ? qsTr("Not saved") : qsTr("Saving…")) : window.cardKit.currentAccepted ? qsTr("Version saved") : qsTr("Draft saved")
-                    color: window.cardKit.error.length ? Theme.danger : Theme.muted; font.pixelSize: 11
+                    Layout.alignment: Qt.AlignVCenter
+                    text: cards.versionSaving ? qsTr("Saving version…")
+                        : cards.dirty ? (window.cardKit.error.length ? qsTr("Not saved") : qsTr("Saving…"))
+                        : window.cardKit.currentAccepted ? qsTr("Version saved") : qsTr("Draft saved")
+                    color: window.cardKit.error.length ? Theme.danger : Theme.muted; font.pixelSize: Theme.fontSection
                 }
-                ShapeIconButton {
+                ShapeButton {
+                    objectName: "cardKitAccept"
+                    visible: window.backend.projectOpen
+                    enabled: cards.canSaveVersion
+                    busy: cards.versionSaving
+                    Layout.alignment: Qt.AlignVCenter
+                    compact: true; primary: true
+                    text: qsTr("Save")
+                    ToolTip.visible: hovered || visualFocus
+                    ToolTip.text: qsTr("Save this version") + " (" + saveShortcut.nativeText + ")"
+                    onClicked: cards.saveVersion()
+                }
+                TitleBarButton {
                     objectName: "cardKitPrint"
                     visible: window.backend.projectOpen
                     toolTipText: !cards.dirty && window.cardKit.currentAccepted ? qsTr("Print…") : qsTr("Accept & print…")
-                    primary: true; enabled: !window.cardPrint.running
+                    enabled: !window.cardPrint.running && !cards.versionSaving
                     source: "qrc:/qt/qml/Shape/Desktop/icons/print.svg"
                     onClicked: cards.acceptAndPrint()
                 }
-                ShapeIconButton {
+                TitleBarButton {
                     id: moreButton
                     objectName: "deckMoreMenuButton"
                     source: "qrc:/qt/qml/Shape/Desktop/icons/more.svg"
@@ -241,9 +326,9 @@ ApplicationWindow {
                 onObjectRemoved: (index, object) => setsMenu.removeItem(object)
             }
         }
-        ShapeMenuItem { text: qsTr("Card set name & defaults…"); enabled: window.backend.projectOpen; onTriggered: cards.openSetLayout() }
+        ShapeMenuItem { text: qsTr("Project settings…"); enabled: window.backend.projectOpen; onTriggered: cards.openProjectSettings() }
         ShapeMenuSeparator {}
-        ShapeMenuItem { objectName: "deckSettings"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/settings.svg"; icon.color: Theme.text; text: qsTr("Settings…"); onTriggered: settingsDialog.open() }
+        ShapeMenuItem { objectName: "deckSettings"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/settings.svg"; icon.color: Theme.text; text: qsTr("Deck preferences…"); onTriggered: settingsDialog.open() }
     }
     ShapeMenu {
         popupType: Popup.Item
@@ -251,11 +336,10 @@ ApplicationWindow {
         ShapeMenuItem { objectName: "cardKitExport"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/export.svg"; icon.color: Theme.text; text: qsTr("Export card files…"); enabled: !cards.dirty && window.cardKit.canExport; onTriggered: cards.exportAcceptedFiles() }
         ShapeMenuItem { objectName: "deckExportTemplate"; text: qsTr("Export template sources…"); visible: !!cards.frontTemplate; onTriggered: window.openTemplateOutput(exportTemplateFile) }
         ShapeMenuSeparator {}
-        ShapeMenuItem { objectName: "cardKitAccept"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/verified.svg"; icon.color: Theme.text; text: qsTr("Save this version"); enabled: !window.cardKit.currentAccepted || cards.dirty; onTriggered: cards.saveVersion() }
-        ShapeMenuItem { objectName: "cardKitReview"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/search.svg"; icon.color: Theme.text; text: qsTr("Check cards"); onTriggered: cards.checkCards() }
+        ShapeMenuItem { objectName: "cardKitReview"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/search.svg"; icon.color: Theme.text; text: qsTr("Check cards"); enabled: !cards.versionSaving; onTriggered: cards.checkCards() }
         ShapeMenuSeparator {}
         ShapeMenuItem { objectName: "cardKitCopyDraft"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/duplicate.svg"; icon.color: Theme.text; text: qsTr("Copy complete draft"); onTriggered: window.cardKit.copyDraft(cards.composition) }
-        ShapeMenuItem { objectName: "cardKitReloadDraft"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/back.svg"; icon.color: Theme.text; text: qsTr("Reload saved draft…"); onTriggered: cards.requestReloadDraft() }
+        ShapeMenuItem { objectName: "cardKitReloadDraft"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/back.svg"; icon.color: Theme.text; text: qsTr("Reload saved draft…"); enabled: !cards.versionSaving; onTriggered: cards.requestReloadDraft() }
     }
     ColumnLayout {
         anchors.fill: parent; spacing: 0
@@ -290,7 +374,7 @@ ApplicationWindow {
             Layout.fillWidth: true; Layout.fillHeight: true
             visible: window.backend.projectOpen
             backend: window.backend; controller: window.cardKit; cardPrint: window.cardPrint
-            thumbnails: window.cardThumbnails
+            previews: window.cardPreviews
             codexArtwork: window.codexArtwork
             materialEdit: window.materialEdit; audioPreview: null; imageTask: window.imageTask
             assistant: window.assistant
@@ -299,35 +383,47 @@ ApplicationWindow {
             onAssistantSettingsRequested: settingsDialog.open()
             onCodexSettingsRequested: settingsDialog.open()
             onProjectsRequested: window.showProjects()
+            onCopyProjectPathRequested: window.documents.copyText(window.backend.bundlePath)
             onReplaceTemplateRequested: window.openTemplateOutput(replaceTemplateFile)
             onExportTemplateRequested: window.openTemplateOutput(exportTemplateFile)
             onFileExported: (path, kind, source) => window.exchange.recordOutput(path, kind, source)
         }
-        ColumnLayout {
+        Item {
+            id: welcomePage
+            objectName: "deckWelcomePage"
             visible: !window.backend.projectOpen && !window.exchange.active
-            Layout.fillWidth: true; Layout.fillHeight: true; Layout.alignment: Qt.AlignHCenter
-            Layout.maximumWidth: 760; Layout.margins: 36; spacing: 14
-            Label { text: qsTr("Start a card project"); font.pixelSize: 29; font.weight: Font.DemiBold; color: Theme.text; Layout.fillWidth: true }
-            RowLayout {
-                Layout.fillWidth: true; spacing: 10
-                ShapeButton { objectName: "deckWelcomeNew"; Layout.fillWidth: true; expanded: true; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/add.svg"; text: qsTr("Blank project…"); primary: true; onClicked: window.startProject("blank") }
-                ShapeButton { objectName: "deckWelcomeImages"; Layout.fillWidth: true; expanded: true; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/image.svg"; text: qsTr("From images…"); onClicked: window.startProject("images") }
-                ShapeButton { objectName: "deckWelcomeList"; Layout.fillWidth: true; expanded: true; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/layout.svg"; text: qsTr("From a list…"); onClicked: window.startProject("list") }
-                ShapeButton { objectName: "deckWelcomeTemplate"; Layout.fillWidth: true; expanded: true; text: qsTr("Create from template…"); onClicked: window.openTemplateFile() }
-            }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; Layout.topMargin: 12; color: Theme.border }
-            RowLayout {
-                Layout.fillWidth: true
-                Label { Layout.fillWidth: true; text: qsTr("Recent projects"); font.pixelSize: 17; font.weight: Font.DemiBold; color: Theme.text }
-                ShapeButton { iconSource: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; text: qsTr("Open project…"); onClicked: window.showProjects() }
-            }
-            Label { visible: window.documents.recentProjects.length === 0; text: qsTr("No recent projects"); color: Theme.muted }
-            ListView {
-                objectName: "deckWelcomeRecent"
-                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 6
-                model: window.documents.recentProjects
-                delegate: RecentProjectRow { required property string modelData; path: modelData; width: ListView.view.width; onClicked: window.openDocument(path, "") }
-                ScrollBar.vertical: ScrollBar {}
+            Layout.fillWidth: true; Layout.fillHeight: true
+            ColumnLayout {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top; anchors.topMargin: Math.min(64, welcomePage.height * 0.1)
+                anchors.bottom: parent.bottom; anchors.bottomMargin: Theme.spaceXl
+                width: Math.max(0, Math.min(720, welcomePage.width - 64))
+                spacing: Theme.spaceSm
+                Label { text: qsTr("Start a card project"); font.pixelSize: Theme.fontBody; font.weight: Font.DemiBold; color: Theme.text }
+                RowLayout {
+                    Layout.fillWidth: true
+                    uniformCellSizes: true
+                    spacing: Theme.spaceSm
+                    WelcomeAction { objectName: "deckWelcomeNew"; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/add.svg"; text: qsTr("Blank project…"); onClicked: window.startProject("blank") }
+                    WelcomeAction { objectName: "deckWelcomeImages"; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/image.svg"; text: qsTr("From images…"); onClicked: window.startProject("images") }
+                    WelcomeAction { objectName: "deckWelcomeList"; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/edit.svg"; text: qsTr("From a list…"); onClicked: window.startProject("list") }
+                    WelcomeAction { objectName: "deckWelcomeTemplate"; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/layout.svg"; text: qsTr("Create from template…"); onClicked: window.openTemplateFile() }
+                }
+                RowLayout {
+                    Layout.fillWidth: true; Layout.topMargin: Theme.spaceLg; spacing: Theme.spaceMd
+                    Label { Layout.fillWidth: true; text: qsTr("Recent projects"); font.pixelSize: Theme.fontBody; font.weight: Font.DemiBold; color: Theme.text }
+                    ShapeButton { objectName: "deckWelcomeOpen"; compact: true; quiet: true; iconSize: 15; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; text: qsTr("Open project…"); onClicked: window.showProjects() }
+                }
+                Label { visible: recentProjects.count === 0; text: qsTr("No recent projects"); font.pixelSize: Theme.fontSection; color: Theme.muted }
+                ListView {
+                    id: recentProjects
+                    objectName: "deckWelcomeRecent"
+                    Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Theme.spaceXs
+                    boundsBehavior: Flickable.StopAtBounds
+                    model: window.documents.recentProjects
+                    delegate: RecentProjectRow { required property string modelData; path: modelData; width: ListView.view.width; onClicked: window.openDocument(path, "") }
+                    ScrollBar.vertical: ScrollBar {}
+                }
             }
         }
         Item { visible: !window.backend.projectOpen && window.exchange.active; Layout.fillHeight: true }
@@ -357,7 +453,11 @@ ApplicationWindow {
         parent: Overlay.overlay; anchors.centerIn: parent; width: Math.min(540, parent.width - 40)
         modal: true
         closePolicy: window.documents.importingTemplate ? Popup.NoAutoClose : Popup.CloseOnEscape
-        title: window.exchange.needsImport ? qsTr("Save cards from Shape") : templateSource.toString().length ? qsTr("Create a template project") : qsTr("New Deck project")
+        title: window.exchange.needsImport ? qsTr("Save cards from Shape")
+            : templateSource.toString().length ? qsTr("Create a template project")
+            : startMode === "images" ? qsTr("New project from images")
+            : startMode === "list" ? qsTr("New project from a list")
+            : qsTr("New Deck project")
         onAboutToShow: window.documents.clearError()
         onOpened: newName.forceActiveFocus()
         onClosed: { templateSource = ""; startMode = "" }
@@ -366,13 +466,38 @@ ApplicationWindow {
         property string startMode: ""
         contentItem: ColumnLayout {
             spacing: 12
-            ShapeTextField { id: newName; objectName: "deckProjectName"; Layout.fillWidth: true; placeholderText: qsTr("Project name"); enabled: !window.documents.importingTemplate }
-            ShapeButton { text: qsTr("Choose project folder…"); enabled: !window.documents.importingTemplate; onClicked: newFolder.open() }
-            Label { Layout.fillWidth: true; text: newProjectDialog.folder.toString(); color: Theme.muted; wrapMode: Text.WrapAnywhere }
+            ColumnLayout {
+                Layout.fillWidth: true; spacing: 5
+                Label { text: qsTr("Project name"); color: Theme.textSoft; font.pixelSize: Theme.fontSection }
+                ShapeTextField { id: newName; objectName: "deckProjectName"; Layout.fillWidth: true; placeholderText: qsTr("Project name"); Accessible.name: placeholderText; enabled: !window.documents.importingTemplate }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true; spacing: 5
+                Label { text: qsTr("Save location"); color: Theme.textSoft; font.pixelSize: Theme.fontSection }
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 10
+                    Label {
+                        Layout.fillWidth: true; textFormat: Text.PlainText; color: Theme.text
+                        font.pixelSize: Theme.fontBody; elide: Text.ElideLeft
+                        text: window.documents.displayPath(newProjectDialog.folder)
+                    }
+                    ShapeButton { compact: true; text: qsTr("Choose project folder…"); enabled: !window.documents.importingTemplate; onClicked: newFolder.open() }
+                }
+            }
+            ColumnLayout {
+                visible: newProjectDialog.templateSource.toString().length > 0
+                Layout.fillWidth: true; spacing: 5
+                Label { text: qsTr("Template source"); color: Theme.textSoft; font.pixelSize: Theme.fontSection }
+                Label {
+                    Layout.fillWidth: true; textFormat: Text.PlainText; color: Theme.text
+                    font.pixelSize: Theme.fontBody; elide: Text.ElideLeft
+                    text: window.documents.displayPath(newProjectDialog.templateSource)
+                }
+            }
             Label { Layout.fillWidth: true; visible: text.length > 0; text: [window.documents.error || window.exchange.error, window.documents.templateErrorDetail].filter(value => value.length).join("\n"); textFormat: Text.PlainText; color: Theme.danger; wrapMode: Text.WordWrap }
             RowLayout {
                 Layout.fillWidth: true
-                ShapeButton { text: qsTr("Cancel"); enabled: !window.documents.importingTemplate; onClicked: newProjectDialog.close() }
+                ShapeButton { quiet: true; text: qsTr("Cancel"); enabled: !window.documents.importingTemplate; onClicked: newProjectDialog.close() }
                 Item { Layout.fillWidth: true }
                 ShapeButton { objectName: "deckCreateProject"; text: qsTr("Create project"); primary: true; busy: window.documents.importingTemplate; enabled: !window.documents.importingTemplate && newName.text.trim().length > 0 && newProjectDialog.folder.toString().length > 0
                     onClicked: {
@@ -430,7 +555,7 @@ ApplicationWindow {
                 window.templateExportStatus = qsTr("Exported template sources to %1").arg(decodeURIComponent(selectedFile.toString()))
         }
     }
-    FolderDialog { id: newFolder; title: qsTr("Choose a folder for the project"); onAccepted: newProjectDialog.folder = selectedFolder }
+    FolderDialog { id: newFolder; title: qsTr("Choose a folder for the project"); currentFolder: newProjectDialog.folder; onAccepted: newProjectDialog.folder = selectedFolder }
     FolderDialog { id: openFolder; title: qsTr("Open a Deck project folder"); onAccepted: { if (cards.flush() && window.documents.openProject(selectedFolder)) { cards.openWorkspace(""); projectsDialog.close() } } }
     ShapeDialog {
         id: projectsDialog
@@ -459,47 +584,161 @@ ApplicationWindow {
     ShapeDialog {
         id: settingsDialog
         objectName: "deckSettingsDialog"
-        parent: Overlay.overlay; anchors.centerIn: parent; width: Math.min(650, parent.width - 40); height: Math.min(740, parent.height - 40)
-        modal: true; title: qsTr("Deck settings")
+        parent: Overlay.overlay; anchors.centerIn: parent
+        width: Math.min(620, parent.width - 40)
+        height: Math.min(implicitHeight, parent.height - 40)
+        spacing: Theme.spaceMd
+        modal: true; title: qsTr("Deck preferences")
+
+        component SettingsAction: ShapeButton {
+            compact: true
+            Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
+        }
+        component SectionDivider: Rectangle {
+            Layout.columnSpan: 3
+            Layout.fillWidth: true
+            Layout.topMargin: Theme.spaceXs
+            implicitHeight: 1
+            color: Theme.border
+        }
+        component SectionHeading: Label {
+            Layout.columnSpan: 3
+            Layout.fillWidth: true
+            color: Theme.textSoft
+            font.pixelSize: Theme.fontSection
+            font.weight: Font.DemiBold
+        }
+        component SettingsNote: Label {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            color: Theme.muted
+            font.pixelSize: Theme.fontSection
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+        }
+
         contentItem: ScrollView {
-            id: settingsScroll; contentWidth: availableWidth; clip: true
-            ColumnLayout {
-            width: settingsScroll.availableWidth; spacing: 12
-            Label { text: qsTr("Language"); color: Theme.text }
-            ShapeComboBox { objectName: "deckLanguage"; Layout.fillWidth: true; model: [qsTr("Follow system"), "English", "简体中文"]; selectedIndex: window.preferences.languageMode === "zh_CN" ? 2 : window.preferences.languageMode === "en" ? 1 : 0; onActivated: index => window.preferences.languageMode = ["system", "en", "zh_CN"][index] }
-            Label { text: qsTr("Appearance"); color: Theme.text }
-            ShapeComboBox { objectName: "deckAppearance"; Layout.fillWidth: true; model: [qsTr("Follow system"), qsTr("Light"), qsTr("Dark")]; selectedIndex: window.preferences.appearanceMode; onActivated: index => window.preferences.appearanceMode = index }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
-            Label { text: qsTr("Card text · Infer Runtime"); color: Theme.text; font.weight: Font.DemiBold }
-            Label { Layout.fillWidth: true; text: qsTr("Generate card text with local models. Deck uses its own access; requests stay local with no cloud fallback."); color: Theme.muted; wrapMode: Text.WordWrap }
-            Label { Layout.fillWidth: true; text: window.assistant.credentialFile.length ? qsTr("Deck credential selected") : qsTr("Connect a Deck credential from Infer Runtime Apps & Access."); color: Theme.muted; wrapMode: Text.WordWrap }
-            RowLayout {
-                ShapeButton { objectName: "deckInferCredential"; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; text: qsTr("Connect access…"); enabled: !window.assistant.busy; onClicked: inferCredential.open() }
-                ShapeButton { objectName: "deckInferCheck"; text: qsTr("Check connection"); enabled: !window.assistant.busy; busy: window.assistant.busy; onClicked: window.assistant.probe() }
-            }
-            Label { Layout.fillWidth: true; text: window.assistant.error || window.assistant.status; color: window.assistant.error.length ? Theme.danger : Theme.muted; wrapMode: Text.WordWrap }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
-            Label { text: qsTr("Artwork · Codex"); color: Theme.text; font.weight: Font.DemiBold }
-            Label { Layout.fillWidth: true; text: window.codexArtwork.executable || qsTr("Codex CLI was not found."); textFormat: Text.PlainText; color: Theme.muted; wrapMode: Text.WrapAnywhere }
-            RowLayout {
-                ShapeButton { objectName: "deckChooseCodex"; text: qsTr("Choose Codex CLI…"); enabled: !window.codexArtwork.busy; onClicked: codexExecutable.open() }
-                ShapeButton { text: qsTr("Detect automatically"); enabled: !window.codexArtwork.busy; onClicked: window.codexArtwork.setExecutable("") }
-            }
-            Label { Layout.fillWidth: true; visible: text.length > 0; text: window.codexArtwork.error; textFormat: Text.PlainText; color: Theme.danger; wrapMode: Text.WordWrap }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
-            Label { Layout.fillWidth: true; text: qsTr("Choose Shape to create images. Model and generation access are configured in Shape."); color: Theme.muted; wrapMode: Text.WordWrap }
-            Label { Layout.fillWidth: true; text: window.documents.shapeExecutable || qsTr("Shape has not been selected."); color: Theme.muted; wrapMode: Text.WrapAnywhere }
-            RowLayout { ShapeButton { text: qsTr("Choose Shape…"); onClicked: shapeExecutable.open() } ShapeButton { text: qsTr("Open Shape"); onClicked: window.documents.openShape() } }
-            Label { Layout.fillWidth: true; text: window.materialEdit.shadowExecutable; color: Theme.muted; wrapMode: Text.WrapAnywhere }
-            ShapeButton { text: qsTr("Choose Shadow…"); onClicked: shadowExecutable.open() }
+            id: settingsScroll
+            implicitHeight: settingsForm.implicitHeight
+            contentWidth: availableWidth
+            contentHeight: settingsForm.implicitHeight
+            clip: true
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            GridLayout {
+                id: settingsForm
+                width: settingsScroll.availableWidth
+                columns: 3
+                rowSpacing: Theme.spaceSm
+                columnSpacing: Theme.spaceSm
+
+                RowLayout {
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true; spacing: Theme.spaceLg
+                    ColumnLayout {
+                        Layout.fillWidth: true; Layout.preferredWidth: 1; spacing: 6
+                        Label { text: qsTr("Language"); color: Theme.textSoft; font.pixelSize: Theme.fontSection }
+                        ShapeComboBox { objectName: "deckLanguage"; Layout.fillWidth: true; model: [qsTr("Follow system"), "English", "简体中文"]; selectedIndex: window.preferences.languageMode === "zh_CN" ? 2 : window.preferences.languageMode === "en" ? 1 : 0; onActivated: index => window.preferences.languageMode = ["system", "en", "zh_CN"][index] }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true; Layout.preferredWidth: 1; spacing: 6
+                        Label { text: qsTr("Appearance"); color: Theme.textSoft; font.pixelSize: Theme.fontSection }
+                        ShapeComboBox { objectName: "deckAppearance"; Layout.fillWidth: true; model: [qsTr("Follow system"), qsTr("Light"), qsTr("Dark")]; selectedIndex: window.preferences.appearanceMode; onActivated: index => window.preferences.appearanceMode = index }
+                    }
+                }
+
+                SectionDivider {}
+                SectionHeading { text: qsTr("Card text · Infer Runtime") }
+                SettingsNote {
+                    Layout.columnSpan: 3
+                    text: qsTr("Generate card text with local models. Deck uses its own access; requests stay local with no cloud fallback.")
+                }
+                SettingsNote {
+                    text: window.assistant.credentialFile.length
+                        ? qsTr("Deck credential selected") : qsTr("Connect a Deck credential from Infer Runtime Apps & Access.")
+                }
+                SettingsAction {
+                    objectName: "deckInferCredential"
+                    text: qsTr("Connect access…")
+                    enabled: !window.assistant.busy
+                    onClicked: inferCredential.open()
+                }
+                SettingsAction {
+                    objectName: "deckInferCheck"
+                    text: qsTr("Check connection")
+                    enabled: !window.assistant.busy; busy: window.assistant.busy
+                    onClicked: window.assistant.probe()
+                }
+                SettingsNote {
+                    Layout.columnSpan: 3
+                    visible: window.assistant.busy || window.assistant.connected || window.assistant.error.length > 0
+                    text: window.assistant.error || window.assistant.status
+                    color: window.assistant.error.length ? Theme.danger : Theme.muted
+                }
+
+                SectionDivider {}
+                SectionHeading { text: qsTr("Artwork · Codex") }
+                SettingsNote {
+                    text: window.codexArtwork.executable || qsTr("Codex CLI was not found.")
+                    wrapMode: Text.WrapAnywhere
+                }
+                SettingsAction {
+                    objectName: "deckChooseCodex"
+                    text: qsTr("Choose Codex CLI…"); enabled: !window.codexArtwork.busy
+                    onClicked: codexExecutable.open()
+                }
+                SettingsAction {
+                    objectName: "deckDetectCodex"
+                    text: qsTr("Detect automatically"); enabled: !window.codexArtwork.busy
+                    onClicked: window.codexArtwork.setExecutable("")
+                }
+                SettingsNote {
+                    Layout.columnSpan: 3
+                    visible: text.length > 0; text: window.codexArtwork.error; color: Theme.danger
+                }
+
+                SectionDivider {}
+                SectionHeading { text: qsTr("Companion apps") }
+                SettingsNote {
+                    Layout.columnSpan: 3
+                    text: qsTr("Choose Shape to create images. Model and generation access are configured in Shape.")
+                }
+                SettingsNote {
+                    text: window.documents.shapeExecutable || qsTr("Shape has not been selected.")
+                    wrapMode: Text.NoWrap; elide: Text.ElideLeft
+                }
+                SettingsAction {
+                    objectName: "deckChooseShape"
+                    text: qsTr("Choose Shape…"); onClicked: shapeExecutable.open()
+                }
+                SettingsAction {
+                    objectName: "deckOpenShape"
+                    text: qsTr("Open Shape")
+                    enabled: window.documents.shapeExecutable.length > 0
+                    onClicked: window.documents.openShape()
+                }
+                SettingsNote {
+                    text: window.materialEdit.shadowExecutable || qsTr("Shadow has not been selected.")
+                    wrapMode: Text.NoWrap; elide: Text.ElideLeft
+                }
+                SettingsAction {
+                    objectName: "deckChooseShadow"
+                    text: qsTr("Choose Shadow…"); onClicked: shadowExecutable.open()
+                }
             }
         }
         footer: Item {
-            implicitHeight: 52
-            ShapeButton {
+            implicitHeight: 48
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left; anchors.leftMargin: settingsDialog.leftPadding
+                anchors.right: parent.right; anchors.rightMargin: settingsDialog.rightPadding
+                height: 1; color: Theme.border
+            }
+            SettingsAction {
                 objectName: "deckSettingsDone"
-                anchors.right: parent.right; anchors.rightMargin: 20; anchors.verticalCenter: parent.verticalCenter
-                quiet: true; text: qsTr("Done"); onClicked: settingsDialog.close()
+                anchors.right: parent.right; anchors.rightMargin: settingsDialog.rightPadding
+                anchors.verticalCenter: parent.verticalCenter
+                primary: true; text: qsTr("Done"); onClicked: settingsDialog.close()
             }
         }
     }

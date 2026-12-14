@@ -91,6 +91,11 @@ pub enum CardKitAction {
         #[serde(default)]
         card_id: Option<String>,
     },
+    PreviewDraftCard {
+        artifact_id: ArtifactId,
+        draft_digest: String,
+        card_id: String,
+    },
     PreviewThumbnails {
         artifact_id: ArtifactId,
         draft_digest: String,
@@ -152,6 +157,12 @@ struct Material {
     image_dimensions: Option<(u32, u32)>,
 }
 
+#[derive(Clone, Copy)]
+enum ArtworkBytes {
+    All,
+    Selected(Option<WorkingInput>),
+}
+
 impl ShapeProject {
     /// Bounded JSON channel for the real CLI and desktop consumers.
     /// # Errors
@@ -195,9 +206,12 @@ impl ShapeProject {
                 card_id,
             } => {
                 let draft = self.checked_card_kit_draft(artifact_id, &draft_digest)?;
-                let candidate = self.propose_card_kit(artifact_id, &draft_digest)?;
+                let mut materials = self.card_kit_materials(&draft.composition, true)?;
+                let candidate = self.propose_reviewed_card_kit(&draft, &materials)?;
+                let visible = visible_fronts(&draft.composition).inputs();
+                materials.retain(|material| visible.contains(&material.source));
                 Ok(
-                    json!({"draft":draft,"review_digest":candidate.review_digest(),"preview":self.preview_card_kit_with_back(&draft.composition, card_id.as_deref())?}),
+                    json!({"draft":draft,"review_digest":candidate.review_digest(),"preview":self.preview_card_kit_with_back(&draft.composition, card_id.as_deref(), &materials)?}),
                 )
             }
             CardKitAction::PreviewThumbnails {
@@ -207,6 +221,15 @@ impl ShapeProject {
             } => {
                 let draft = self.checked_card_kit_draft(artifact_id, &draft_digest)?;
                 self.preview_card_kit_thumbnails(&draft.composition, &card_ids)
+            }
+            CardKitAction::PreviewDraftCard {
+                artifact_id,
+                draft_digest,
+                card_id,
+            } => {
+                let draft = self.checked_card_kit_draft(artifact_id, &draft_digest)?;
+                let preview = self.browse_card_kit(&draft.composition, Some(&card_id))?;
+                Ok(json!({"preview":preview}))
             }
             CardKitAction::Accept {
                 artifact_id,
@@ -226,8 +249,9 @@ impl ShapeProject {
             }
             CardKitAction::Read { source, card_id } => {
                 let composition = self.read_card_kit(source)?;
+                let preview = self.browse_card_kit(&composition, card_id.as_deref())?;
                 Ok(
-                    json!({"source":source,"preview":self.preview_card_kit_with_back(&composition, card_id.as_deref())?,"print_defaults":print::default_options(&composition),"composition":composition}),
+                    json!({"source":source,"preview":preview,"print_defaults":print::default_options(&composition),"composition":composition}),
                 )
             }
             CardKitAction::Export {
@@ -252,12 +276,22 @@ impl ShapeProject {
     ) -> Result<CardKitCandidate, CardKitError> {
         let draft = self.checked_card_kit_draft(artifact_id, draft_digest)?;
         let materials = self.card_kit_materials(&draft.composition, true)?;
+        self.propose_reviewed_card_kit(&draft, &materials)
+    }
+
+    fn propose_reviewed_card_kit(
+        &self,
+        draft: &CardKitDraft,
+        materials: &[Material],
+    ) -> Result<CardKitCandidate, CardKitError> {
+        let artifact_id = draft.artifact_id;
+        let draft_digest = &draft.draft_digest;
         let graph = self
             .store
             .artifact_working_graph(artifact_id)
             .map_err(CoreError::from)?
             .ok_or_else(|| invalid("card kit draft is missing"))?;
-        if ContentDigest::from_bytes(&serde_json::to_vec(&graph)?).to_string() != draft_digest {
+        if ContentDigest::from_bytes(&serde_json::to_vec(&graph)?).to_string() != *draft_digest {
             return Err(invalid(
                 "card kit draft changed; review the current saved draft",
             ));
@@ -278,7 +312,7 @@ impl ShapeProject {
             vec![],
         )
         .map_err(CoreError::from)?;
-        let document = CardKitDocument::new(draft.composition);
+        let document = CardKitDocument::new(draft.composition.clone());
         let execution = ExecutionRequest::new(
             transformation.id,
             CapabilityId::new("card_kit.compose").map_err(CoreError::from)?,
@@ -373,6 +407,15 @@ impl ShapeProject {
         request: &CardKitRequest,
         require_current: bool,
     ) -> Result<Vec<Material>, CardKitError> {
+        self.card_kit_materials_with_artwork(request, require_current, ArtworkBytes::All)
+    }
+
+    fn card_kit_materials_with_artwork(
+        &self,
+        request: &CardKitRequest,
+        require_current: bool,
+        artwork: ArtworkBytes,
+    ) -> Result<Vec<Material>, CardKitError> {
         request.validate().map_err(invalid)?;
         let mut materials = Vec::new();
         let mut remaining = 128 * 1024 * 1024_u64;
@@ -428,9 +471,8 @@ impl ShapeProject {
             remaining = remaining
                 .checked_sub(revision.content.byte_length)
                 .ok_or_else(|| invalid("card kit materials exceed 128 MiB"))?;
-            let content = self.read_revision_content(source.revision_id)?;
             let image_dimensions = if kind == ArtifactKind::ImageRaster {
-                match &content.revision.content_contract {
+                match &revision.content_contract {
                     Some(ArtifactContentContract::ImageRaster(raster))
                         if raster.width > 0 && raster.height > 0 =>
                     {
@@ -445,8 +487,19 @@ impl ShapeProject {
             } else {
                 None
             };
+            let bytes = match artwork {
+                ArtworkBytes::Selected(selected)
+                    if kind == ArtifactKind::ImageRaster && selected != Some(source) =>
+                {
+                    Vec::new()
+                }
+                _ => self
+                    .store
+                    .read_content(&revision.content)
+                    .map_err(CoreError::from)?,
+            };
             if kind == ArtifactKind::TextDocument {
-                let text = std::str::from_utf8(&content.bytes)
+                let text = std::str::from_utf8(&bytes)
                     .map_err(|_| invalid("card rules material must be UTF-8"))?;
                 if text
                     .chars()
@@ -460,8 +513,8 @@ impl ShapeProject {
             materials.push(Material {
                 source,
                 kind,
-                content: content.revision.content,
-                bytes: content.bytes,
+                content: revision.content,
+                bytes,
                 image_dimensions,
             });
         }
@@ -474,18 +527,22 @@ impl ShapeProject {
         request: &CardKitRequest,
     ) -> Result<Vec<Material>, CardKitError> {
         request.validate().map_err(invalid)?;
-        let mut visible = request.clone();
-        visible.back = None;
-        for (original, card) in request.cards.iter().zip(&mut visible.cards) {
-            if !layout::shows_artwork(request, original) {
-                card.artwork = None;
-            }
-            if !layout::shows_rules_material(request, original) {
-                card.text_material = None;
-            }
-        }
-        self.card_kit_materials(&visible, false)
+        self.card_kit_materials(&visible_fronts(request), false)
     }
+}
+
+fn visible_fronts(request: &CardKitRequest) -> CardKitRequest {
+    let mut visible = request.clone();
+    visible.back = None;
+    for (original, card) in request.cards.iter().zip(&mut visible.cards) {
+        if !layout::shows_artwork(request, original) {
+            card.artwork = None;
+        }
+        if !layout::shows_rules_material(request, original) {
+            card.text_material = None;
+        }
+    }
+    visible
 }
 
 #[derive(Debug)]

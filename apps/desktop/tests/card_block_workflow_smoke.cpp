@@ -405,6 +405,10 @@ QJsonObject card_block_workflow_smoke::verify(
     );
     evaluate(*workspace, "selectedCardId = 'a'; synchronize(); acceptAndPrint()");
     evaluate(*dialog, "sideMode = 1; flipEdge = 0; gridColumns = 2; gridRows = 2; refresh()");
+    QElapsedTimer preparation;
+    preparation.start();
+    while (printing.preparing() && preparation.elapsed() < 6000)
+        settle();
     require(
         printing.ready() && printing.plan().value("page_count").toInt() == 2,
         "block faces use the existing duplex planner"

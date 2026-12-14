@@ -2,6 +2,7 @@
 #include "deck_cli_client.hpp"
 #include "desktop_backend.hpp"
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QDesktopServices>
 #include <QDir>
@@ -14,6 +15,28 @@
 #include <stdexcept>
 
 namespace {
+QString layoutKey(const QString& identity) {
+    return QStringLiteral("printing/layouts/")
+           + QString::fromLatin1(
+               QCryptographicHash::hash(identity.toUtf8(), QCryptographicHash::Sha256).toHex()
+           );
+}
+QString renderPrintPage(const card_print::Document& document, int index) {
+    const auto image = card_print::preview(document, index);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    if (!image.save(&buffer, "PNG"))
+        throw std::runtime_error("preview encoding failed");
+    return "data:image/png;base64," + QString::fromLatin1(bytes.toBase64());
+}
+void writePrintRequest(QTemporaryFile& input, const QJsonObject& request) {
+    if (!input.open())
+        throw std::runtime_error("print request unavailable");
+    const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    if (input.write(bytes) != bytes.size() || !input.flush())
+        throw std::runtime_error("print request write failed");
+}
 QString outputFolder(const QString& path, const QString& project) {
     const QFileInfo info(path);
     if (!info.isAbsolute() || !info.isDir() || !info.isReadable() || !info.isWritable())
@@ -56,12 +79,22 @@ QString pdfBaseName(QString name) {
 CardPrintController::CardPrintController(
     DesktopBackend& backend,
     const DeckCliClient& cli,
+    const QString& settingsFile,
     QObject* parent
 )
-    : QObject(parent), backend_(backend), cli_(cli) {
+    : QObject(parent), backend_(backend), cli_(cli), settings_(settingsFile, QSettings::IniFormat) {
     connect(&backend_, &DesktopBackend::projectChanged, this, [this] {
         if (project_id_ != backend_.projectId() || project_path_ != backend_.bundlePath())
             clear();
+    });
+    connect(&plan_watcher_, &QFutureWatcher<PreparedSheet>::finished, this, [this] {
+        const auto result = plan_watcher_.future().takeResult();
+        const bool current = active_plan_version_ == version_ && preparing_;
+        active_plan_version_ = -1;
+        // Discard resource-heavy results for a layout the user already changed or closed.
+        if (current)
+            emit preparationFinished(installPreparedSheet(result));
+        startPreparation();
     });
     connect(&watcher_, &QFutureWatcher<QString>::finished, this, [this] {
         const auto result = watcher_.result();
@@ -91,6 +124,7 @@ CardPrintController::CardPrintController(
     });
 }
 CardPrintController::~CardPrintController() {
+    plan_watcher_.waitForFinished();
     watcher_.waitForFinished();
 }
 QString CardPrintController::status() const {
@@ -102,6 +136,8 @@ QString CardPrintController::status() const {
 }
 void CardPrintController::clear() {
     ++version_;
+    preparing_ = false;
+    queued_plan_.reset();
     document_.reset();
     preview_cache_.clear();
     preview_.clear();
@@ -116,6 +152,23 @@ void CardPrintController::clear() {
     emit previewChanged();
     emit statusChanged();
 }
+void CardPrintController::closePreview() {
+    if (!running_)
+        clear();
+}
+void CardPrintController::invalidatePreparation() {
+    if (running_)
+        return;
+    ++version_;
+    preparing_ = true;
+    queued_plan_.reset();
+    error_.clear();
+    problem_card_id_.clear();
+    exported_pages_ = 0;
+    exported_pdf_.clear();
+    emit statusChanged();
+    emit documentChanged();
+}
 bool CardPrintController::fail(const char* message, const QString& detail) {
     qWarning().noquote() << "card print:" << detail;
     error_ = QString::fromUtf8(message);
@@ -123,6 +176,51 @@ bool CardPrintController::fail(const char* message, const QString& detail) {
     exported_pdf_.clear();
     emit statusChanged();
     return false;
+}
+QVariantMap CardPrintController::savedLayout(const QString& identity) const {
+    return identity.isEmpty() ? QVariantMap{} : settings_.value(layoutKey(identity)).toMap();
+}
+void CardPrintController::saveLayout(const QString& identity, const QVariantMap& layout) {
+    if (identity.isEmpty() || layout.isEmpty())
+        return;
+    const auto key = layoutKey(identity);
+    if (settings_.value(key).toMap() == layout)
+        return;
+    settings_.setValue(key, layout);
+    settings_.sync();
+}
+bool CardPrintController::preflightDraft(
+    const QVariantMap& draft,
+    const QVariantMap& options,
+    const QVariantMap& imposition
+) {
+    if (running_)
+        return false;
+    clear();
+    project_id_ = backend_.projectId();
+    project_path_ = backend_.bundlePath();
+    const auto artifact = draft.value("artifact_id").toString();
+    const auto digest = draft.value("draft_digest").toString();
+    try {
+        if (project_id_.isEmpty() || artifact.isEmpty() || digest.isEmpty())
+            throw std::runtime_error("saved draft required");
+        QTemporaryFile input;
+        writePrintRequest(
+            input,
+            {{"action", "print_preflight"},
+             {"artifact_id", artifact},
+             {"draft_digest", digest},
+             {"options", QJsonObject::fromVariantMap(options)},
+             {"imposition", QJsonObject::fromVariantMap(imposition)}}
+        );
+        const auto check =
+            cli_.run({"card-kit", project_path_, input.fileName()})["print_preflight"].toObject();
+        if (check["artifact_id"] != artifact || check["draft_digest"] != digest)
+            throw std::runtime_error("print draft mismatch");
+        return true;
+    } catch (const std::exception& e) {
+        return reportPreparationError(QString::fromUtf8(e.what()));
+    }
 }
 bool CardPrintController::prepare(
     const QVariantMap& source,
@@ -132,203 +230,226 @@ bool CardPrintController::prepare(
 ) {
     if (running_)
         return false;
+    const auto request = planRequest(source, options, imposition, keepPreviewPage);
+    invalidatePreparation();
+    project_id_ = backend_.projectId();
+    project_path_ = request.project_path;
+    return installPreparedSheet(prepareSheet(cli_, request));
+}
+bool CardPrintController::prepareAsync(
+    const QVariantMap& source,
+    const QVariantMap& options,
+    const QVariantMap& imposition,
+    bool keepPreviewPage
+) {
+    if (running_)
+        return false;
+    auto request = planRequest(source, options, imposition, keepPreviewPage);
+    invalidatePreparation();
+    project_id_ = backend_.projectId();
+    project_path_ = request.project_path;
+    queued_plan_ = std::move(request);
+    startPreparation();
+    return true;
+}
+CardPrintController::PlanRequest CardPrintController::planRequest(
+    const QVariantMap& source,
+    const QVariantMap& options,
+    const QVariantMap& imposition,
+    bool keepPreviewPage
+) const {
     const auto sourcePin = QJsonObject::fromVariantMap(source);
     const bool sameSource =
         keepPreviewPage && document_ && document_->summary["source"] == sourcePin
         && project_id_ == backend_.projectId() && project_path_ == backend_.bundlePath();
-    const auto previousSheet = sameSource ? sheetIndex() : -1;
-    const auto previousSide = sameSource ? pageSide() : QString{};
-    clear();
-    project_id_ = backend_.projectId();
-    project_path_ = backend_.bundlePath();
+    QJsonObject request{
+        {"action", "print_plan"},
+        {"source", sourcePin},
+        {"options", QJsonObject::fromVariantMap(options)}
+    };
+    if (!imposition.isEmpty())
+        request["imposition"] = QJsonObject::fromVariantMap(imposition);
+    return {
+        backend_.bundlePath(),
+        std::move(request),
+        sameSource ? sheetIndex() : -1,
+        sameSource ? pageSide() : QString{}
+    };
+}
+CardPrintController::PreparedSheet
+CardPrintController::prepareSheet(const DeckCliClient& cli, const PlanRequest& request) {
+    PreparedSheet result;
     try {
-        if (project_id_.isEmpty() || sourcePin["artifact_id"].toString().isEmpty()
+        const auto sourcePin = request.json["source"].toObject();
+        if (request.project_path.isEmpty() || sourcePin["artifact_id"].toString().isEmpty()
             || sourcePin["revision_id"].toString().isEmpty())
             throw std::runtime_error("accepted kit required");
-        QJsonObject request{
-            {"action", "print_plan"},
-            {"source", sourcePin},
-            {"options", QJsonObject::fromVariantMap(options)}
-        };
-        if (!imposition.isEmpty())
-            request["imposition"] = QJsonObject::fromVariantMap(imposition);
         QTemporaryFile input;
-        if (!input.open())
-            throw std::runtime_error("print request unavailable");
-        const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
-        if (input.write(bytes) != bytes.size() || !input.flush())
-            throw std::runtime_error("print request write failed");
-        const auto plan = cli_.printPlan(project_path_, input.fileName());
-        if (plan["source"].toObject() != sourcePin)
-            throw std::runtime_error("print source mismatch");
-        document_ = card_print::prepare(plan);
-        int initialPage = 0;
-        if (previousSheet >= 0) {
-            const auto& pages = document_->pages;
-            const auto targetSheet = qMin(previousSheet, pages.constLast().sheet_index);
+        writePrintRequest(input, request.json);
+        {
+            const auto plan = cli.printPlan(request.project_path, input.fileName());
+            if (plan["source"].toObject() != sourcePin)
+                throw std::runtime_error("print source mismatch");
+            result.document = card_print::prepare(plan);
+        }
+        if (request.previous_sheet >= 0) {
+            const auto& pages = result.document->pages;
+            const auto targetSheet = qMin(request.previous_sheet, pages.constLast().sheet_index);
             for (int index = 0; index < pages.size(); ++index) {
                 const auto& page = pages[index];
                 if (page.sheet_index == targetSheet) {
-                    initialPage = index;
-                    if (page.side == previousSide)
+                    result.page = index;
+                    if (page.side == request.previous_side)
                         break;
                 }
             }
         }
-        if (!showPage(initialPage)) {
-            document_.reset();
-            emit documentChanged();
-            return false;
-        }
-        emit documentChanged();
-        return true;
+        result.preview = renderPrintPage(*result.document, result.page);
     } catch (const std::exception& e) {
-        document_.reset();
-        emit documentChanged();
-        const QString detail = QString::fromUtf8(e.what());
-        const auto problem =
-            QRegularExpression("card_print.text_overflow: card ([^ ]+)").match(detail);
-        if (problem.hasMatch())
-            problem_card_id_ = problem.captured(1);
-        if (detail.contains("deck.print.grid") || detail.contains("deck.print.card"))
-            return fail(
-                QT_TR_NOOP("Choose valid rows, columns and a card from this accepted version."),
-                detail
-            );
-        if (detail.contains("card_print.back_required"))
-            return fail(
-                QT_TR_NOOP(
-                    "Add a card back in Whole set settings, then accept this version before "
-                    "printing backs."
-                ),
-                detail
-            );
-        if (detail.contains("card_print.back_incomplete"))
-            return fail(
-                QT_TR_NOOP(
-                    "The card back is incomplete. Choose an accepted image or a solid color in "
-                    "Whole set settings, then accept this version."
-                ),
-                detail
-            );
-        if (detail.contains("card_print.back_offset"))
-            return fail(
-                QT_TR_NOOP(
-                    "Keep each back offset between -10 and 10 mm, with the cards and cut lines "
-                    "on the paper. Reduce the offsets or use smaller cards."
-                ),
-                detail
-            );
-        if (detail.contains("card_render.cover_limit:"))
-            return fail(
-                QT_TR_NOOP(
-                    "An image is too narrow or wide for edge cropping. Go back to cards and "
-                    "choose Show the complete image, or use artwork with more suitable proportions."
-                ),
-                detail
-            );
-        if (detail.contains("card_print.cut_clearance"))
-            return fail(
-                QT_TR_NOOP("The card gap must be at least as wide as the cut line."),
-                detail
-            );
-        if (detail.contains("card_print.crop_clearance"))
-            return fail(
-                QT_TR_NOOP(
-                    "The crop marks need more room. Increase the card spacing or shorten the "
-                    "marks, and keep the mark offset at least half the line width."
-                ),
-                detail
-            );
-        if (detail.contains("card_print.paper_fit"))
-            return fail(
-                QT_TR_NOOP(
-                    "The cards and crop marks do not fit on this paper. Use smaller cards or "
-                    "margins, or shorter crop marks."
-                ),
-                detail
-            );
-        if (detail.contains("card_print.artwork_bytes")
-            || detail.contains("card_print.artwork_pixels"))
-            return fail(
-                QT_TR_NOOP(
-                    "This artwork is too large for a print job. Use smaller accepted images or "
-                    "fewer card designs."
-                ),
-                detail
-            );
-        if (detail.contains("card_print.quantity_limit")
-            || detail.contains("card_print.page_limit"))
-            return fail(
-                QT_TR_NOOP(
-                    "This print job has too many copies or pages. Reduce the quantities or split "
-                    "the cards into smaller sets."
-                ),
-                detail
-            );
-        if (detail.contains("card_print.slot_limit"))
-            return fail(
-                QT_TR_NOOP(
-                    "Too many cards fit on one sheet. Use a larger card size or more spacing."
-                ),
-                detail
-            );
-        if (detail.contains("card_print.incomplete"))
-            return fail(
-                QT_TR_NOOP(
-                    "Some cards still need content for their chosen layout. Check the unfinished "
-                    "cards and accept the version before printing."
-                ),
-                detail
-            );
-        if (detail.contains("card_print.text_overflow"))
-            return fail(
-                QT_TR_NOOP(
-                    "The text does not fit at a readable print size. Shorten it or use larger "
-                    "cards, then check the layout again."
-                ),
-                detail
-            );
-        if (detail.contains("card_print.option_range"))
-            return fail(
-                QT_TR_NOOP(
-                    "One of the print measurements is outside its allowed range. Check the paper "
-                    "and crop-mark settings."
-                ),
-                detail
-            );
+        result.document.reset();
+        result.error = QString::fromUtf8(e.what());
+    }
+    return result;
+}
+void CardPrintController::startPreparation() {
+    if (active_plan_version_ >= 0 || !queued_plan_)
+        return;
+    active_plan_version_ = version_;
+    plan_watcher_.setFuture(QtConcurrent::run(prepareSheet, cli_, std::move(*queued_plan_)));
+    queued_plan_.reset();
+}
+bool CardPrintController::installPreparedSheet(const PreparedSheet& result) {
+    preparing_ = false;
+    document_ = result.document;
+    preview_cache_.clear();
+    setPreview(result.page, result.preview);
+    emit documentChanged();
+    if (!result.error.isEmpty())
+        return reportPreparationError(result.error);
+    return bool(document_);
+}
+bool CardPrintController::reportPreparationError(const QString& detail) {
+    const auto problem = QRegularExpression("card_print.text_overflow: card ([^ ]+)").match(detail);
+    if (problem.hasMatch())
+        problem_card_id_ = problem.captured(1);
+    if (detail.contains("deck.print.grid") || detail.contains("deck.print.card"))
+        return fail(QT_TR_NOOP("Choose valid rows, columns and a card from this set."), detail);
+    if (detail.contains("card_print.back_required"))
         return fail(
             QT_TR_NOOP(
-                "Could not prepare this print layout. Reopen the accepted card version and check "
-                "its saved artwork, then try again."
+                "Add a card back in Whole set settings, then accept this version before "
+                "printing backs."
             ),
             detail
         );
-    }
+    if (detail.contains("card_print.back_incomplete"))
+        return fail(
+            QT_TR_NOOP(
+                "The card back is incomplete. Choose an accepted image or a solid color in "
+                "Whole set settings, then accept this version."
+            ),
+            detail
+        );
+    if (detail.contains("card_print.back_offset"))
+        return fail(
+            QT_TR_NOOP(
+                "Keep each back offset between -10 and 10 mm, with the cards and cut lines "
+                "on the paper. Reduce the offsets or use smaller cards."
+            ),
+            detail
+        );
+    if (detail.contains("card_render.cover_limit:"))
+        return fail(
+            QT_TR_NOOP(
+                "An image is too narrow or wide for edge cropping. Go back to cards and "
+                "choose Show the complete image, or use artwork with more suitable proportions."
+            ),
+            detail
+        );
+    if (detail.contains("card_print.cut_clearance"))
+        return fail(QT_TR_NOOP("The card gap must be at least as wide as the cut line."), detail);
+    if (detail.contains("card_print.crop_clearance"))
+        return fail(
+            QT_TR_NOOP(
+                "The crop marks need more room. Increase the card spacing or shorten the "
+                "marks, and keep the mark offset at least half the line width."
+            ),
+            detail
+        );
+    if (detail.contains("card_print.paper_fit"))
+        return fail(
+            QT_TR_NOOP(
+                "The cards and crop marks do not fit on this paper. Use smaller cards or "
+                "margins, or shorter crop marks."
+            ),
+            detail
+        );
+    if (detail.contains("card_print.artwork_bytes") || detail.contains("card_print.artwork_pixels"))
+        return fail(
+            QT_TR_NOOP(
+                "The selected artwork exceeds the print limit. Choose Repeat one card or "
+                "use smaller images."
+            ),
+            detail
+        );
+    if (detail.contains("card_print.quantity_limit") || detail.contains("card_print.page_limit"))
+        return fail(
+            QT_TR_NOOP(
+                "This print job has too many copies or pages. Reduce the quantities or split "
+                "the cards into smaller sets."
+            ),
+            detail
+        );
+    if (detail.contains("card_print.slot_limit"))
+        return fail(
+            QT_TR_NOOP("Too many cards fit on one sheet. Use a larger card size or more spacing."),
+            detail
+        );
+    if (detail.contains("card_print.incomplete"))
+        return fail(
+            QT_TR_NOOP(
+                "Some cards still need content for their chosen layout. Check the unfinished "
+                "cards and accept the version before printing."
+            ),
+            detail
+        );
+    if (detail.contains("card_print.text_overflow"))
+        return fail(
+            QT_TR_NOOP(
+                "The text does not fit at a readable print size. Shorten it or use larger "
+                "cards, then check the layout again."
+            ),
+            detail
+        );
+    if (detail.contains("card_print.option_range"))
+        return fail(
+            QT_TR_NOOP(
+                "One of the print measurements is outside its allowed range. Check the paper "
+                "and crop-mark settings."
+            ),
+            detail
+        );
+    return fail(
+        QT_TR_NOOP(
+            "Could not prepare this print layout. Reopen the accepted card version and check "
+            "its saved artwork, then try again."
+        ),
+        detail
+    );
 }
 bool CardPrintController::showPage(int index) {
-    if (!document_ || index < 0 || index >= document_->pages.size())
+    if (!ready() || index < 0 || index >= document_->pages.size())
         return false;
     if (index == page_index_ && !preview_.isEmpty())
         return true;
     try {
         if (const auto* cached = preview_cache_.object(index)) {
             preview_ = *cached;
+            page_index_ = index;
+            emit previewChanged();
         } else {
-            const auto image = card_print::preview(*document_, index);
-            QByteArray bytes;
-            QBuffer buffer(&bytes);
-            buffer.open(QIODevice::WriteOnly);
-            if (!image.save(&buffer, "PNG"))
-                throw std::runtime_error("preview encoding failed");
-            preview_ = "data:image/png;base64," + QString::fromLatin1(bytes.toBase64());
-            const auto cost = preview_.size() * qsizetype(sizeof(QChar));
-            // Oversize pages remain displayable but do not evict the bounded working set.
-            if (cost <= preview_cache_.maxCost())
-                preview_cache_.insert(index, new QString(preview_), cost);
+            setPreview(index, renderPrintPage(*document_, index));
         }
-        page_index_ = index;
-        emit previewChanged();
         return true;
     } catch (const std::exception& e) {
         preview_.clear();
@@ -338,6 +459,14 @@ bool CardPrintController::showPage(int index) {
             QString::fromUtf8(e.what())
         );
     }
+}
+void CardPrintController::setPreview(int index, const QString& source) {
+    preview_ = source;
+    page_index_ = index;
+    const auto cost = source.size() * qsizetype(sizeof(QChar));
+    if (cost > 0 && cost <= preview_cache_.maxCost())
+        preview_cache_.insert(index, new QString(source), cost);
+    emit previewChanged();
 }
 QUrl CardPrintController::suggestedPdfDestination(const QUrl& folder) const {
     auto directory = folder.isLocalFile()
@@ -360,7 +489,7 @@ QUrl CardPrintController::suggestedPdfDestination(const QUrl& folder) const {
 bool CardPrintController::exportPdf(const QUrl& destination, int expectedVersion) {
     if (running_)
         return false;
-    if (!document_ || expectedVersion != version_ || !destination.isLocalFile()
+    if (!ready() || expectedVersion != version_ || !destination.isLocalFile()
         || project_id_ != backend_.projectId() || project_path_ != backend_.bundlePath())
         return fail(
             QT_TR_NOOP("The print layout changed. Choose the PDF destination again."),

@@ -63,8 +63,9 @@ impl ShapeProject {
         &self,
         request: &CardKitRequest,
         card_id: Option<&str>,
+        front_materials: &[super::Material],
     ) -> Result<Value, CardKitError> {
-        let mut result = self.preview_card_kit(request, card_id)?;
+        let mut result = self.preview_card_kit_from_materials(request, card_id, front_materials)?;
         if request.back.is_some() {
             let back = composition(request)?;
             let materials = self.card_kit_materials(&back, false)?;

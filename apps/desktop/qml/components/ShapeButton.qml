@@ -11,21 +11,28 @@ Button {
     property bool quiet: false
     property bool busy: false
     property url iconSource
+    property url trailingIconSource
     property int iconSize: Theme.compactIconSize
+    property real iconRotation: 0
     property bool expanded: false
+    property bool compact: false
+    property bool alignContentLeft: false
 
     // Action buttons use their content width; grouped navigation opts into equal widths.
     Layout.fillWidth: expanded
     Layout.maximumWidth: expanded ? 65535 : implicitWidth
     Layout.alignment: Qt.AlignLeft
 
-    implicitHeight: Theme.controlHeight
-    implicitWidth: Math.max(text.length > 0 ? 70 : implicitHeight,
-                            buttonContent.implicitWidth + 24)
-    leftPadding: 12
-    rightPadding: 12
+    implicitHeight: compact ? Theme.compactControlHeight : Theme.controlHeight
+    implicitWidth: Math.max(text.length > 0 && !quiet ? 58 : implicitHeight,
+                            buttonContent.implicitWidth + leftPadding + rightPadding)
+    leftPadding: compact ? 8 : 10
+    rightPadding: leftPadding
     focusPolicy: Qt.StrongFocus
     hoverEnabled: enabled
+    ToolTip.visible: buttonLabel.truncated && (hovered || visualFocus) && !down
+    ToolTip.delay: 500
+    ToolTip.text: text
 
     background: Rectangle {
         radius: Theme.controlRadius
@@ -65,18 +72,22 @@ Button {
     contentItem: Item {
         implicitWidth: buttonContent.implicitWidth
         implicitHeight: buttonContent.implicitHeight
+        clip: true
 
-        Row {
+        RowLayout {
             id: buttonContent
             opacity: control.busy ? 0 : 1
-            anchors.centerIn: parent
-            spacing: control.iconSource.toString().length > 0 && control.text.length > 0 ? 7 : 0
+            anchors.verticalCenter: parent.verticalCenter
+            x: control.alignContentLeft ? 0 : Math.round((parent.width - width) / 2)
+            width: Math.min(parent.width, implicitWidth)
+            spacing: 6
 
             ShapeIcon {
-                anchors.verticalCenter: parent.verticalCenter
+                Layout.alignment: Qt.AlignVCenter
                 visible: control.iconSource.toString().length > 0
                 source: control.iconSource
                 size: control.iconSize
+                rotation: control.iconRotation
                 color: !control.enabled ? Theme.disabled
                                         : control.primary ? Theme.accentText
                                                           : control.selected ? Theme.accent
@@ -84,16 +95,28 @@ Button {
             }
 
             Text {
-                anchors.verticalCenter: parent.verticalCenter
+                id: buttonLabel
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 visible: control.text.length > 0
                 text: control.text
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
                 color: !control.enabled ? Theme.disabled
                                         : control.primary ? Theme.accentText
                                                           : control.selected ? Theme.accent
                                                                              : Theme.textSoft
-                font.pixelSize: Theme.fontBody
-                font.weight: control.primary || control.selected ? Font.DemiBold : Font.Normal
+                font.pixelSize: control.compact ? Theme.fontSection : Theme.fontBody
+                font.weight: control.primary || control.selected ? Font.Medium : Font.Normal
                 verticalAlignment: Text.AlignVCenter
+            }
+
+            ShapeIcon {
+                Layout.alignment: Qt.AlignVCenter
+                visible: control.trailingIconSource.toString().length > 0
+                source: control.trailingIconSource
+                size: 12
+                color: control.enabled ? Theme.muted : Theme.disabled
             }
         }
         BusyIndicator {

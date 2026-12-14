@@ -37,12 +37,12 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 1. **新建或打开 `.deck` 项目。** 首页可以从空白、图片、文字清单或 SVG 模板开始，也可以打开最近项目。草稿自动保存。
 2. **编辑“内容”和“版式”。** 左侧支持按名称和编号查找卡片，“检查卡片”会定位待处理项。中间查看卡面，右侧修改文字、图片、张数和布局。
-   可以设置整组默认版式，也可以单独调整某张卡。
-3. **点击标题栏的打印图标。** Deck 检查并采用当前版本后打开拼版预览；已采用的版本直接进入预览。
-   选择排版、导出 PDF，再按 **100%／原始尺寸**打印。
+   可以设置整组默认版式，也可以单独调整某张卡。移除卡片后，可在当前卡组撤销最近一次移除。
+3. **点击标题栏的打印图标。** Deck 先检查草稿能否按所选尺寸和份数拼版，以及立绘是否超出单次打印上限。
+   调整到预检通过后采用该版本，预览并导出 PDF，再按 **100%／原始尺寸**打印。
 
 将鼠标停在图标上可查看操作提示。打印提示会区分“采用并打印…”和“打印…”。
-版本操作与卡面文件导出位于“更多操作”菜单。支持常用的新建、打开和打印快捷键。
+用顶栏的“保存”或系统保存快捷键写入整组版本。顶栏也提供撤销和重做，卡面文件导出位于“更多操作”菜单。
 在 macOS 上，可拖动 Deck 字样或标题栏空白处移动窗口。
 
 ### 卡面设计
@@ -50,7 +50,8 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 - **SVG 模板卡组**共用一张外框。每张卡可以填写自己的名字和技能、选择配色并绑定立绘。
   在项目菜单选择“从模板创建…”，从 SVG 开始，或用同一文件夹内的 cards.json 和素材批量创建。
   可以导回可编辑的源文件夹，也可以沿用打印拼版导出 PDF。[源文件格式](docs/AI.md#svg-template-projects)
-- 支持纯文字、完整卡面图片、图文组合；游戏卡字段按需展开。
+- 支持纯文字、完整卡面图片、图文组合；游戏卡字段按需展开。卡片可按名称、编号、阶段或技能查找。
+  项目图片选择器可按名称搜索，显示当前立绘、卡组中已使用的素材及重名图片的版本尾号。
 - 提供 **12 种可视预设**，包括重点卡、学习笔记、引语、图片、照片、说明、边框卡、
   图片位于文字上方或下方、左右图文并排，以及游戏卡。
 - 卡面比例与实际打印尺寸独立设置。可调整图片填充和占比、字号、水平与垂直对齐、
@@ -74,8 +75,9 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 卡片紧贴排列，默认只留 **0.2 毫米线缝**，相邻卡片共用浅灰虚线裁切线。
 纸张边距可直接调整；“微调”可设置卡牌尺寸和线宽，线缝随线宽同步变化。
-预览和导出 PDF 使用相同排版。导出后在 PDF 阅读器中打开打印设置，按 **100%／原始尺寸**打印。
-当前会话内，各卡组会保留自己的拼版设置，返回编辑后无需重新调整。
+拼版在后台准备，等待时仍可调整设置。预览和导出 PDF 使用相同排版。
+导出后在 PDF 阅读器中打开打印设置，按 **100%／原始尺寸**打印。
+各卡组会在本机记住上次通过检查的拼版设置。首次打印时，若 SVG 外框声明了实际尺寸，Deck 会按该尺寸排版。
 导出时会建议不重名的文件名；导出成功后可点击“打开 PDF”。
 在“整套”版式设置中，可选择**统一卡背**：纯色，或项目中的已采用图片。
 采用版本后，可导出仅正面、仅背面或**双面 PDF**。双面页按“第 1 张纸正面、背面，
@@ -169,21 +171,24 @@ The pictured **FORM** set uses three AI-generated artworks imported as finished 
    a blank card, images, a text list or an SVG template. Drafts save automatically.
 2. **Edit Content and Layout.** Search by card name or number and use **Check cards** to find
    cards that need attention. The card stays in the center. The inspector holds text, images,
-   copies and layout. Set defaults for the whole set or override individual cards.
-3. **Choose the printer icon in the title bar.** Deck checks and accepts the current version,
-   then opens the sheet preview. If that version is already accepted, it opens directly.
-   Choose a layout, export the PDF, and print at **100% / actual size**.
+   copies and layout. Set defaults for the whole set or override individual cards. Undo the most
+   recent card removal from the same set.
+3. **Choose the printer icon in the title bar.** Deck checks whether the selected size, quantities
+   and artwork fit a print job before adopting the draft. Adjust the settings if needed, then
+   preview and export the PDF. Print at **100% / actual size**.
 
 Hover over an icon to see its action. The print tooltip distinguishes **Accept & print…** from
-**Print…**. Version and card-file export actions are in **More**. Standard New, Open and Print
-shortcuts are available. On macOS, drag the Deck label or empty title-bar space to move the window.
+**Print…**. Use the toolbar **Save** action or the standard save shortcut to save a version of the set.
+The toolbar also provides undo and redo. Card-file export is in **More**. On macOS, drag the Deck
+label or empty title-bar space to move the window.
 
 ### Card design
 
 - Use **Create from template…** for a card set with a shared SVG frame and per-card colors, text and
   artwork. Start from an SVG or batch-import a source folder using its cards.json. Export the
   editable sources or print the set with the existing sheet layout. [Source format](docs/AI.md#svg-template-projects)
-- Text-only cards, complete card images, and combined image/text cards; game fields are optional.
+- Text-only cards, complete card images, and combined image/text cards. Find cards by name, number,
+  stage or move. Search project images by name and see usage and version suffixes for duplicate names.
 - Twelve visual presets covering focus cards, study notes, quotes, pictures, photos, captions,
   framed cards, picture/text arrangements above, below or beside each other, and game cards.
 - Card proportions independent of the physical print size; image fit and share; text size,
@@ -208,9 +213,10 @@ of each, or repeat one selected card to fill a sheet or reach a chosen copy coun
 
 Cards sit closely together with a **0.2 mm line gap** by default and share light gray dashed cut
 guides. Adjust the paper margin directly, or use fine adjustments for card size and line width;
-the gap follows the line width. The preview and exported PDF use the same layout. Open the PDF
-in a reader and use its print settings at **100% / actual size**. Each card set
-keeps its layout choices during the current session, including after returning to editing.
+the gap follows the line width. Preview preparation runs in the background while settings remain
+editable. The preview and exported PDF use the same layout. Open the PDF
+in a reader and use its print settings at **100% / actual size**. Deck remembers the last valid
+layout for each set on this Mac. The first print layout uses the physical size declared in an SVG frame when available.
 Exports suggest an unused filename, and **Open PDF** opens the successful export in your PDF reader.
 Choose a **shared card back** in the whole-set layout settings: a solid color or an accepted image
 from the project. After accepting the version, export fronts, backs, or a **duplex PDF**. Duplex

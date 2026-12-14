@@ -57,8 +57,8 @@ ColumnLayout {
         onAccepted: if (root.editingEnabled && root.colorIdentity === root.editIdentity && root.colorConfiguration === JSON.stringify(root.configuration))
             root.setValue(root.mode === "solid" ? "color" : "background_color", "#" + String(selectedColor).slice(-6))
     }
-    Label { text: qsTr("Card back"); color: Theme.text; font.weight: Font.DemiBold }
-    Label { Layout.fillWidth: true; text: qsTr("One back design is shared by every card in this set."); color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 11 }
+    Label { objectName: "deckCardBackHeading"; text: qsTr("Card back"); color: Theme.textSoft; font.pixelSize: Theme.fontSection; font.weight: Font.DemiBold }
+    Label { Layout.fillWidth: true; text: qsTr("One back design is shared by every card in this set."); color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontSection }
     ShapeComboBox {
         objectName: "cardBackMode"; Layout.fillWidth: true; enabled: root.editingEnabled
         model: [qsTr("No card back"), qsTr("Solid color"), qsTr("Image")]
@@ -98,7 +98,7 @@ ColumnLayout {
             selectedIndex: root.configuration && root.configuration.image_fit === "cover" ? 1 : 0
             onActivated: index => root.setValue("image_fit", index === 1 ? "cover" : "contain")
         }
-        Label { text: qsTr("Card back preview"); color: Theme.textSoft; font.pixelSize: 11 }
+        Label { text: qsTr("Card back preview"); color: Theme.textSoft; font.pixelSize: Theme.fontSection }
         Rectangle {
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: Math.min(176, 200 * root.canvasWidth / Math.max(1, root.canvasHeight))
@@ -110,7 +110,7 @@ ColumnLayout {
                 fillMode: Image.PreserveAspectFit
             }
         }
-        Label { Layout.fillWidth: true; visible: root.mode === "image" && !root.configuration.artwork; text: qsTr("Choose an accepted image before exporting card backs."); color: Theme.warning; wrapMode: Text.WordWrap; font.pixelSize: 11 }
+        Label { Layout.fillWidth: true; visible: root.mode === "image" && !root.configuration.artwork; text: qsTr("Choose an accepted image before exporting card backs."); color: Theme.warning; wrapMode: Text.WordWrap; font.pixelSize: Theme.fontSection }
     }
     Label { Layout.fillWidth: true; visible: root.localError.length > 0; text: root.localError; color: Theme.danger; wrapMode: Text.WordWrap }
 }

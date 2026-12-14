@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QStandardPaths>
@@ -19,6 +20,35 @@ struct TemplateImport {
     QString kit;
     QString error;
 };
+
+shape::desktop::ProjectSnapshotWire inspectedCatalog(const QJsonObject& inspection) {
+    const auto project = inspection["project"].toObject();
+    const auto artifacts = inspection["artifacts"];
+    if (project["id"].toString().isEmpty() || !artifacts.isArray())
+        throw std::runtime_error("incomplete project catalog");
+
+    // The editor needs stable material identities and pins at open. Detailed history is loaded
+    // by the native session when an operation actually uses it.
+    shape::desktop::ProjectSnapshotWire catalog{};
+    catalog.project_id = project["id"].toString().toStdString();
+    catalog.project_name = project["name"].toString().toStdString();
+    catalog.schema_revision = project["schema_revision"].toString().toStdString();
+    const auto entries = artifacts.toArray();
+    catalog.artifacts.reserve(static_cast<size_t>(entries.size()));
+    for (const auto& value : entries) {
+        const auto artifact = value.toObject();
+        const auto revision = artifact["accepted_revision"].toString();
+        shape::desktop::ArtifactSummaryWire summary{};
+        summary.id = artifact["id"].toString().toStdString();
+        summary.name = artifact["name"].toString().toStdString();
+        summary.kind_key = artifact["kind"].toString().toStdString();
+        summary.has_accepted_revision = !revision.isEmpty();
+        summary.accepted_revision_id = revision.toStdString();
+        summary.has_content = summary.has_accepted_revision;
+        catalog.artifacts.push_back(std::move(summary));
+    }
+    return catalog;
+}
 } // namespace
 DeckDocumentController::DeckDocumentController(
     DesktopBackend& backend,
@@ -41,6 +71,9 @@ QUrl DeckDocumentController::defaultProjectFolder() const {
     const auto home = QDir::home();
     return QUrl::fromLocalFile(home.exists("Deck") && QFileInfo(home.filePath("Deck")).isDir()
         ? home.filePath("Deck") : home.absolutePath());
+}
+QString DeckDocumentController::displayPath(const QUrl& path) const {
+    return QDir::toNativeSeparators(path.toLocalFile());
 }
 void DeckDocumentController::remember() {
     auto projects = recentProjects();
@@ -222,7 +255,7 @@ bool DeckDocumentController::openProject(const QUrl& path) {
             emit statusChanged();
             return false;
         }
-        if (!backend_.openProject(path))
+        if (!backend_.openProject(path, inspectedCatalog(inspected)))
             throw std::runtime_error("project session failed");
         error_.clear();
         remember();

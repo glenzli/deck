@@ -9,7 +9,10 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Cursor;
 
-use super::{CardKitError, CardTemplateSvg, Material, ShapeProject, invalid, layout, template};
+use super::{
+    ArtworkBytes, CardKitError, CardTemplateSvg, Material, ShapeProject, invalid, layout, template,
+    visible_fronts,
+};
 
 pub(super) struct RenderedCard {
     pub svg: String,
@@ -73,7 +76,7 @@ impl ShapeProject {
             return Err(invalid("card thumbnail ids are unknown or repeated"));
         }
         let mut materials = self.card_kit_visible_materials(&subset)?;
-        const THUMBNAIL_ART_MAX: u32 = 256;
+        const THUMBNAIL_ART_MAX: u32 = 192;
         for material in &mut materials {
             if material
                 .image_dimensions
@@ -115,13 +118,33 @@ impl ShapeProject {
         selected_id: Option<&str>,
     ) -> Result<Value, CardKitError> {
         let materials = self.card_kit_visible_materials(request)?;
-        let template = template::for_request(request, &materials)?;
-        let selected_id = selected_id.unwrap_or(&request.cards[0].id);
-        let selected = request
-            .cards
-            .iter()
-            .find(|c| c.id == selected_id)
-            .ok_or_else(|| invalid("selected card id does not exist"))?;
+        self.preview_card_kit_from_materials(request, selected_id, &materials)
+    }
+
+    pub(super) fn browse_card_kit(
+        &self,
+        request: &CardKitRequest,
+        selected_id: Option<&str>,
+    ) -> Result<Value, CardKitError> {
+        let selected = selected_card(request, selected_id)?;
+        // Other fronts only contribute pinned dimensions and rules to this projection. Review,
+        // acceptance and printing continue verifying the exact image payloads they consume.
+        let materials = self.card_kit_materials_with_artwork(
+            &visible_fronts(request),
+            false,
+            ArtworkBytes::Selected(selected.artwork),
+        )?;
+        self.preview_card_kit_with_back(request, selected_id, &materials)
+    }
+
+    pub(super) fn preview_card_kit_from_materials(
+        &self,
+        request: &CardKitRequest,
+        selected_id: Option<&str>,
+        materials: &[Material],
+    ) -> Result<Value, CardKitError> {
+        let template = template::for_request(request, materials)?;
+        let selected = selected_card(request, selected_id)?;
         let stale_inputs = materials
             .iter()
             .filter_map(|m| match self.store.artifact(m.source.artifact_id) {
@@ -138,21 +161,21 @@ impl ShapeProject {
             .cards
             .iter()
             .map(|c| {
-                let resolved = layout::resolve(request, c, &materials, true);
+                let resolved = layout::resolve(request, c, materials, true);
                 let has_text = if template.is_some() {
                     c.template_fields
                         .values()
                         .any(|value| !value.trim().is_empty())
                 } else if resolved.legacy {
-                    !c.title.trim().is_empty() && !rules(c, &materials).trim().is_empty()
+                    !c.title.trim().is_empty() && !rules(c, materials).trim().is_empty()
                 } else {
-                    !layout::text_fields(c, &materials).is_empty()
+                    !layout::text_fields(c, materials).is_empty()
                 };
                 let mut issues = template.as_ref().map_or_else(
-                    || layout::missing(&resolved, c, &materials),
-                    |template| template_issues(template, c, &materials),
+                    || layout::missing(&resolved, c, materials),
+                    |template| template_issues(template, c, materials),
                 );
-                let overflowing = layout_overflow(request, c, &materials);
+                let overflowing = layout_overflow(request, c, materials);
                 if issues.contains(&"missing_artwork") {
                     missing_artwork.push(c.id.clone());
                 }
@@ -174,28 +197,47 @@ impl ShapeProject {
                 "has_artwork":c.artwork.is_some(),"has_text":has_text,
                 "artwork":c.artwork,"text_material":c.text_material,"layout_overflow":overflowing,
                 "artwork_visible":layout::shows_artwork(request,c),
-                "resolved_layout":resolved,"hidden_content":layout::hidden(&resolved,c,&materials),
+                "resolved_layout":resolved,"hidden_content":layout::hidden(&resolved,c,materials),
                 "issues":issues,"content_ready":issues.is_empty()})
             })
             .collect::<Vec<_>>();
         let rendered = if let Some(template) = &template {
-            render_template(template, request, selected, &materials)
+            render_template(template, request, selected, materials)
         } else {
-            render_regular(request, selected, &materials)
+            render_regular(request, selected, materials)
         };
-        let mut value = json!({"schema":"shape.card-kit-preview/1","cards":cards,"selected_card_id":selected_id,
+        let mut value = json!({"schema":"shape.card-kit-preview/1","cards":cards,"selected_card_id":selected.id,
             "svg":rendered.svg,"ready_to_export":ready,
             "missing_artwork_ids":missing_artwork,"missing_text_ids":missing_text,"overflow_card_ids":overflow,
-            "empty_content_ids":empty_content,"default_layout":layout::resolve(request,selected,&materials,false),
+            "empty_content_ids":empty_content,"default_layout":layout::resolve(request,selected,materials,false),
             "print_defaults":super::print::default_options(request),
             "stale_inputs":stale_inputs,"output_kind":"card_material_kit","print_ready":false});
         if let Some(template) = template {
             let [width, height] = template.artwork_size();
             value["template"] =
                 json!({"colors":template.colors,"artwork_window":{"width":width,"height":height}});
+            if let Some([width, height]) = template.print_size_mm() {
+                value["template"]["print_size_mm"] = json!({"width":width,"height":height});
+            }
         }
         Ok(value)
     }
+}
+
+fn selected_card<'a>(
+    request: &'a CardKitRequest,
+    id: Option<&str>,
+) -> Result<&'a CardKitCard, CardKitError> {
+    let first = request
+        .cards
+        .first()
+        .ok_or_else(|| invalid("card kit is empty"))?;
+    let id = id.unwrap_or(&first.id);
+    request
+        .cards
+        .iter()
+        .find(|card| card.id == id)
+        .ok_or_else(|| invalid("selected card id does not exist"))
 }
 
 fn candidate_artwork(png: &[u8]) -> Result<Material, CardKitError> {

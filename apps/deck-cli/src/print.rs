@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use shape_core::{
     CardPrintFlipEdge, CardPrintRequestOptions, CardPrintSides, CardPrintSidesOptions, ShapeProject,
 };
-use shape_domain::{CardKitRequest, WorkingInput};
+use shape_domain::{ArtifactId, CardKitRequest, WorkingInput};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -40,22 +40,52 @@ fn is_zero(value: &f64) -> bool {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    action: String,
-    source: WorkingInput,
-    #[serde(default)]
-    options: CardPrintRequestOptions,
-    #[serde(default)]
-    imposition: Option<Imposition>,
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+    PrintPlan {
+        source: WorkingInput,
+        #[serde(default)]
+        options: CardPrintRequestOptions,
+        #[serde(default)]
+        imposition: Option<Imposition>,
+    },
+    PrintPreflight {
+        artifact_id: ArtifactId,
+        draft_digest: String,
+        #[serde(default)]
+        options: CardPrintRequestOptions,
+        #[serde(default)]
+        imposition: Imposition,
+    },
 }
 
 pub fn action(project: &ShapeProject, text: &str) -> Result<Value> {
-    let request: Request = serde_json::from_str(text)?;
-    if request.action != "print_plan" {
-        return Err(fail("print_request", "expected print_plan"));
+    match serde_json::from_str(text)? {
+        Request::PrintPlan {
+            source,
+            options,
+            imposition,
+        } => Ok(json!({"print_plan": plan(project, source, options, imposition)?})),
+        Request::PrintPreflight {
+            artifact_id,
+            draft_digest,
+            options,
+            imposition,
+        } => {
+            let draft = project.checked_card_kit_draft(artifact_id, &draft_digest)?;
+            let job = imposed_job(&draft.composition, options, &imposition)?;
+            project.preflight_card_print_job_request(
+                draft.composition,
+                &job.options,
+                &job.selection,
+                job.dimensions,
+                &job.sides,
+            )?;
+            Ok(
+                json!({"print_preflight": {"artifact_id": artifact_id, "draft_digest": draft_digest}}),
+            )
+        }
     }
-    Ok(json!({"print_plan": plan(project, request.source, request.options, request.imposition)?}))
 }
 
 fn grid(imposition: &Imposition) -> Result<Option<(usize, usize)>> {
@@ -122,28 +152,28 @@ fn select_copies(
     Ok(copies)
 }
 
-fn plan(
-    project: &ShapeProject,
-    source: WorkingInput,
+struct ImposedJob {
+    options: CardPrintRequestOptions,
+    selection: Vec<(String, u16)>,
+    dimensions: Option<(usize, usize)>,
+    sides: CardPrintSidesOptions,
+}
+
+fn imposed_job(
+    composition: &CardKitRequest,
     mut options: CardPrintRequestOptions,
-    imposition: Option<Imposition>,
-) -> Result<Value> {
-    let Some(imposition) = imposition else {
-        return Ok(serde_json::to_value(
-            project.plan_card_print_request(source, &options)?,
-        )?);
-    };
-    let dimensions = grid(&imposition)?;
-    let composition = project.read_card_kit(source)?;
+    imposition: &Imposition,
+) -> Result<ImposedJob> {
+    let dimensions = grid(imposition)?;
     if let Some((columns, rows)) = dimensions {
-        options.fit_grid(&composition, columns, rows)?;
+        options.fit_grid(composition, columns, rows)?;
     }
     // Resolve capacity with geometry alone, then admit the exact requested copies before resources.
     let (columns, rows) = match dimensions {
         Some(grid) => grid,
-        None => options.grid_dimensions(&composition)?,
+        None => options.grid_dimensions(composition)?,
     };
-    let copies = select_copies(&composition, &imposition, columns * rows)?;
+    let copies = select_copies(composition, imposition, columns * rows)?;
     if copies.len().div_ceil(columns * rows) > 256 {
         return Err(fail(
             "print_pages",
@@ -154,16 +184,39 @@ fn plan(
     for (id, _) in &copies {
         *selected_quantities.entry(id.clone()).or_default() += 1;
     }
-    let selection: Vec<_> = selected_quantities.into_iter().collect();
-    // The upstream service remains the owner of content readiness, SVGs and crop clearance.
-    let sides = CardPrintSidesOptions {
-        sides: imposition.sides,
-        flip_edge: imposition.flip_edge,
-        back_offset_x_mm: imposition.back_offset_x_mm,
-        back_offset_y_mm: imposition.back_offset_y_mm,
+    Ok(ImposedJob {
+        options,
+        dimensions,
+        selection: selected_quantities.into_iter().collect(),
+        sides: CardPrintSidesOptions {
+            sides: imposition.sides,
+            flip_edge: imposition.flip_edge,
+            back_offset_x_mm: imposition.back_offset_x_mm,
+            back_offset_y_mm: imposition.back_offset_y_mm,
+        },
+    })
+}
+
+fn plan(
+    project: &ShapeProject,
+    source: WorkingInput,
+    options: CardPrintRequestOptions,
+    imposition: Option<Imposition>,
+) -> Result<Value> {
+    let Some(imposition) = imposition else {
+        return Ok(serde_json::to_value(
+            project.plan_card_print_request(source, &options)?,
+        )?);
     };
-    let plan =
-        project.plan_card_print_job_request(source, &options, &selection, dimensions, &sides)?;
+    let composition = project.read_card_kit(source)?;
+    let job = imposed_job(&composition, options, &imposition)?;
+    let plan = project.plan_card_print_job_request(
+        source,
+        &job.options,
+        &job.selection,
+        job.dimensions,
+        &job.sides,
+    )?;
     let mut plan = serde_json::to_value(plan)?;
     plan["imposition"] = json!(imposition);
     Ok(plan)

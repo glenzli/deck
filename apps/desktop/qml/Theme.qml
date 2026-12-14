@@ -19,8 +19,8 @@ QtObject {
                                               && systemDark)
 
     // Stable desktop density shared with Shadow and Echo.
-    readonly property int compactControlHeight: 30
-    readonly property int controlHeight: 34
+    readonly property int compactControlHeight: 28
+    readonly property int controlHeight: 32
     readonly property int iconButtonSize: 32
     readonly property int iconSize: 20
     readonly property int compactIconSize: 18
@@ -42,7 +42,7 @@ QtObject {
     readonly property int fontBody: 12
     readonly property int fontSection: 11
     readonly property int fontHeading: 15
-    readonly property int fontTitle: 18
+    readonly property int fontTitle: 17
 
     // Compatibility aliases keep existing semantic owners readable while the
     // workbench migrates to the shared desktop token vocabulary.
@@ -56,7 +56,7 @@ QtObject {
     readonly property color panel: effectiveDark ? "#1c1c1c" : "#f7f7f7"
     readonly property color panelRaised: effectiveDark ? "#242424" : "#ffffff"
     readonly property color panelInset: effectiveDark ? "#141414" : "#eeeeee"
-    readonly property color canvas: effectiveDark ? "#121212" : "#e9e9e9"
+    readonly property color canvas: effectiveDark ? "#151515" : "#eeeeee"
     readonly property color canvasGrid: effectiveDark ? "#2b2b2b" : "#dadada"
     readonly property color surfaceSubtle: effectiveDark ? "#252525" : "#ededed"
     readonly property color surfaceSelected: effectiveDark ? "#333333" : "#dfdfdf"

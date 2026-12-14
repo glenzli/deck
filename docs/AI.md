@@ -254,8 +254,9 @@ PDFs with older consumers.
 {"action":"read","source":{"artifact_id":"<accepted kit UUID>","revision_id":"<accepted kit revision UUID>"}}
 ```
 
-Read returns the exact historical composition and authoritative preview; it never substitutes a
-newer accepted head. For a ZIP of card materials, use:
+Read returns the exact historical composition and previews the selected front and shared back.
+Other fronts use pinned metadata for the card list. Review, acceptance and export verify the
+material payloads they use. For a ZIP of card materials, use:
 
 ```json
 {"action":"export","source":{"artifact_id":"<accepted kit UUID>","revision_id":"<accepted kit revision UUID>"},"destination":"/absolute/new-materials.zip"}
@@ -288,6 +289,14 @@ Both `print_plan` and `deck.pdf-export/1` also accept an optional top-level `imp
 
 ```json
 {"columns":2,"rows":3,"content":"one_each"}
+```
+
+Before adopting a saved draft, run `print_preflight` through `card-kit` with that draft's exact
+identity and the same print choices. It checks selection, page geometry, and the artwork budget
+without rendering the faces or publishing a revision. Review the card content separately with `preview`.
+
+```json
+{"action":"print_preflight","artifact_id":"<kit UUID>","draft_digest":"<current saved digest>","options":{"paper":"a4"},"imposition":{"columns":2,"rows":3,"content":"one_each"}}
 ```
 
 Columns and rows must both be supplied (1–8 each), or both omitted for fixed-size automatic

@@ -10,11 +10,14 @@ ShapeDialog {
     objectName: "cardPrintDialog"
     required property DesktopBackend backend
     required property CardPrintController controller
+    required property var acceptDraft
     signal fileExported(string path, var source)
     signal editCardRequested(string cardId)
     property string pendingExportPath: ""
     property var pendingExportSource: ({})
     property var sourcePin: ({})
+    property var pendingDraft: null
+    property string draftError: ""
     property var options: ({})
     property var cardChoices: []
     property string selectedCardId: ""
@@ -22,6 +25,7 @@ ShapeDialog {
     property string layoutIdentity: ""
     property var sessionLayouts: []
     property var sourceDefaults: ({})
+    property var authoredPrintSize: null
     property string sizeAnchor: ""
     property bool keepProportions: true
     property int gridColumns: 3
@@ -44,8 +48,11 @@ ShapeDialog {
     height: parent ? Math.min(840, parent.height - 40) : 780
     title: qsTr("Arrange & export PDF")
     modal: true
-    closePolicy: Popup.NoAutoClose
-    onClosed: { rememberLayout(); refreshTimer.stop() }
+    closePolicy: controller.running ? Popup.NoAutoClose : Popup.CloseOnEscape
+    onClosed: {
+        rememberLayout(); refreshTimer.stop(); pendingDraft = null; draftError = ""
+        controller.closePreview()
+    }
     function printOptions() {
         const request = Object.assign({}, options, {cut_line_style: "dashed_grid", gap_mm: options.stroke_width_mm})
         delete request.crop_mark_offset_mm
@@ -55,7 +62,7 @@ ShapeDialog {
         if (gridColumns > 0 || sizeAnchor === "" || sizeAnchor === "width") delete request.card_height_mm
         return request
     }
-    function rememberLayout() {
+    function rememberLayout(persist = false) {
         if (!layoutIdentity.length) return
         const settings = {options: printOptions(), sizeAnchor: sizeAnchor, keepProportions: keepProportions,
             gridColumns: gridColumns, gridRows: gridRows, contentMode: contentMode, fillSheet: fillSheet,
@@ -64,14 +71,19 @@ ShapeDialog {
         const next = sessionLayouts.filter(item => item.key !== layoutIdentity)
         next.unshift({key: layoutIdentity, settings: settings})
         sessionLayouts = next.slice(0, 24)
+        if (persist) controller.saveLayout(layoutIdentity, settings)
     }
     function restoreLayout(settings, selectedId) {
-        const next = Object.assign({}, sourceDefaults, settings ? settings.options : {}, {cut_line_style: "dashed_grid"})
+        const authored = authoredPrintSize && !settings
+        const next = Object.assign({}, sourceDefaults,
+            authored ? {card_width_mm: authoredPrintSize.width, card_height_mm: authoredPrintSize.height} : {},
+            settings ? settings.options : {}, {cut_line_style: "dashed_grid"})
         next.gap_mm = next.stroke_width_mm
         options = next
-        sizeAnchor = settings ? settings.sizeAnchor : ""
+        sizeAnchor = settings ? settings.sizeAnchor : authored ? "both" : ""
         keepProportions = settings ? settings.keepProportions : true
-        gridColumns = settings ? settings.gridColumns : 3; gridRows = settings ? settings.gridRows : 3
+        gridColumns = settings ? settings.gridColumns : authored ? 0 : 3
+        gridRows = settings ? settings.gridRows : authored ? 0 : 3
         contentMode = settings ? settings.contentMode : 0; fillSheet = settings ? settings.fillSheet : true
         repeatCopies = settings ? settings.repeatCopies : 9; advanced = settings ? settings.advanced : false
         sideMode = settings ? settings.sideMode || 0 : 0
@@ -82,20 +94,31 @@ ShapeDialog {
         selectedCardId = cardChoices.some(c => c.id === preferred) ? preferred
             : cardChoices.some(c => c.id === selectedId) ? selectedId : cardChoices.length ? cardChoices[0].id : ""
     }
-    function openForSource(source, defaults, cards, selectedId) {
+    function openForSource(source, defaults, cards, selectedId, physicalSize = null) {
+        return openLayout(source, null, defaults, cards, selectedId, physicalSize)
+    }
+    function openForDraft(draft, defaults, cards, selectedId, physicalSize) {
+        return openLayout(null, draft, defaults, cards, selectedId, physicalSize)
+    }
+    function openLayout(source, draft, defaults, cards, selectedId, physicalSize) {
         if (controller.running) return false
         rememberLayout()
         destination.close(); clearPendingExport()
-        sourcePin = JSON.parse(JSON.stringify(source))
+        sourcePin = source ? JSON.parse(JSON.stringify(source)) : ({})
+        pendingDraft = draft
+        draftError = ""
         projectIdentity = JSON.stringify([backend.projectId, backend.bundlePath])
-        layoutIdentity = source.artifact_id ? JSON.stringify([backend.projectId, backend.bundlePath, source.artifact_id]) : ""
+        const artifact = (source || draft).artifact_id
+        layoutIdentity = artifact ? JSON.stringify([backend.projectId, backend.bundlePath, artifact]) : ""
         cardChoices = (cards || []).map(c => ({id: c.id, title: c.title}))
         sourceDefaults = Object.assign({paper: "a4", margin_mm: 5}, defaults || {},
             {cut_line_style: "dashed_grid", gap_mm: 0.2, stroke_width_mm: 0.2})
+        authoredPrintSize = physicalSize || null
         const saved = sessionLayouts.find(item => item.key === layoutIdentity)
-        restoreLayout(saved ? saved.settings : null, selectedId)
-        const result = refresh(false)
-        open(); return result
+        const stored = saved ? saved.settings : controller.savedLayout(layoutIdentity)
+        restoreLayout(stored && stored.options ? stored : null, selectedId)
+        controller.closePreview()
+        open(); return refresh(false)
     }
     function closeLayout() {
         rememberLayout(); refreshTimer.stop(); close()
@@ -105,6 +128,7 @@ ShapeDialog {
     }
     function queueRefresh() {
         if (controller.running) return
+        controller.invalidatePreparation()
         rememberLayout(); refreshTimer.restart()
     }
     function resetLayout() {
@@ -140,6 +164,7 @@ ShapeDialog {
     }
     function refresh(keepPreviewPage = true) {
         refreshTimer.stop()
+        draftError = ""
         rememberLayout()
         const request = printOptions()
         const imposition = {content: ["quantities", "one_each", "repeat"][contentMode]}
@@ -154,9 +179,17 @@ ShapeDialog {
             imposition.card_id = selectedCardId
             if (!fillSheet) imposition.copies = repeatCopies
         }
-        const result = controller.prepare(sourcePin, request, imposition, keepPreviewPage)
-        if (result) options = Object.assign({}, controller.plan.options)
-        return result
+        if (pendingDraft) {
+            if (!controller.preflightDraft(pendingDraft, request, imposition)) return false
+            const adopted = acceptDraft(pendingDraft)
+            if (!adopted || !adopted.revision_id) {
+                draftError = qsTr("The draft could not be adopted. Return to the card set and check the saved draft.")
+                return false
+            }
+            sourcePin = adopted
+            pendingDraft = null
+        }
+        return controller.prepareAsync(sourcePin, request, imposition, keepPreviewPage)
     }
     Timer { id: refreshTimer; interval: 180; onTriggered: root.refresh() }
     Connections {
@@ -170,6 +203,12 @@ ShapeDialog {
     }
     Connections {
         target: root.controller
+        function onPreparationFinished(success) {
+            if (success && root.visible && !refreshTimer.running) {
+                root.options = Object.assign({}, root.controller.plan.options)
+                root.rememberLayout(true)
+            }
+        }
         function onFinished(success) {
             if (success && root.pendingExportPath.length)
                 root.fileExported(root.pendingExportPath, root.pendingExportSource)
@@ -289,7 +328,7 @@ ShapeDialog {
                     Label { Layout.fillWidth: true; text: qsTr("Cards sit together with a thin seam for light gray dashed cut lines."); color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap }
                     ShapeButton { objectName: "cardPrintActualSize"; text: qsTr("Use a fixed card size"); quiet: true; selected: root.gridColumns === 0; onClicked: root.useFixedSize() }
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
-                    ShapeButton { objectName: "cardPrintAdvanced"; quiet: true; iconSource: "../../icons/settings.svg"; text: root.advanced ? qsTr("Hide fine adjustments") : qsTr("Fine adjustments…"); onClicked: root.advanced = !root.advanced }
+                    ShapeButton { objectName: "cardPrintAdvanced"; compact: true; quiet: true; iconSize: 15; iconSource: "../../icons/settings.svg"; text: root.advanced ? qsTr("Hide fine adjustments") : qsTr("Fine adjustments…"); onClicked: root.advanced = !root.advanced }
                     ColumnLayout {
                         visible: root.advanced; Layout.fillWidth: true; spacing: 8
                         ShapeCheckBox {
@@ -362,9 +401,15 @@ ShapeDialog {
                 Rectangle {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     color: Theme.panelInset; radius: Theme.panelRadius; border.color: Theme.border
-                    Image { objectName: "cardPrintSheetPreview"; anchors.fill: parent; anchors.margins: 16; source: root.controller.previewSource; fillMode: Image.PreserveAspectFit; opacity: refreshTimer.running ? 0.55 : 1 }
+                    Image {
+                        id: sheetImage
+                        objectName: "cardPrintSheetPreview"; anchors.fill: parent; anchors.margins: 16
+                        source: root.controller.previewSource; fillMode: Image.PreserveAspectFit
+                        asynchronous: true; retainWhileLoading: true; cache: false
+                        opacity: root.controller.preparing ? 0.44 : 1
+                    }
                     Rectangle {
-                        visible: !root.controller.ready
+                        visible: !sheetImage.source.toString().length
                         width: Math.min(parent.width - 40, (parent.height - 40) * 210 / 297); height: width * 297 / 210
                         anchors.centerIn: parent; color: "#ffffff"; border.color: "#d0d0d0"
                         Grid {
@@ -376,11 +421,11 @@ ShapeDialog {
                             }
                         }
                     }
-                    BusyIndicator { anchors.centerIn: parent; width: 32; height: 32; running: refreshTimer.running; visible: running }
+                    BusyIndicator { anchors.centerIn: parent; width: 32; height: 32; running: root.controller.preparing || sheetImage.status === Image.Loading; visible: running }
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    Label { objectName: "cardPrintSummary"; Layout.fillWidth: true; text: root.controller.ready ? qsTr("%1 cards / sheet · %2 copies · %3 sheets · %4 pages").arg(root.controller.plan.slots_per_page).arg(root.controller.plan.total_copies).arg(root.controller.plan.sheet_count).arg(root.controller.plan.page_count) : qsTr("Fix the card content to preview and export."); color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap }
+                    Label { objectName: "cardPrintSummary"; Layout.fillWidth: true; text: root.controller.ready ? qsTr("%1 cards / sheet · %2 copies · %3 sheets · %4 pages").arg(root.controller.plan.slots_per_page).arg(root.controller.plan.total_copies).arg(root.controller.plan.sheet_count).arg(root.controller.plan.page_count) : ""; color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap }
                     ShapeIconButton { objectName: "cardPrintPrevious"; source: "../../icons/back.svg"; toolTipText: qsTr("Previous page"); enabled: root.controller.ready && root.controller.pageIndex > 0; onClicked: root.controller.showPage(root.controller.pageIndex - 1) }
                     Label { text: root.controller.ready ? (root.controller.pageIndex + 1) + " / " + root.controller.plan.page_count : "—"; color: Theme.text; font.pixelSize: 11 }
                     ShapeIconButton { objectName: "cardPrintNext"; source: "../../icons/back.svg"; iconRotation: 180; toolTipText: qsTr("Next page"); enabled: root.controller.ready && root.controller.pageIndex + 1 < (root.controller.plan.page_count || 0); onClicked: root.controller.showPage(root.controller.pageIndex + 1) }
@@ -388,14 +433,14 @@ ShapeDialog {
             }
         }
         RowLayout {
-            Layout.fillWidth: true; visible: root.controller.error.length > 0
-            Label { Layout.fillWidth: true; text: (root.problemTitle.length ? qsTr("Card: %1").arg(root.problemTitle) + " · " : "") + root.controller.error; color: Theme.danger; wrapMode: Text.WordWrap; font.pixelSize: 11 }
+            Layout.fillWidth: true; visible: (root.draftError || root.controller.error).length > 0
+            Label { Layout.fillWidth: true; text: (root.problemTitle.length ? qsTr("Card: %1").arg(root.problemTitle) + " · " : "") + (root.draftError || root.controller.error); color: Theme.danger; wrapMode: Text.WordWrap; font.pixelSize: 11 }
             ShapeButton { objectName: "cardPrintFixCard"; visible: root.controller.problemCardId.length > 0; text: qsTr("Edit this card"); onClicked: { root.closeLayout(); root.editCardRequested(root.controller.problemCardId) } }
         }
         RowLayout {
             Layout.fillWidth: true; spacing: 14
             ShapeButton { objectName: "cardPrintClose"; text: qsTr("Back to cards"); enabled: !root.controller.running; onClicked: root.closeLayout() }
-            Label { Layout.fillWidth: true; text: root.controller.status || qsTr("Export the PDF, then print at 100% / Actual size."); color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 11 }
+            Label { Layout.fillWidth: true; text: root.controller.preparing ? qsTr("Preparing print preview…") : root.controller.status || qsTr("Export the PDF, then print at 100% / Actual size."); color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 11 }
             ShapeButton { objectName: "cardPrintOpenPdf"; text: qsTr("Open PDF"); visible: root.controller.exportedPdf.toString().length > 0 && !refreshTimer.running; enabled: !root.controller.running; onClicked: root.controller.openExportedPdf() }
             ShapeButton { objectName: "cardPrintExport"; iconSource: "../../icons/export.svg"; text: root.controller.running ? qsTr("Exporting…") : qsTr("Export PDF…"); primary: true; enabled: root.controller.ready && !root.controller.running && !refreshTimer.running; onClicked: root.beginExport() }
         }

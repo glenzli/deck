@@ -249,6 +249,21 @@ impl<'a> CardTemplateSvg<'a> {
         [self.artwork_rect[2], self.artwork_rect[3]]
     }
 
+    pub(super) fn print_size_mm(&self) -> Option<[f64; 2]> {
+        let root = self.document.root_element();
+        let dimension = |name| {
+            let length = root.attribute(name)?.trim();
+            let (number, factor) = [("mm", 1.0), ("cm", 10.0), ("in", 25.4)]
+                .into_iter()
+                .find_map(|(unit, factor)| Some((length.strip_suffix(unit)?, factor)))?;
+            let mm = number.trim().parse::<f64>().ok()? * factor;
+            (10.0..=300.0)
+                .contains(&mm)
+                .then(|| (mm * 1000.0).round() / 1000.0)
+        };
+        Some([dimension("width")?, dimension("height")?])
+    }
+
     pub(super) fn render(
         &self,
         request: &CardKitRequest,

@@ -29,7 +29,7 @@ fn back_artwork_is_an_accepted_dependency_and_unaccepted_back_edits_survive_reop
     let bytes = project.read_revision_content(accepted.id).unwrap().bytes;
     assert_eq!(project.read_card_kit(source).unwrap(), request);
     assert!(
-        project.preview_card_kit_with_back(&request, None).unwrap()["back"]["svg"]
+        project.browse_card_kit(&request, None).unwrap()["back"]["svg"]
             .as_str()
             .unwrap()
             .contains("data:image/png;base64,")

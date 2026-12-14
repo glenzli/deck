@@ -49,6 +49,44 @@ impl Drop for Fixture {
     }
 }
 
+#[test]
+fn print_preflight_checks_the_selected_saved_draft_without_adopting_it() {
+    let mut f = Fixture::new();
+    let draft = f.project.open_card_kit_draft(f.source.artifact_id).unwrap();
+    let mut composition = draft.composition;
+    composition.cards[0].quantity = 300;
+    let draft = f
+        .project
+        .save_card_kit_draft(f.source.artifact_id, &draft.draft_digest, &composition)
+        .unwrap();
+    let mut request = json!({
+        "action": "print_preflight", "artifact_id": draft.artifact_id, "draft_digest": draft.draft_digest,
+        "imposition": {"columns": 1, "rows": 1},
+    });
+    let overflow = action(&f.project, &request.to_string()).unwrap_err();
+    assert!(overflow.to_string().contains("card_print.page_limit"));
+    request["imposition"]["content"] = json!("repeat");
+    request["imposition"]["card_id"] = json!("b");
+    let result = action(&f.project, &request.to_string()).unwrap();
+    assert_eq!(
+        result["print_preflight"]["draft_digest"],
+        draft.draft_digest
+    );
+    let current = f
+        .project
+        .checked_card_kit_draft(draft.artifact_id, &draft.draft_digest)
+        .unwrap();
+    assert_eq!(current.expected_head, Some(f.source.revision_id));
+    assert_eq!(current.composition.cards[0].quantity, 300);
+    request["draft_digest"] = json!("stale");
+    assert!(
+        action(&f.project, &request.to_string())
+            .unwrap_err()
+            .to_string()
+            .contains("draft changed")
+    );
+}
+
 fn n(value: &Value, key: &str) -> f64 {
     value[key].as_f64().unwrap()
 }

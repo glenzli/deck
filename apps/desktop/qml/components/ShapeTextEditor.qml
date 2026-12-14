@@ -23,7 +23,7 @@ ScrollView {
     function selectAll() : void { editor.selectAll() }
     function focusEditor() : void { editor.forceActiveFocus() }
 
-    font.pixelSize: 14
+    font.pixelSize: 13
     implicitWidth: 240
     implicitHeight: 160
     contentWidth: availableWidth

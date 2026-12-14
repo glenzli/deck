@@ -45,6 +45,18 @@ add_custom_command(OUTPUT "${cli_binary}"
     DEPENDS ${cli_inputs} ${local_cardkit_inputs} "${CMAKE_SOURCE_DIR}/Cargo.toml" "${CMAKE_SOURCE_DIR}/Cargo.lock"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" VERBATIM)
 add_custom_target(deck-cli-build DEPENDS "${cli_binary}")
+set(deck_shape_adapter "${CMAKE_CURRENT_BINARY_DIR}/shape-desktop")
+set(stage_shape_backend "${CMAKE_SOURCE_DIR}/scripts/stage_shape_desktop_backend.py")
+set(adapter_names desktop_backend.cpp desktop_backend.hpp card_kit_controller.cpp
+    card_kit_controller.hpp audio_preview_controller.cpp material_edit_controller.cpp)
+set(adapter_sources ${adapter_names})
+set(adapter_inputs ${adapter_names})
+list(TRANSFORM adapter_sources PREPEND "${deck_shape_adapter}/")
+list(TRANSFORM adapter_inputs PREPEND "${upstream}/src/")
+add_custom_command(OUTPUT ${adapter_sources}
+    COMMAND "${Python3_EXECUTABLE}" "${stage_shape_backend}" "${upstream}/src" "${deck_shape_adapter}"
+    DEPENDS "${stage_shape_backend}" ${adapter_inputs}
+    VERBATIM)
 qt_add_executable(deck-desktop
     src/main.cpp src/deck_cli_client.cpp src/deck_cli_client.hpp
     src/icon_image_provider.cpp src/icon_image_provider.hpp
@@ -55,18 +67,19 @@ qt_add_executable(deck-desktop
     src/external_image_task_controller.cpp src/external_image_task_controller.hpp
     src/pdf_command.cpp src/pdf_command.hpp src/process_liveness.cpp src/process_liveness.hpp
     src/card_print_export.cpp src/card_print_export.hpp
-    src/card_thumbnail_controller.cpp src/card_thumbnail_controller.hpp
+    src/card_preview_controller.cpp src/card_preview_controller.hpp
+    src/card_version_save.cpp
+    src/card_layout_preview.cpp src/card_layout_preview.hpp
+    src/screen_color_picker.cpp src/screen_color_picker.hpp
     src/codex_artwork_controller.cpp src/codex_artwork_controller.hpp
     tests/deck_native_smoke.cpp tests/deck_native_smoke.hpp
     tests/card_draft_assistant_smoke.cpp tests/card_draft_assistant_smoke.hpp
     tests/card_layout_preset_store_smoke.cpp tests/card_layout_preset_store_smoke.hpp
     tests/card_layout_workflow_smoke.cpp tests/card_layout_workflow_smoke.hpp
     tests/card_block_workflow_smoke.cpp tests/card_block_workflow_smoke.hpp
-    "${upstream}/src/desktop_backend.cpp" "${upstream}/src/desktop_backend.hpp"
-    "${upstream}/src/card_kit_controller.cpp" "${upstream}/src/card_kit_controller.hpp"
+    ${adapter_sources}
     src/card_print_controller.cpp src/card_print_controller.hpp
-    "${upstream}/src/material_edit_controller.cpp" "${upstream}/src/material_edit_controller.hpp"
-    "${upstream}/src/audio_preview_controller.cpp" "${upstream}/src/audio_preview_controller.hpp"
+    "${upstream}/src/material_edit_controller.hpp" "${upstream}/src/audio_preview_controller.hpp"
     "${upstream}/src/image_preview_provider.cpp" "${upstream}/src/image_preview_provider.hpp"
     "${upstream}/src/ui_preferences.cpp" "${upstream}/src/ui_preferences.hpp")
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -74,9 +87,11 @@ file(GLOB_RECURSE icons CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
 qt_add_qml_module(deck-desktop URI Shape.Desktop VERSION 1.0
     QML_FILES qml/DeckWindow.qml qml/Theme.qml
         qml/components/CardKitWorkspace.qml qml/components/CardLayoutOptions.qml
+        qml/components/CardDraftHistory.qml
         qml/components/CardImageIntakeDialog.qml qml/components/CardPrintDialog.qml
         qml/components/CardListImport.js qml/components/CardDraftDialog.qml qml/components/MaterialEditWorkspace.qml qml/components/ImageCompareWorkspace.qml
         qml/components/ShapeButton.qml qml/components/ShapeTextField.qml
+        qml/components/ShapeDisclosure.qml
         qml/components/ShapeTextArea.qml qml/components/ShapeTextEditor.qml
         qml/components/ShapeComboBox.qml qml/components/ShapeDialog.qml
         qml/components/ShapeIcon.qml qml/components/ShapeIconButton.qml
@@ -85,6 +100,7 @@ qt_add_qml_module(deck-desktop URI Shape.Desktop VERSION 1.0
         qml/components/CardLayoutPresets.qml qml/components/CardSheetPresets.qml
         qml/components/CardPresetSaveDialog.qml qml/components/CardLayoutBatchDialog.qml
         qml/components/CardBackEditor.qml qml/components/CardTemplateFields.qml
+        qml/components/CardPaletteEditor.qml qml/components/CardColorPicker.qml qml/components/CardPalette.js
         qml/components/CodexArtworkDialog.qml
         qml/components/CardBlockEditor.qml qml/components/CardBlockOverlay.qml
     RESOURCES ${icons})
@@ -95,7 +111,8 @@ qt_add_resources(deck-desktop deck-app-branding
     FILES assets/app-icon.png)
 if(APPLE)
     enable_language(OBJCXX)
-    target_sources(deck-desktop PRIVATE "${upstream}/src/mac_titlebar.mm" "${upstream}/src/mac_titlebar.hpp")
+    target_sources(deck-desktop PRIVATE "${upstream}/src/mac_titlebar.mm" "${upstream}/src/mac_titlebar.hpp"
+        src/mac_screen_color_picker.mm)
     set_target_properties(deck-desktop PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
     find_library(DECK_APPKIT_FRAMEWORK AppKit REQUIRED)
     target_link_libraries(deck-desktop PRIVATE "${DECK_APPKIT_FRAMEWORK}")
@@ -108,7 +125,7 @@ endif()
 qt_add_translations(deck-desktop TS_FILES translations/shape_zh_CN.ts RESOURCE_PREFIX "/translations"
     LUPDATE_OPTIONS -no-obsolete -locations none LRELEASE_OPTIONS -nounfinished)
 target_compile_features(deck-desktop PRIVATE cxx_std_20)
-target_include_directories(deck-desktop PRIVATE src tests "${upstream}/src" "${bridge_include}")
+target_include_directories(deck-desktop PRIVATE src tests "${deck_shape_adapter}" "${upstream}/src" "${bridge_include}")
 target_link_libraries(deck-desktop PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Concurrent Qt6::Multimedia Qt6::Svg deck-rust-bridge Threads::Threads ${CMAKE_DL_LIBS})
 add_dependencies(deck-desktop deck-rust-bridge-build deck-cli-build)
 if(MSVC)

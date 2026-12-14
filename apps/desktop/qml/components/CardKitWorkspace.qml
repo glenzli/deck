@@ -12,7 +12,7 @@ Page {
     required property DesktopBackend backend
     required property CardKitController controller
     required property CardPrintController cardPrint
-    required property CardThumbnailController thumbnails
+    required property CardPreviewController previews
     required property CodexArtworkController codexArtwork
     required property ExternalImageTaskController imageTask
     required property MaterialEditController materialEdit
@@ -35,9 +35,27 @@ Page {
     property var editingStage: ({})
     property bool editingArtwork: false
     readonly property var cards: composition.cards || []
+    readonly property int totalCopies: cards.reduce((sum, card) => sum + (card.quantity || 1), 0)
+    readonly property bool narrowWorkbench: width < 1180
     property string cardQuery: ""
     property bool attentionOnly: false
     property string checkedDigest: ""
+    property bool loadingKit: false
+    readonly property var draftSnapshot: controller.draft
+    readonly property var reviewedPreview: controller.preview
+    readonly property var browsePreview: previews.draftDigest === thumbnailDraftDigest ? previews.face : ({})
+    readonly property var previewSnapshot: reviewedPreview.selected_card_id === selectedCardId || !browsePreview.cards
+        ? reviewedPreview : browsePreview
+    readonly property bool versionSaving: controller.versionSaving
+    readonly property bool canSaveVersion: visible && !versionSaving && !cardPrint.running
+        && !!draftSnapshot.artifact_id && (dirty || !controller.currentAccepted)
+    readonly property bool canUndoDraft: !versionSaving && history.canUndo
+    readonly property bool canRedoDraft: !versionSaving && history.canRedo
+    readonly property var previewCardsById: {
+        const index = Object.create(null)
+        for (const card of previewSnapshot.cards || []) index[card.id] = card
+        return index
+    }
     readonly property var attentionCards: cards.filter(card => cardNeedsAttention(card))
     readonly property var visibleRows: {
         const query = cardQuery.trim().toLocaleLowerCase()
@@ -46,7 +64,7 @@ Page {
             if (!query.length) return true
             const fields = row.card.template_fields || ({})
             return [cardName(row.card), row.card.id, String(row.position).padStart(2, "0"),
-                    fields.number, fields["name-en"], fields.stage]
+                    row.card.card_type, row.card.rules].concat(Object.values(fields))
                 .some(value => String(value || "").toLocaleLowerCase().includes(query))
         })
     }
@@ -54,8 +72,7 @@ Page {
     readonly property var currentCard: cards.find(c => c.id === selectedCardId) || null
     readonly property var frontTemplate: composition.front_template || null
     readonly property var imageIntakeCards: frontTemplate ? cards : CardListImport.effectiveCards(composition)
-    readonly property var images: [{name: qsTr("Choose accepted artwork…"), id: ""}].concat(
-        backend.artifacts.filter(a => a.kindKey === "image_raster" && a.hasAcceptedRevision))
+    readonly property bool hasProjectImages: backend.artifacts.some(a => a.kindKey === "image_raster" && a.hasAcceptedRevision)
     readonly property var savedKits: {
         const result = [{name: qsTr("Continue saved cards…"), id: ""}]
         const seen = {}
@@ -93,28 +110,41 @@ Page {
     property bool moreText: false
     property bool showHiddenText: false
     property bool showArtPrompt: false
-    property int inspectorTab: 0
-    property bool layoutForSet: false
+    property string inspectorPage: "content"
+    readonly property bool editingSetLayout: inspectorPage === "setLayout"
+    readonly property bool editingCardLayout: inspectorPage === "cardLayout" && !frontTemplate
+    readonly property bool projectSettingsOpen: projectSettings.opened
     property bool blockEditingRequested: false
     property bool showBlockLayoutChoices: false
     property var layoutBatchUndo: null
     readonly property bool canUndoLayoutBatch: layoutBatchUndoMatches()
-    readonly property var currentPreview: (controller.preview.cards || []).find(c => c.id === selectedCardId) || ({})
-    readonly property string thumbnailDraftDigest: controller.draft.draft_digest || ""
+    property var cardRemoval: null
+    readonly property bool canUndoCardRemoval: cardRemoval !== null && cardRemoval.identity === menuIdentity(false)
+        && cards.length < 64 && !cards.some(card => card.id === cardRemoval.card.id)
+    readonly property var currentPreview: previewCardsById[selectedCardId] || ({})
+    readonly property string thumbnailDraftDigest: draftSnapshot.draft_digest || ""
     readonly property string currentCardPreviewSource: sessionProject === backend.projectId && sessionPath === backend.bundlePath
-        && controller.preview.selected_card_id === selectedCardId ? controller.previewSource : ""
+        ? reviewedPreview.selected_card_id === selectedCardId ? controller.previewSource
+            : browsePreview.selected_card_id === selectedCardId ? previews.faceSource : ""
+        : ""
     readonly property var currentLayout: currentPreview.resolved_layout || ({})
     readonly property size previewCanvasSize: Qt.size(currentLayout.canvas_width || composition.canvas_width || 750,
         currentLayout.canvas_height || composition.canvas_height || 1050)
     readonly property bool blockLayoutCurrent: ((currentCard && currentCard.layout && currentCard.layout.mode)
         || (composition.layout && composition.layout.mode) || currentLayout.mode) === "blocks"
     readonly property bool blockEditorActive: (blockLayoutCurrent || blockEditingRequested) && !showBlockLayoutChoices
+    readonly property string layoutPreviewSource: editingSetLayout && currentCardPreviewSource.length
+        ? CardLayoutPreview.source(previewSnapshot.svg || "", !!frontTemplate, frontTemplate ? frontTemplate.bindings.text : [])
+        : ""
+    readonly property string displayCardSource: editingSetLayout ? layoutPreviewSource || currentCardPreviewSource
+        : editingCardLayout && blockEditorActive ? blockEditor.displaySource : currentCardPreviewSource
     readonly property var hiddenContent: currentPreview.hidden_content || ({artwork: false, text_fields: []})
-    readonly property bool imageCropLimited: (controller.preview.cards || []).some(card => (card.issues || []).indexOf("image_crop_limit") >= 0)
+    readonly property bool imageCropLimited: (previewSnapshot.cards || []).some(card => (card.issues || []).indexOf("image_crop_limit") >= 0)
     readonly property string imageCropMessage: qsTr("Some images are too narrow or wide for edge cropping. Choose Show the complete image, or use artwork with more suitable proportions.")
     readonly property var listPreview: CardListImport.parse(listText.text, composition, listFirstHeader)
     signal shapeRequested(string instruction)
     signal projectsRequested()
+    signal copyProjectPathRequested()
     signal fileExported(string path, string kind, var source)
     signal opened()
     signal closeRequested()
@@ -124,6 +154,45 @@ Page {
     padding: 0
     title: qsTr("Make cards")
     background: Rectangle { color: Theme.window }
+
+    component InspectorTab: TabButton {
+        id: tab
+        implicitHeight: 40
+        padding: 0
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        Accessible.name: text
+
+        contentItem: Label {
+            id: tabLabel
+            text: tab.text
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            color: tab.checked || tab.hovered ? Theme.text : Theme.muted
+            font.pixelSize: Theme.fontBody
+            font.weight: tab.checked ? Font.DemiBold : Font.Normal
+        }
+        background: Item {
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                width: tabLabel.implicitWidth + 16
+                height: 2
+                radius: 1
+                visible: tab.checked
+                color: Theme.accent
+            }
+            Rectangle {
+                anchors.centerIn: parent
+                width: tabLabel.implicitWidth + 20
+                height: Theme.compactControlHeight
+                visible: tab.visualFocus
+                radius: Theme.compactControlRadius
+                color: "transparent"
+                border.color: Theme.focusRing
+            }
+        }
+    }
 
     component CardPreviewImage: Image {
         id: previewImage
@@ -139,13 +208,15 @@ Page {
         asynchronous: false
         retainWhileLoading: true
 
+        function clearPreviousFace() {
+            // Clear immediately, then read the candidate after its bindings settle.
+            retainWhileLoading = false; source = ""
+            readyIdentity = ""; readySource = ""; displayedIdentity = previewIdentity
+            retainWhileLoading = true
+            Qt.callLater(refreshPreviewSource)
+        }
         function refreshPreviewSource() {
-            if (displayedIdentity !== previewIdentity) {
-                // A ready texture may bridge a refresh, but never a different card or project.
-                retainWhileLoading = false; source = ""
-                readyIdentity = ""; readySource = ""; displayedIdentity = previewIdentity
-                retainWhileLoading = true
-            }
+            if (displayedIdentity !== previewIdentity) return
             if (previewIdentity.length && candidateSource.length) source = candidateSource
         }
         function rememberReadyImage() {
@@ -153,10 +224,10 @@ Page {
                 readyIdentity = previewIdentity; readySource = source.toString()
             }
         }
-        onPreviewIdentityChanged: refreshPreviewSource()
-        onCandidateSourceChanged: refreshPreviewSource()
+        onPreviewIdentityChanged: clearPreviousFace()
+        onCandidateSourceChanged: Qt.callLater(refreshPreviewSource)
         onStatusChanged: rememberReadyImage()
-        Component.onCompleted: { refreshPreviewSource(); rememberReadyImage() }
+        Component.onCompleted: clearPreviousFace()
     }
 
     function menuIdentity(includeCard) { return JSON.stringify([backend.projectId, backend.bundlePath, controller.draft.artifact_id || "", includeCard ? selectedCardId : ""]) }
@@ -167,21 +238,56 @@ Page {
         if (!cards.some(c => c.id === selectedCardId)) selectedCardId = cards.length ? cards[0].id : ""
         dirty = false
         if (layoutBatchUndo && !layoutBatchUndoMatches()) layoutBatchUndo = null
+        if (cardRemoval && (cardRemoval.identity !== menuIdentity(false)
+            || cards.some(card => card.id === cardRemoval.card.id))) cardRemoval = null
     }
-    function changed(next) {
+    function changed(next, group = "") {
+        if (versionSaving) return false
+        history.remember(composition, selectedCardId, group)
         layoutBatchUndo = null
         composition = next; dirty = true; localError = ""
         controller.invalidateReview(); saveTimer.restart()
+        return true
+    }
+    function saveEdit(next) {
+        if (versionSaving) return false
+        const before = composition, cardId = selectedCardId
+        saveTimer.stop()
+        if (!controller.save(next)) {
+            if (dirty) saveTimer.restart()
+            return false
+        }
+        if (before !== composition) history.remember(before, cardId)
+        layoutBatchUndo = null; localError = ""
+        if (visible) previewTimer.restart()
+        return true
+    }
+    function restoreDraft(redo) {
+        if (versionSaving) return false
+        return history.restore(redo, composition, selectedCardId, (snapshot, cardId) => {
+            saveTimer.stop()
+            if (!controller.save(snapshot)) {
+                if (dirty) saveTimer.restart()
+                return false
+            }
+            // A quick undo can return to the saved draft before the edited text was autosaved.
+            if (dirty) synchronize()
+            layoutBatchUndo = null; localError = ""
+            if (cards.some(card => card.id === cardId)) selectedCardId = cardId
+            previewTimer.restart()
+            return true
+        })
     }
     function setField(key, value) {
         if (composition[key] === value) return
-        const next = copy(composition); next[key] = value; changed(next)
+        const next = copy(composition); next[key] = value
+        changed(next, typeof value === "string" ? "set:" + key : "")
     }
     function setTemplateText(slot, value) {
         if (!frontTemplate || !currentCard || CardListImport.utf8Length(value) > 2048) return
         const fields = copy(currentCard.template_fields || {})
         Object.defineProperty(fields, slot, {value: value, enumerable: true, writable: true, configurable: true})
-        setCardField("template_fields", fields)
+        setCardField("template_fields", fields, false, "template:" + slot)
     }
     function saveTemplatePalette(name, colors, identity) {
         if (!frontTemplate || !currentCard || identity !== menuIdentity(true) || !flush()) return false
@@ -190,10 +296,9 @@ Page {
         Object.defineProperty(palettes, name, {value: colors, enumerable: true, writable: true, configurable: true})
         next.front_template.palettes = palettes
         next.cards.find(card => card.id === selectedCardId).palette = name
-        if (!controller.save(next)) return false
-        localError = ""; previewTimer.restart(); return true
+        return saveEdit(next)
     }
-    function setCardField(key, value, saveImmediately = false) {
+    function setCardField(key, value, saveImmediately = false, group = "") {
         if (!currentCard) return false
         if (currentCard[key] === value) return true
         if (key === "layout" && value && !composition.layout) {
@@ -203,21 +308,22 @@ Page {
             && currentCard.layout && currentCard.layout.blocks !== undefined) {
             value = copy(value); value.blocks = copy(currentCard.layout.blocks)
         }
-        const next = copy(composition), index = next.cards.findIndex(c => c.id === selectedCardId)
-        next.cards[index][key] = value
-        if (key === "rules") next.cards[index].text_material = null
-        if (JSON.stringify(next) === JSON.stringify(composition)) return true
-        if (saveImmediately) {
-            saveTimer.stop()
-            if (!controller.save(next)) return false
-            localError = ""; if (visible) previewTimer.restart(); return true
-        }
-        changed(next); return true
+        if (value && typeof value === "object" && JSON.stringify(value) === JSON.stringify(currentCard[key])) return true
+        const nextCards = cards.slice(), index = nextCards.findIndex(c => c.id === selectedCardId)
+        const edited = Object.assign({}, currentCard, {[key]: value})
+        if (key === "rules") edited.text_material = null
+        nextCards[index] = edited
+        const next = Object.assign({}, composition, {cards: nextCards})
+        if (saveImmediately) return saveEdit(next)
+        const textField = typeof value === "string" && key !== "palette"
+        return changed(next, (group || textField) ? selectedCardId + ":" + (group || key) : "")
     }
     function flush() {
+        if (versionSaving) return false
         saveTimer.stop()
         if (!dirty) return true
         if (!controller.save(composition)) return false
+        history.editGroup = ""
         dirty = false; if (visible) previewTimer.restart(); return true
     }
     function layoutContextIdentity() {
@@ -237,10 +343,11 @@ Page {
         if (!flush() || !currentCard) return false
         if (!composition.layout) {
             localError = qsTr("Choose a flexible default layout for this set before changing a card’s layout.")
-            setLayoutDialog.open(); return false
+            openSetLayout(); return false
         }
-        if (!controller.showCard(selectedCardId)) return false
-        inspectorTab = 1; layoutForSet = false; showBlockLayoutChoices = false; blockEditingRequested = true
+        if (!currentCardPreviewSource && !controller.showCard(selectedCardId)) return false
+        openCardLayout()
+        showBlockLayoutChoices = false; blockEditingRequested = true
         return blockEditor.enter()
     }
     function openPresetSave(perCard) {
@@ -249,10 +356,10 @@ Page {
         }
         if (!flush()) return false
         if (!composition.layout) {
-            localError = qsTr("Choose a flexible layout before saving or applying presets."); setLayoutDialog.open(); return false
+            localError = qsTr("Choose a flexible layout before saving or applying presets."); openSetLayout(); return false
         }
-        if (!controller.showCard(selectedCardId)) return false
-        const value = perCard ? currentLayout : controller.preview.default_layout || ({})
+        if (!currentCardPreviewSource && !controller.showCard(selectedCardId)) return false
+        const value = perCard ? currentLayout : previewSnapshot.default_layout || ({})
         presetSave.openForLayout(value, layoutContextIdentity()); return true
     }
     function openBatchLayout() {
@@ -261,7 +368,7 @@ Page {
         }
         if (!flush()) return false
         if (!composition.layout) {
-            localError = qsTr("Choose a flexible layout before saving or applying presets."); setLayoutDialog.open(); return false
+            localError = qsTr("Choose a flexible layout before saving or applying presets."); openSetLayout(); return false
         }
         batchLayout.openForCards(cards, selectedCardId, layoutContextIdentity()); return true
     }
@@ -279,12 +386,11 @@ Page {
         const layout = layoutPresets.validatedConfiguration(configuration), ids = new Set(cardIds)
         if (!Object.keys(layout).length || !ids.size || ids.size !== cardIds.length
             || cardIds.some(id => !cards.some(card => card.id === id))) return false
-        const before = copy(composition), next = copy(composition)
+        const next = copy(composition)
         for (const card of next.cards) if (ids.has(card.id)) card.layout = copy(layout)
         if (JSON.stringify(next) === JSON.stringify(composition)) { batchLayout.close(); return true }
-        saveTimer.stop()
-        if (!controller.save(next)) { batchLayout.error = controller.error; return false }
-        layoutBatchUndo = {context: menuIdentity(false), before: before, after: JSON.stringify(composition),
+        if (!saveEdit(next)) { batchLayout.error = controller.error; return false }
+        layoutBatchUndo = {context: menuIdentity(false), after: JSON.stringify(composition),
             digest: controller.draft.draft_digest || "", source: JSON.stringify(controller.source)}
         localError = ""; if (visible) previewTimer.restart(); batchLayout.close(); return true
     }
@@ -292,10 +398,7 @@ Page {
         if (!layoutBatchUndoMatches()) {
             localError = qsTr("The cards changed after the batch. Your later edits were kept."); return false
         }
-        const previous = copy(layoutBatchUndo.before)
-        saveTimer.stop()
-        if (!controller.save(previous)) return false
-        layoutBatchUndo = null; localError = ""; if (visible) previewTimer.restart(); return true
+        return restoreDraft(false)
     }
     function setBackConfiguration(value) {
         if (sessionProject !== backend.projectId || sessionPath !== backend.bundlePath) return false
@@ -324,28 +427,43 @@ Page {
         clearCardFilter(); checkedDigest = ""
         if (sessionProject !== backend.projectId || sessionPath !== backend.bundlePath) {
             sessionProject = backend.projectId; sessionPath = backend.bundlePath; dirty = false; composition = ({cards: []})
-            selectedCardId = ""; clearArtwork()
+            selectedCardId = ""; clearArtwork(); history.clear()
         }
         if (!flush()) return
         controller.refresh()
         if (artifactId && artifactId.length) {
-            if (!controller.load(artifactId)) return
+            if (!loadKit(artifactId)) return
         } else if (!controller.draft.artifact_id) {
-            if (savedKits.length > 1) { if (!controller.load(savedKits[1].id)) return }
-            else if (!controller.beginNew()) return
+            if (!loadKit(savedKits.length > 1 ? savedKits[1].id : "")) return
+        } else {
+            synchronize(); resumeArtworkEdit(); showLoadedCard()
         }
-        synchronize(); resumeArtworkEdit(); controller.showCard(selectedCardId); open()
+        open()
     }
     function newKit() {
-        if (flush() && controller.beginNew()) { clearCardFilter(); clearArtwork(); synchronize(); controller.showCard(selectedCardId) }
+        if (flush() && loadKit("")) clearCardFilter()
     }
     function requestReloadDraft() { if (dirty) reloadConfirmation.open(); else reloadSavedDraft() }
     function reloadSavedDraft() {
         saveTimer.stop()
-        if (controller.load(controller.draft.artifact_id)) { clearArtwork(); synchronize(); resumeArtworkEdit(); controller.showCard(selectedCardId) }
+        if (controller.draft.artifact_id) loadKit(controller.draft.artifact_id)
     }
     function selectKit(artifactId) {
-        if (artifactId && flush() && controller.load(artifactId)) { clearCardFilter(); clearArtwork(); synchronize(); resumeArtworkEdit(); controller.showCard(selectedCardId) }
+        if (artifactId && flush() && loadKit(artifactId)) clearCardFilter()
+    }
+    function loadKit(artifactId) {
+        previewTimer.stop(); loadingKit = true
+        const loaded = artifactId ? controller.load(artifactId) : controller.beginNew()
+        if (loaded) {
+            history.clear(); layoutBatchUndo = null
+            clearArtwork(); synchronize(); resumeArtworkEdit()
+        }
+        loadingKit = false
+        if (loaded) showLoadedCard()
+        return loaded
+    }
+    function showLoadedCard() {
+        previewTimer.restart()
     }
     function clearCardFilter() { cardQuery = ""; attentionOnly = false }
     function addCard() {
@@ -358,17 +476,16 @@ Page {
     function ensureAssistantLayout() {
         if (composition.layout) return true
         localError = qsTr("Choose a flexible layout or start a new set before creating cards with AI. The saved cards keep their original layout until you choose.")
-        setLayoutDialog.open(); return false
+        openSetLayout(); return false
     }
     function openAssistant() {
         if (!flush() || !ensureAssistantLayout()) return false
         appendSaveError = ""; assistantDialog.open(); return true
     }
     function saveAppendedCards(next, firstCardId) {
-        saveTimer.stop()
         appendSaveError = ""
         // Keep the draft and reviewed candidate intact until saving succeeds.
-        if (!controller.save(next)) { appendSaveError = controller.error; return false }
+        if (!saveEdit(next)) { appendSaveError = controller.error; return false }
         clearCardFilter(); localError = ""; selectedCardId = firstCardId
         if (visible) previewTimer.restart()
         return true
@@ -450,16 +567,35 @@ Page {
         next.cards.splice(to, 0, next.cards.splice(index, 1)[0]); changed(next)
     }
     function removeCard() {
-        if (cards.length < 2) return
+        if (!currentCard || cards.length < 2) return false
         const next = copy(composition), index = next.cards.findIndex(c => c.id === selectedCardId)
-        next.cards.splice(index, 1); changed(next)
+        cardRemoval = {identity: menuIdentity(false), card: next.cards[index], title: cardName(currentCard), index: index,
+            left: index > 0 ? next.cards[index - 1].id : "", right: index + 1 < next.cards.length ? next.cards[index + 1].id : ""}
+        next.cards.splice(index, 1)
+        changed(next)
         selectedCardId = next.cards[Math.min(index, next.cards.length - 1)].id
+        return true
+    }
+    function undoCardRemoval() {
+        if (!canUndoCardRemoval) return false
+        const removal = cardRemoval, next = copy(composition)
+        const right = next.cards.findIndex(c => c.id === removal.right)
+        const left = next.cards.findIndex(c => c.id === removal.left)
+        const index = right >= 0 ? right : left >= 0 ? left + 1 : Math.min(removal.index, next.cards.length)
+        next.cards.splice(index, 0, removal.card)
+        const previous = history.undoStack[history.undoStack.length - 1]
+        if (previous && JSON.stringify(previous.composition) === JSON.stringify(next)) {
+            if (!restoreDraft(false)) return false
+        } else if (!saveEdit(next)) return false
+        cardRemoval = null
+        clearCardFilter(); selectedCardId = removal.card.id; previewTimer.restart()
+        return true
     }
     function cardState(card) {
         if (!card) return ""
         if (artworkTargetExists && editingArtwork && card.id === artworkCardId)
             return artworkCandidate ? qsTr("Review returned artwork") : qsTr("Artwork edit in progress")
-        const state = (controller.preview.cards || []).find(item => item.id === card.id)
+        const state = previewCardsById[card.id]
         const issues = state ? state.issues || [] : []
         if (issues.indexOf("image_crop_limit") >= 0) return qsTr("Use the full image or artwork with different proportions")
         if (issues.indexOf("layout_overflow") >= 0) return qsTr("Shorten text or change the layout")
@@ -480,7 +616,7 @@ Page {
         return image ? image.name : qsTr("Untitled card")
     }
     function cardNeedsAttention(card) {
-        const state = (controller.preview.cards || []).find(item => item.id === card.id)
+        const state = previewCardsById[card.id]
         return !!state && !state.content_ready && (state.issues || []).length > 0
     }
     function checkCards() {
@@ -519,7 +655,7 @@ Page {
         if (!flush()) return false
         if (!composition.layout && !frontTemplate) {
             localError = qsTr("Choose a flexible layout or start a new set before adding complete card images. The saved cards keep their original layout until you choose.")
-            setLayoutDialog.open(); return false
+            openSetLayout(); return false
         }
         return imageIntake.chooseFiles()
     }
@@ -560,9 +696,8 @@ Page {
         return {ok: saved, message: saved ? notice : controller.error}
     }
     function acceptAndPrint() {
-        if (!flush()) return false
+        if (cardPrint.running || !flush()) return false
         previewTimer.stop()
-        let acceptedNow = false
         if (!controller.currentAccepted) {
             if (!controller.review(selectedCardId)) return false
             if (imageCropLimited) { localError = imageCropMessage; return false }
@@ -574,42 +709,64 @@ Page {
                 localError = qsTr("Complete the content needed by each card’s layout before printing.")
                 return false
             }
-            if (!controller.accept()) return false
-            acceptedNow = true
         }
         const namedCards = cards.map(card => ({id: card.id, title: cardName(card)}))
-        const opened = printDialog.openForSource(controller.source, controller.preview.print_defaults, namedCards, selectedCardId)
-        if (!opened && acceptedNow) localError = qsTr("The card version was accepted. Adjust the print layout in the opened window to continue.")
-        return opened
+        const defaults = controller.preview.print_defaults
+        const physicalSize = (controller.preview.template || {}).print_size_mm || null
+        if (controller.currentAccepted)
+            return printDialog.openForSource(controller.source, defaults, namedCards, selectedCardId, physicalSize)
+        const target = {artifact_id: controller.draft.artifact_id, draft_digest: controller.draft.draft_digest,
+            identity: menuIdentity(false)}
+        return printDialog.openForDraft(target, defaults, namedCards, selectedCardId, physicalSize)
+    }
+    function adoptPrintDraft(target) {
+        if (dirty || target.identity !== menuIdentity(false) || target.draft_digest !== controller.draft.draft_digest
+            || !controller.accept()) return null
+        return copy(controller.source)
     }
     function saveVersion() {
-        if (!flush() || !controller.review(selectedCardId)) return false
-        return controller.accept()
+        return canSaveVersion && flush() && controller.saveVersion(selectedCardId)
     }
     function exportAcceptedFiles() {
         if (!flush() || !controller.canExport) return false
         zipExport.projectId = backend.projectId; zipExport.projectPath = backend.bundlePath
         zipExport.sourcePin = copy(controller.source); zipExport.open(); return true
     }
-    function openSetLayout() { setLayoutDialog.open() }
+    function showCardContent() {
+        inspectorPage = "content"
+    }
+    function openCardLayout() {
+        if (!currentCard || frontTemplate) return false
+        inspectorPage = "cardLayout"
+        return true
+    }
+    function openSetLayout() {
+        inspectorPage = "setLayout"
+    }
+    function openProjectSettings() {
+        if (!backend.projectOpen || !flush()) return false
+        projectSettings.open(); return true
+    }
+    function setProportions() {
+        const width = composition.canvas_width || 750
+        const height = composition.canvas_height || 1050
+        let first = width, second = height
+        while (second) {
+            const remainder = first % second
+            first = second; second = remainder
+        }
+        return (width / first) + " : " + (height / first)
+    }
     function artworkName() {
         if (!currentCard || !currentCard.artwork) return qsTr("Add an image")
         const artwork = backend.artifacts.find(item => item.id === currentCard.artwork.artifact_id)
         return artwork ? artwork.name : qsTr("Selected image")
-    }
-    function artworkIndex() {
-        if (!currentCard || !currentCard.artwork) return 0
-        return Math.max(0, images.findIndex(a => a.id === currentCard.artwork.artifact_id))
     }
     function bindArtwork(cardId, source) {
         if (sessionProject !== backend.projectId || sessionPath !== backend.bundlePath) return false
         const next = copy(composition), index = next.cards.findIndex(c => c.id === cardId)
         if (index < 0) return false
         next.cards[index].artwork = source; changed(next); return flush()
-    }
-    function chooseArtwork(index) {
-        if (!currentCard || index < 1 || index >= images.length) return
-        bindArtwork(selectedCardId, pin(images[index]))
     }
     function clearArtwork() {
         artworkCardId = ""; artworkProject = ""; artworkPath = ""; artworkKitId = ""; artworkArtifactId = ""
@@ -622,11 +779,11 @@ Page {
             Math.max(1, Math.ceil(canvasSize.height * scale)))
     }
     function openLargePreview() {
-        if (!controller.previewSource.length) return false
-        largePreview.svgSource = controller.previewSource
+        if (!displayCardSource.length) return false
+        largePreview.svgSource = displayCardSource
         largePreview.canvasWidth = previewCanvasSize.width
         largePreview.canvasHeight = previewCanvasSize.height
-        largePreview.cardTitle = currentCard ? cardName(currentCard) : ""
+        largePreview.cardTitle = editingSetLayout ? qsTr("Layout preview") : currentCard ? cardName(currentCard) : ""
         largePreview.actualSize = true
         largePreview.open(); return true
     }
@@ -660,14 +817,14 @@ Page {
     }
     function artworkBrief() {
         const fields = currentCard.template_fields || ({})
-        const artworkWindow = (controller.preview.template || {}).artwork_window
+        const artworkWindow = (previewSnapshot.template || {}).artwork_window
             || (currentLayout.mode === "image" ? {width: previewCanvasSize.width, height: previewCanvasSize.height} : {})
         return codexArtwork.makePrompt({name: cardName(currentCard), alternate: fields["name-en"] || "",
             stage: fields.stage || "", brief: composition.brief || "", style: composition.style || "",
             direction: currentCard.art_prompt || "", window: artworkWindow})
     }
     function openCodexArtwork() {
-        if (!currentCard || !flush() || !controller.showCard(selectedCardId)) return false
+        if (!currentCard || !flush() || (!currentCardPreviewSource && !controller.showCard(selectedCardId))) return false
         if (currentPreview.artwork_visible === false) {
             localError = qsTr("Choose a layout that shows artwork before generating an image.")
             return false
@@ -740,19 +897,23 @@ Page {
         else artworkCandidateSource = ""
     }
     onArtworkCandidateChanged: updateArtworkPreview()
-    onThumbnailDraftDigestChanged: thumbnailTimer.restart()
+    onThumbnailDraftDigestChanged: {
+        previewTimer.restart()
+        thumbnailTimer.restart()
+    }
+    onVisibleChanged: if (visible) previewTimer.restart()
     onSelectedCardIdChanged: {
         showHiddenText = false
         blockEditingRequested = false; showBlockLayoutChoices = false
         imageMenu.close(); cardActions.close()
-        if (!dirty && selectedCardId.length) controller.showCard(selectedCardId)
+        history.editGroup = ""
+        if (!loadingKit) previewTimer.restart()
     }
     function resetInspectorScroll() {
         if (inspectorScroll.contentItem && inspectorScroll.contentItem.contentY !== undefined)
             inspectorScroll.contentItem.contentY = 0
     }
-    onInspectorTabChanged: Qt.callLater(resetInspectorScroll)
-    onLayoutForSetChanged: Qt.callLater(resetInspectorScroll)
+    onInspectorPageChanged: Qt.callLater(resetInspectorScroll)
     Connections {
         target: root.controller
         function onDocumentChanged() { root.synchronize() }
@@ -765,9 +926,12 @@ Page {
                 saveTimer.stop(); previewTimer.stop(); root.dirty = false; root.close()
                 shapeTaskDialog.close(); codexDialog.close(); refinementDialog.close(); root.clearArtwork()
                 assistantDialog.close(); root.assistant.discard()
-                presetSave.close(); batchLayout.close(); backImport.close(); root.layoutBatchUndo = null
+                presetSave.close(); batchLayout.close(); backImport.close(); root.layoutBatchUndo = null; root.cardRemoval = null
+                history.clear()
                 root.blockEditingRequested = false; root.showBlockLayoutChoices = false; blockEditor.cancelGesture()
-                listDialog.close(); largePreview.close(); imageImport.close(); zipExport.close(); printDialog.close(); setLayoutDialog.close()
+                listDialog.close(); largePreview.close(); imageImport.close(); imagePicker.close()
+                zipExport.close(); printDialog.close(); projectSettings.close()
+                root.showCardContent()
             }
         }
     }
@@ -779,8 +943,25 @@ Page {
                 root.artworkCandidateId = candidateId
         }
     }
+    CardDraftHistory { id: history }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: root.visible && root.canUndoDraft; onActivated: root.restoreDraft(false) }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: root.visible && root.canRedoDraft; onActivated: root.restoreDraft(true) }
     Timer { id: saveTimer; interval: 500; onTriggered: root.flush() }
-    Timer { id: previewTimer; interval: 200; onTriggered: if (root.visible && !root.dirty && root.selectedCardId.length) root.controller.showCard(root.selectedCardId) }
+    Timer {
+        id: previewTimer
+        interval: 0
+        onTriggered: {
+            if (root.loadingKit || !root.visible || root.sessionProject !== root.backend.projectId
+                || root.sessionPath !== root.backend.bundlePath) return
+            const draft = root.draftSnapshot
+            root.previews.configure(draft.artifact_id || "", draft.draft_digest || "", draft.composition || ({}))
+            const ids = root.visibleRows.map(row => row.card.id)
+            const index = ids.indexOf(root.selectedCardId)
+            const nearby = index < 0 ? [] : [ids[index + 1], ids[index - 1]].filter(id => !!id)
+            root.previews.showCard(
+                root.reviewedPreview.selected_card_id === root.selectedCardId ? "" : root.selectedCardId, nearby)
+        }
+    }
     FileDialog {
         id: imageImport
         property string cardId: ""
@@ -822,28 +1003,32 @@ Page {
         RowLayout {
             Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
             Rectangle {
-                Layout.preferredWidth: root.width < 1180 ? 184 : 204
+                Layout.preferredWidth: root.narrowWorkbench ? 204 : 226
                 Layout.fillHeight: true
                 color: Theme.chrome
                 ColumnLayout {
-                    anchors.fill: parent; anchors.margins: 14; spacing: 8
+                    anchors.fill: parent; anchors.margins: 11; spacing: 8
                     RowLayout {
                         Layout.fillWidth: true
-                        Label { Layout.fillWidth: true; text: qsTr("Cards"); font.pixelSize: 13; font.weight: Font.DemiBold; color: Theme.text }
-                        Label { text: root.cards.length; font.pixelSize: 12; color: Theme.muted }
+                        Label { Layout.fillWidth: true; text: qsTr("Cards"); font.pixelSize: Theme.fontBody; font.weight: Font.DemiBold; color: Theme.text }
+                        Label { text: root.cards.length; font.pixelSize: Theme.fontSection; color: Theme.muted }
                         ShapeIconButton {
                             id: addButton
                             objectName: "cardKitAddMenuButton"
+                            visible: !root.editingSetLayout
+                            enabled: !root.versionSaving
+                            buttonSize: 28; iconSize: 16
                             source: "../../icons/add.svg"; toolTipText: qsTr("Add cards")
                             onClicked: { addMenu.targetIdentity = root.menuIdentity(false); addMenu.popup(addButton, 0, addButton.height) }
                         }
                     }
-                    RowLayout {
-                        Layout.fillWidth: true; spacing: 2
+                    Item {
+                        Layout.fillWidth: true; implicitHeight: Theme.controlHeight
                         ShapeTextField {
                             id: cardSearch
                             objectName: "deckCardSearch"
-                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            anchors.fill: parent
+                            leftPadding: 29; rightPadding: 29
                             text: root.cardQuery; placeholderText: qsTr("Search cards")
                             Accessible.name: placeholderText
                             onTextEdited: root.cardQuery = text
@@ -853,7 +1038,13 @@ Page {
                             }
                             Keys.onEscapePressed: if (root.cardQuery.length) root.cardQuery = ""
                         }
+                        ShapeIcon {
+                            anchors.left: parent.left; anchors.leftMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                            width: 14; height: 14; size: 14; color: Theme.muted
+                            source: "../../icons/search.svg"
+                        }
                         ShapeIconButton {
+                            anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter
                             visible: root.cardQuery.length > 0
                             buttonSize: 26; iconSize: 13; source: "../../icons/close.svg"
                             toolTipText: qsTr("Clear search")
@@ -862,7 +1053,8 @@ Page {
                     }
                     ShapeButton {
                         objectName: "deckCheckCards"
-                        Layout.fillWidth: true; expanded: true; quiet: true
+                        visible: !root.editingSetLayout || root.attentionOnly
+                        compact: true; quiet: true; alignContentLeft: true; iconSize: 14
                         iconSource: "../../icons/verified.svg"
                         selected: root.attentionOnly
                         text: root.attentionOnly ? qsTr("Show all cards")
@@ -880,7 +1072,7 @@ Page {
                     ListView {
                         id: cardList
                         objectName: "cardKitCardList"
-                        readonly property int rowHeight: 64
+                        readonly property int rowHeight: root.narrowWorkbench ? 70 : 76
                         Layout.fillWidth: true; Layout.fillHeight: true
                         model: root.visibleRows; spacing: 4; clip: true
                         currentIndex: root.visibleRows.findIndex(row => row.card.id === root.selectedCardId)
@@ -905,19 +1097,23 @@ Page {
                         onCurrentIndexChanged: Qt.callLater(keepCurrentVisible)
                         onCountChanged: { Qt.callLater(keepCurrentVisible); thumbnailTimer.restart() }
                         onHeightChanged: { Qt.callLater(keepCurrentVisible); thumbnailTimer.restart() }
-                        onContentYChanged: thumbnailTimer.restart()
+                        onRowHeightChanged: { Qt.callLater(keepCurrentVisible); thumbnailTimer.restart() }
+                        onContentYChanged: if (!thumbnailTimer.running) thumbnailTimer.start()
                         onVisibleChanged: if (visible) { Qt.callLater(keepCurrentVisible); thumbnailTimer.restart() }
                         Timer {
                             id: thumbnailTimer
-                            interval: 65
+                            interval: 45
                             onTriggered: {
-                                if (!cardList.visible || cardList.height <= 0 || root.dirty || !root.thumbnailDraftDigest) return
+                                if (!cardList.visible || cardList.height <= 0 || !root.thumbnailDraftDigest
+                                    || root.previews.draftDigest !== root.thumbnailDraftDigest) return
                                 const pitch = cardList.rowHeight + cardList.spacing
                                 const top = cardList.contentY - cardList.originY
                                 const first = Math.max(0, Math.floor(top / pitch) - 1)
                                 const end = Math.min(cardList.count, Math.ceil((top + cardList.height) / pitch) + 1)
-                                root.thumbnails.request(root.controller.draft.artifact_id || "",
-                                    root.thumbnailDraftDigest, root.visibleRows.slice(first, end).map(row => row.card.id))
+                                const ids = root.visibleRows.slice(first, end).map(row => row.card.id)
+                                const selected = ids.indexOf(root.selectedCardId)
+                                if (selected > 0) ids.unshift(ids.splice(selected, 1)[0])
+                                root.previews.showRows(ids)
                             }
                         }
                         delegate: ItemDelegate {
@@ -925,124 +1121,195 @@ Page {
                             objectName: "cardKitRow-" + (cardRow.card.id || "")
                             required property var modelData
                             readonly property var card: modelData.card
-                            width: ListView.view.width; height: cardList.rowHeight; padding: 9; hoverEnabled: true
+                            width: ListView.view.width; height: cardList.rowHeight; padding: 7; hoverEnabled: true
                             onClicked: {
                                 if (!cardRow.card.id) return
                                 cardList.forceActiveFocus(Qt.MouseFocusReason)
                                 root.selectedCardId = cardRow.card.id
                             }
                             background: Rectangle {
-                                radius: 9
-                                color: root.selectedCardId === cardRow.card.id ? Theme.surfaceSelected : cardRow.hovered ? Theme.surfaceSubtle : "transparent"
+                                radius: Theme.controlRadius
+                                color: root.selectedCardId === cardRow.card.id ? Theme.accentSoft : cardRow.hovered ? Theme.surfaceSubtle : "transparent"
                             }
                             contentItem: RowLayout {
                                 spacing: 10
                                 Rectangle {
-                                    Layout.preferredWidth: 29; Layout.preferredHeight: 39
-                                    radius: 3; color: Theme.panelRaised; border.color: Theme.border
+                                    Layout.preferredWidth: root.narrowWorkbench ? 40 : 44
+                                    Layout.preferredHeight: root.narrowWorkbench ? 56 : 62
+                                    radius: 4; color: Theme.panelRaised; border.color: Theme.border
                                     CardPreviewImage {
                                         id: thumbnail
                                         objectName: "cardKitThumbnail-" + (cardRow.card.id || "")
                                         anchors.fill: parent
+                                        opacity: root.editingSetLayout ? 0.66 : 1
                                         asynchronous: true
                                         previewIdentity: JSON.stringify([root.sessionProject, root.sessionPath,
-                                            root.controller.draft.artifact_id || "", root.thumbnailDraftDigest, cardRow.card.id])
-                                        readonly property string activeFace: root.selectedCardId !== cardRow.card.id ? ""
-                                            : root.blockEditorActive ? blockEditor.displaySource : root.currentCardPreviewSource
-                                        candidateSource: activeFace || (root.thumbnails.draftDigest === root.thumbnailDraftDigest
-                                            ? root.thumbnails.sources[cardRow.card.id] || "" : "")
+                                            root.draftSnapshot.artifact_id || "", cardRow.card.id])
+                                        candidateSource: root.previews.draftDigest === root.thumbnailDraftDigest
+                                            ? root.previews.thumbnails[cardRow.card.id] || "" : ""
                                     }
-                                    Label { anchors.centerIn: parent; visible: !thumbnail.previewReady && !thumbnail.retainedSource.length; text: cardRow.card.artwork ? "▧" : "Aa"; font.pixelSize: 11; color: Theme.muted }
+                                    ShapeIcon {
+                                        anchors.centerIn: parent; size: 15; color: Theme.muted
+                                        visible: !!cardRow.card.artwork && !thumbnail.previewReady && !thumbnail.retainedSource.length
+                                        source: "../../icons/image.svg"
+                                    }
+                                    Label { anchors.centerIn: parent; visible: !cardRow.card.artwork && !thumbnail.previewReady && !thumbnail.retainedSource.length; text: "Aa"; font.pixelSize: Theme.fontSection; color: Theme.muted }
                                 }
                                 ColumnLayout {
-                                    Layout.fillWidth: true; spacing: 6
-                                    Label { Layout.fillWidth: true; text: root.cardName(cardRow.card); elide: Text.ElideRight; color: Theme.text; font.pixelSize: 12; font.weight: root.selectedCardId === cardRow.card.id ? Font.DemiBold : Font.Normal }
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 1
+                                    Label { Layout.fillWidth: true; text: root.cardName(cardRow.card); textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.text; font.pixelSize: Theme.fontBody; font.weight: root.selectedCardId === cardRow.card.id ? Font.Medium : Font.Normal }
                                     RowLayout {
+                                        Layout.fillWidth: true; Layout.preferredHeight: 24; spacing: 4
                                         Label { objectName: "cardKitPosition-" + cardRow.card.id; text: String(cardRow.modelData.position).padStart(2, "0") + "  ·  ×" + (cardRow.card.quantity || 1); color: Theme.muted; font.pixelSize: 10 }
                                         Rectangle { width: 5; height: 5; radius: 3; color: Theme.warning; visible: root.cardNeedsAttention(cardRow.card) }
+                                        Item { Layout.fillWidth: true }
+                                        ShapeIconButton {
+                                            id: cardRowMenuButton
+                                            objectName: "cardKitRowMenu-" + (cardRow.card.id || "")
+                                            visible: !root.editingSetLayout && (cardRow.hovered || root.selectedCardId === cardRow.card.id)
+                                            buttonSize: 24; iconSize: 14; source: "../../icons/more.svg"; toolTipText: qsTr("Card actions")
+                                            onClicked: { root.selectedCardId = cardRow.card.id; cardActions.targetIdentity = root.menuIdentity(true); cardActions.popup(cardRowMenuButton, 0, cardRowMenuButton.height + 4) }
+                                        }
                                     }
-                                }
-                                ShapeIconButton {
-                                    id: cardRowMenuButton
-                                    objectName: "cardKitRowMenu-" + (cardRow.card.id || "")
-                                    visible: cardRow.hovered || root.selectedCardId === cardRow.card.id
-                                    buttonSize: 28; iconSize: Theme.compactIconSize; source: "../../icons/more.svg"; toolTipText: qsTr("Card actions")
-                                    onClicked: { root.selectedCardId = cardRow.card.id; cardActions.targetIdentity = root.menuIdentity(true); cardActions.popup(cardRowMenuButton, 0, cardRowMenuButton.height + 4) }
                                 }
                             }
                         }
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     }
-                    Label { Layout.fillWidth: true; text: qsTr("%1 copies in this set").arg(root.cards.reduce((sum, card) => sum + (card.quantity || 1), 0)); font.pixelSize: 11; color: Theme.muted; wrapMode: Text.WordWrap }
-                    ShapeButton { objectName: "deckCreateWithAI"; iconSource: "../../icons/sparkle.svg"; expanded: true; Layout.fillWidth: true; quiet: true; text: qsTr("Draft with Infer…"); visible: !root.frontTemplate; enabled: root.cards.length < 64 && !root.assistant.busy; onClicked: root.openAssistant() }
+                    Label { Layout.fillWidth: true; text: qsTr("%1 copies in this set").arg(root.totalCopies); font.pixelSize: Theme.fontSection; color: Theme.muted; wrapMode: Text.WordWrap }
+                    ShapeButton { objectName: "deckCreateWithAI"; iconSource: "../../icons/sparkle.svg"; expanded: true; Layout.fillWidth: true; quiet: true; text: qsTr("Draft with Infer…"); visible: !root.editingSetLayout && !root.frontTemplate; enabled: root.cards.length < 64 && !root.assistant.busy; onClicked: root.openAssistant() }
                 }
             }
             Rectangle { Layout.fillHeight: true; implicitWidth: 1; color: Theme.border }
             ColumnLayout {
                 Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
                 Rectangle {
-                    Layout.fillWidth: true; implicitHeight: 72; color: Theme.canvas
+                    Layout.fillWidth: true; implicitHeight: 56; color: Theme.canvas
                     RowLayout {
-                        anchors.fill: parent; anchors.leftMargin: 30; anchors.rightMargin: 24
+                        anchors.fill: parent; anchors.leftMargin: 22; anchors.rightMargin: 18
+                        spacing: 7
                         ColumnLayout {
-                            Layout.fillWidth: true; spacing: 5
-                            Label { Layout.fillWidth: true; text: root.currentCard ? root.cardName(root.currentCard) : qsTr("Your card"); color: Theme.text; font.pixelSize: 20; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                            Label { text: qsTr("Card %1 of %2").arg(Math.max(1, root.cards.findIndex(c => c.id === root.selectedCardId) + 1)).arg(root.cards.length); color: Theme.muted; font.pixelSize: 11 }
+                            Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 2
+                            Label {
+                                Layout.fillWidth: true; textFormat: Text.PlainText; color: Theme.text
+                                font.pixelSize: Theme.fontTitle; font.weight: Font.DemiBold; elide: Text.ElideRight
+                                text: root.editingSetLayout ? qsTr("Layout preview")
+                                    : root.currentCard ? root.cardName(root.currentCard) : qsTr("Your card")
+                            }
+                            Label {
+                                Layout.fillWidth: true; textFormat: Text.PlainText; color: Theme.muted
+                                font.pixelSize: Theme.fontSection; elide: Text.ElideRight
+                                text: root.editingSetLayout && root.currentCard
+                                    ? root.cardName(root.currentCard)
+                                    : qsTr("Card %1 of %2").arg(Math.max(1, root.cards.findIndex(c => c.id === root.selectedCardId) + 1)).arg(root.cards.length)
+                            }
                         }
-                        ShapeIconButton { objectName: "deckMoveCardUp"; source: "../../icons/arrow-up.svg"; toolTipText: qsTr("Move card up"); enabled: root.cards.findIndex(c => c.id === root.selectedCardId) > 0; onClicked: root.moveCard(-1) }
-                        ShapeIconButton { objectName: "deckMoveCardDown"; source: "../../icons/arrow-down.svg"; toolTipText: qsTr("Move card down"); enabled: root.cards.findIndex(c => c.id === root.selectedCardId) < root.cards.length - 1; onClicked: root.moveCard(1) }
-                        ShapeIconButton { objectName: "deckDuplicateCard"; source: "../../icons/duplicate.svg"; toolTipText: qsTr("Duplicate card"); enabled: root.currentCard !== null && root.cards.length < 64; onClicked: root.duplicateCard() }
-                        ShapeIconButton { objectName: "cardKitEnlargePreview"; source: "../../icons/zoom-in.svg"; toolTipText: qsTr("Enlarge"); enabled: root.controller.previewSource.length > 0; onClicked: root.openLargePreview() }
+                        ShapeIconButton { objectName: "deckMoveCardUp"; visible: !root.editingSetLayout; buttonSize: 28; iconSize: 16; source: "../../icons/arrow-up.svg"; toolTipText: qsTr("Move card up"); enabled: !root.versionSaving && root.cards.findIndex(c => c.id === root.selectedCardId) > 0; onClicked: root.moveCard(-1) }
+                        ShapeIconButton { objectName: "deckMoveCardDown"; visible: !root.editingSetLayout; buttonSize: 28; iconSize: 16; source: "../../icons/arrow-down.svg"; toolTipText: qsTr("Move card down"); enabled: !root.versionSaving && root.cards.findIndex(c => c.id === root.selectedCardId) < root.cards.length - 1; onClicked: root.moveCard(1) }
+                        ShapeIconButton { objectName: "deckDuplicateCard"; visible: !root.editingSetLayout; buttonSize: 28; iconSize: 16; source: "../../icons/duplicate.svg"; toolTipText: qsTr("Duplicate card"); enabled: !root.versionSaving && root.currentCard !== null && root.cards.length < 64; onClicked: root.duplicateCard() }
+                        ShapeIconButton { objectName: "cardKitEnlargePreview"; Layout.leftMargin: 4; buttonSize: 28; iconSize: 16; source: "../../icons/zoom-in.svg"; toolTipText: qsTr("Enlarge"); enabled: root.displayCardSource.length > 0; onClicked: root.openLargePreview() }
                     }
                 }
                 Rectangle {
                     id: canvas
                     objectName: "deckCardCanvas"
+                    readonly property bool previewUnavailable: cardFace.status === Image.Error
+                        || (!root.displayCardSource.length && root.previews.draftDigest === root.thumbnailDraftDigest
+                            && root.previews.unavailableCardId === root.selectedCardId)
+                    readonly property bool awaitingPreview: !!root.currentCard
+                        && !previewUnavailable && !cardFace.retainedSource.length
                     Layout.fillWidth: true; Layout.fillHeight: true
                     color: Theme.canvas
                     Rectangle {
-                        anchors.centerIn: parent; anchors.verticalCenterOffset: 5
-                        width: cardFace.paintedWidth + 3; height: cardFace.paintedHeight + 3
-                        radius: 2; visible: cardFace.status === Image.Ready; color: Theme.shadowSoft
+                        anchors.centerIn: parent; anchors.verticalCenterOffset: 3
+                        width: cardFace.paintedWidth + 2; height: cardFace.paintedHeight + 2
+                        radius: 3; visible: cardFace.status === Image.Ready; color: Theme.shadowSoft
                     }
                     CardPreviewImage {
                         id: cardFace
                         objectName: "cardKitPreviewImage"
-                        anchors.fill: parent; anchors.leftMargin: 34; anchors.rightMargin: 34; anchors.topMargin: 8; anchors.bottomMargin: 28
+                        anchors.fill: parent; anchors.leftMargin: 26; anchors.rightMargin: 26; anchors.topMargin: 7; anchors.bottomMargin: 18
                         previewIdentity: root.currentCard ? root.menuIdentity(true) : ""
-                        candidateSource: root.blockEditorActive ? blockEditor.displaySource : root.currentCardPreviewSource
+                        candidateSource: root.displayCardSource
+                        asynchronous: true
                         // Keep the vector faces sharp when the fitted card occupies Retina pixels.
                         sourceSize: root.previewRasterSize(width, height, root.previewCanvasSize, Screen.devicePixelRatio)
-                        cache: false
                     }
-                    Label { anchors.centerIn: parent; width: parent.width - 60; visible: !cardFace.source.toString().length; text: qsTr("Your card will appear here as you edit."); wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: Theme.muted }
-                    MouseArea { anchors.fill: cardFace; enabled: !blockOverlay.visible && root.controller.previewSource.length > 0; cursorShape: Qt.PointingHandCursor; onDoubleClicked: root.openLargePreview() }
+                    Label {
+                        anchors.centerIn: parent; width: parent.width - 60
+                        visible: !root.currentCard || canvas.previewUnavailable
+                        text: root.currentCard ? qsTr("Preview unavailable") : qsTr("Your card will appear here as you edit.")
+                        wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: Theme.muted
+                    }
+                    BusyIndicator {
+                        id: faceLoading
+                        property bool delayed: false
+                        anchors.centerIn: parent; width: 26; height: 26
+                        running: canvas.awaitingPreview && delayed
+                        visible: running
+                    }
+                    Timer {
+                        interval: 120
+                        running: canvas.awaitingPreview
+                        onTriggered: faceLoading.delayed = true
+                    }
+                    onAwaitingPreviewChanged: if (!awaitingPreview) faceLoading.delayed = false
+                    MouseArea { anchors.fill: cardFace; enabled: !blockOverlay.visible && root.displayCardSource.length > 0; cursorShape: Qt.PointingHandCursor; onDoubleClicked: root.openLargePreview() }
                     CardBlockOverlay {
                         id: blockOverlay
                         editor: blockEditor
                         x: cardFace.x + (cardFace.width - cardFace.paintedWidth) / 2
                         y: cardFace.y + (cardFace.height - cardFace.paintedHeight) / 2
                         width: cardFace.paintedWidth; height: cardFace.paintedHeight
-                        visible: root.blockEditorActive && root.inspectorTab === 1 && !root.layoutForSet && width > 0 && height > 0
+                        visible: root.blockEditorActive && root.editingCardLayout && width > 0 && height > 0
                         enabled: blockEditor.editingEnabled
                     }
                 }
                 Rectangle {
-                    Layout.fillWidth: true; implicitHeight: 38; color: Theme.canvas
-                    Label { anchors.centerIn: parent; text: root.currentCard ? root.cardState(root.currentCard) : ""; color: root.currentCard && root.cardNeedsAttention(root.currentCard) ? Theme.warning : Theme.muted; font.pixelSize: 11 }
+                    Layout.fillWidth: true; implicitHeight: 29; color: Theme.canvas
+                    Label {
+                        anchors.centerIn: parent
+                        text: root.editingSetLayout ? (root.layoutPreviewSource.length ? qsTr("Artwork and card text dimmed") : "")
+                            : root.currentCard ? root.cardState(root.currentCard) : ""
+                        color: !root.editingSetLayout && root.currentCard && root.cardNeedsAttention(root.currentCard) ? Theme.warning : Theme.muted
+                        font.pixelSize: Theme.fontSection
+                    }
                 }
             }
             Rectangle { Layout.fillHeight: true; implicitWidth: 1; color: Theme.border }
             Rectangle {
                 objectName: "deckInspector"
-                Layout.preferredWidth: root.width < 1180 ? 292 : 316
+                Layout.preferredWidth: root.narrowWorkbench ? 300 : 324
                 Layout.fillHeight: true; color: Theme.chrome
                 ColumnLayout {
                     anchors.fill: parent; spacing: 0
-                    RowLayout {
-                        Layout.fillWidth: true; Layout.margins: 14; spacing: 4
-                        ShapeButton { objectName: "deckContentTab"; iconSource: "../../icons/edit.svg"; Layout.fillWidth: true; expanded: true; quiet: true; selected: root.inspectorTab === 0; text: qsTr("Content"); onClicked: root.inspectorTab = 0 }
-                        ShapeButton { objectName: "deckLayoutTab"; iconSource: "../../icons/layout.svg"; Layout.fillWidth: true; expanded: true; quiet: true; selected: root.inspectorTab === 1; text: qsTr("Layout"); onClicked: root.inspectorTab = 1 }
+                    TabBar {
+                        objectName: "deckInspectorTabs"
+                        Layout.fillWidth: true
+                        padding: 0
+                        spacing: 0
+                        currentIndex: root.editingSetLayout ? 1 : 0
+                        onCurrentIndexChanged: {
+                            if (currentIndex === 1 && !root.editingSetLayout) root.openSetLayout()
+                            else if (currentIndex === 0 && root.editingSetLayout) root.showCardContent()
+                        }
+                        background: Rectangle {
+                            color: Theme.chrome
+                            Rectangle {
+                                anchors.left: parent.left; anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: 1; color: Theme.border
+                            }
+                        }
+                        InspectorTab {
+                            objectName: "deckContentTab"
+                            text: qsTr("Content")
+                            onClicked: if (root.editingCardLayout) root.showCardContent()
+                        }
+                        InspectorTab {
+                            objectName: "deckLayoutTab"
+                            text: qsTr("Layout")
+                        }
                     }
                     ScrollView {
                         id: inspectorScroll
@@ -1051,35 +1318,39 @@ Page {
                         contentWidth: availableWidth; clip: true
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         ColumnLayout {
-                            width: inspectorScroll.availableWidth; spacing: 18
+                            width: inspectorScroll.availableWidth; spacing: 12
+                            enabled: !root.versionSaving
                             ColumnLayout {
                                 objectName: "deckContentInspector"
-                                visible: root.inspectorTab === 0
-                                Layout.fillWidth: true; Layout.margins: 18; spacing: 14
+                                visible: !root.editingSetLayout && !root.editingCardLayout
+                                Layout.fillWidth: true; Layout.margins: 15; spacing: 12
                                 ColumnLayout {
                                     visible: root.currentLayout.mode !== "text"
                                     Layout.fillWidth: true; spacing: 9
-                                    Label { text: qsTr("Image"); color: Theme.textSoft; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                    Label { objectName: "deckInspectorArtworkLabel"; text: qsTr("Image"); color: Theme.textSoft; font.pixelSize: Theme.fontSection; font.weight: Font.DemiBold }
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: 6
+                                        spacing: 8
                                         ShapeButton {
                                             id: imageMenuButton
                                             objectName: root.currentLayout.mode !== "text" ? "deckImageMenuButton" : "deckHiddenImageMenuButton"
                                             Layout.fillWidth: true; expanded: true; quiet: true
-                                            Layout.minimumWidth: 100
-                                            iconSource: "../../icons/image.svg"; text: root.artworkName() + "  ⌄"
+                                            Layout.minimumWidth: 98
+                                            alignContentLeft: true; iconSize: 15
+                                            iconSource: "../../icons/image.svg"; trailingIconSource: "../../icons/chevron-down.svg"
+                                            text: root.artworkName()
                                             onClicked: imageMenu.openFor(imageMenuButton)
                                         }
                                         ShapeButton {
                                             objectName: "deckGenerateWithCodex"
+                                            compact: true; iconSize: 15
                                             iconSource: "../../icons/sparkle.svg"; text: qsTr("Codex…")
                                             Accessible.name: qsTr("Generate artwork with Codex")
                                             enabled: root.currentCard !== null && root.currentPreview.artwork_visible !== false
                                             onClicked: root.openCodexArtwork()
                                         }
                                     }
-                                    ToolButton { objectName: "cardKitImageInstructionToggle"; text: (root.showArtPrompt ? "⌄  " : "›  ") + qsTr("Image instruction"); font.pixelSize: 11; onClicked: root.showArtPrompt = !root.showArtPrompt }
+                                    ShapeDisclosure { objectName: "cardKitImageInstructionToggle"; disclosed: root.showArtPrompt; text: qsTr("Image instruction"); onClicked: root.showArtPrompt = !root.showArtPrompt }
                                     ShapeTextEditor {
                                         objectName: "cardKitArtPrompt"; visible: root.showArtPrompt
                                         Layout.fillWidth: true; Layout.preferredHeight: 105
@@ -1088,19 +1359,19 @@ Page {
                                     }
                                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
                                 }
-                                ToolButton {
+                                ShapeDisclosure {
                                     objectName: "deckHiddenTextToggle"
                                     visible: !root.frontTemplate && root.currentLayout.mode === "image"
-                                    text: (root.showHiddenText ? "⌄  " : "›  ") + qsTr("Hidden text")
-                                    font.pixelSize: 11; onClicked: root.showHiddenText = !root.showHiddenText
+                                    disclosed: root.showHiddenText; text: qsTr("Hidden text")
+                                    onClicked: root.showHiddenText = !root.showHiddenText
                                 }
                                 ColumnLayout {
                                     objectName: "deckTextFields"
                                     visible: !root.frontTemplate && (root.currentLayout.mode !== "image" || root.showHiddenText)
                                     Layout.fillWidth: true; spacing: 12
-                                    Label { text: qsTr("Title"); color: Theme.textSoft; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                    Label { text: qsTr("Title"); color: Theme.textSoft; font.pixelSize: Theme.fontSection; font.weight: Font.DemiBold }
                                     ShapeTextField { objectName: "cardKitTitle"; Layout.fillWidth: true; text: root.currentCard ? root.currentCard.title : ""; placeholderText: qsTr("Title (optional)"); onTextEdited: root.setCardField("title", text) }
-                                    Label { text: qsTr("Body text"); color: Theme.textSoft; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                    Label { text: qsTr("Body text"); color: Theme.textSoft; font.pixelSize: Theme.fontSection; font.weight: Font.DemiBold }
                                     ShapeTextEditor {
                                         objectName: "cardKitRules"
                                         Layout.fillWidth: true; Layout.preferredHeight: root.height < 740 ? 145 : 180
@@ -1109,7 +1380,7 @@ Page {
                                         onTextChanged: if (editorActiveFocus) root.setCardField("rules", text)
                                     }
                                     Label { Layout.fillWidth: true; visible: root.currentCard !== null && !!root.currentCard.text_material; text: qsTr("This card uses accepted text from the project. Writing here replaces that text binding."); color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 11 }
-                                    ToolButton { objectName: "cardKitMoreText"; text: (root.moreText ? "⌄  " : "›  ") + qsTr("More text"); font.pixelSize: 11; onClicked: root.moreText = !root.moreText }
+                                    ShapeDisclosure { objectName: "cardKitMoreText"; disclosed: root.moreText; text: qsTr("More text"); onClicked: root.moreText = !root.moreText }
                                     ColumnLayout {
                                         visible: root.moreText; Layout.fillWidth: true; spacing: 8
                                         RowLayout {
@@ -1126,7 +1397,8 @@ Page {
                                     Layout.fillWidth: true
                                     template: root.frontTemplate || ({})
                                     card: root.currentCard || ({})
-                                    colors: (root.controller.preview.template || {}).colors || []
+                                    cards: root.cards
+                                    colors: (root.previewSnapshot.template || {}).colors || []
                                     identity: root.menuIdentity(true)
                                     savePalette: (name, swatches, identity) => root.saveTemplatePalette(name, swatches, identity)
                                     error: root.controller.error
@@ -1135,7 +1407,7 @@ Page {
                                 }
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    Label { Layout.fillWidth: true; text: qsTr("Copies"); color: Theme.textSoft; font.pixelSize: 11 }
+                                    Label { Layout.fillWidth: true; text: qsTr("Copies"); color: Theme.textSoft; font.pixelSize: Theme.fontSection }
                                     ShapeSpinBox { objectName: "cardKitQuantity"; from: 1; to: 999; editable: true; value: root.currentCard ? root.currentCard.quantity : 1; onValueModified: root.setCardField("quantity", value); implicitWidth: 112; implicitHeight: 32 }
                                     ShapeIconButton {
                                         id: textImageMenuButton
@@ -1146,18 +1418,25 @@ Page {
                                     }
                                 }
                                 Label { objectName: "cardKitHiddenContent"; Layout.fillWidth: true; visible: text.length > 0; text: root.hiddenDescription(); color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 11 }
+                                ShapeButton {
+                                    objectName: "deckAdjustCardLayout"
+                                    visible: !root.frontTemplate && root.currentCard !== null
+                                    compact: true; quiet: true; iconSize: 14; iconSource: "../../icons/layout.svg"
+                                    text: qsTr("Adjust this card’s layout…")
+                                    onClicked: root.openCardLayout()
+                                }
                             }
                             ColumnLayout {
-                                visible: root.inspectorTab === 1
-                                Layout.fillWidth: true; Layout.margins: 18; spacing: 16
+                                visible: root.editingCardLayout
+                                Layout.fillWidth: true; Layout.margins: 15; spacing: 14
                                 RowLayout {
-                                    Layout.fillWidth: true
-                                    ShapeButton { objectName: "deckCardLayoutScope"; Layout.fillWidth: true; expanded: true; quiet: true; selected: !root.layoutForSet; text: qsTr("This card"); onClicked: root.layoutForSet = false }
-                                    ShapeButton { objectName: "cardKitSetLayout"; Layout.fillWidth: true; expanded: true; quiet: true; selected: root.layoutForSet; text: qsTr("Whole set"); onClicked: root.layoutForSet = true }
+                                    Layout.fillWidth: true; spacing: 8
+                                    ShapeIconButton { source: "../../icons/back.svg"; buttonSize: 28; iconSize: 16; toolTipText: qsTr("Back to content"); onClicked: root.showCardContent() }
+                                    Label { Layout.fillWidth: true; text: qsTr("Card layout"); color: Theme.textSoft; font.pixelSize: Theme.fontSection; font.weight: Font.DemiBold }
                                 }
                                 CardBlockEditor {
                                     id: blockEditor
-                                    visible: !root.frontTemplate && !root.layoutForSet && root.blockEditorActive
+                                    visible: root.blockEditorActive
                                     Layout.fillWidth: true
                                     configuration: root.currentCard ? root.currentCard.layout || null : null
                                     resolvedLayout: root.currentLayout
@@ -1165,80 +1444,67 @@ Page {
                                     targetIdentity: root.blockContextIdentity()
                                     cardIdentity: root.menuIdentity(true)
                                     svgSource: root.currentCardPreviewSource
-                                    editingEnabled: root.visible && root.inspectorTab === 1 && !root.layoutForSet && !!root.composition.layout
+                                    editingEnabled: root.visible && root.editingCardLayout && !!root.composition.layout && !root.versionSaving
                                     commitConfiguration: (value, identity) => root.commitBlockLayout(value, identity)
                                     onChooseLayoutRequested: root.showBlockLayoutChoices = true
-                                    onContentRequested: root.inspectorTab = 0
+                                    onContentRequested: root.showCardContent()
                                     onSavePresetRequested: root.openPresetSave(true)
                                     onBatchRequested: root.openBatchLayout()
                                 }
                                 CardLayoutOptions {
                                     objectName: "cardKitCardLayoutOptions"
                                     presetStore: root.layoutPresets; canUndoBatch: root.canUndoLayoutBatch
-                                    visible: !root.frontTemplate && !root.layoutForSet && !root.blockEditorActive
+                                    visible: !root.blockEditorActive
                                     Layout.fillWidth: true; perCard: true; enabled: !!root.composition.layout
                                     configuration: root.currentCard ? root.currentCard.layout || null : null
                                     resolved: root.currentLayout
                                     editIdentity: root.backend.projectId + "|" + root.backend.bundlePath + "|" + (root.controller.draft.artifact_id || "") + "|" + root.selectedCardId
-                                    editingEnabled: root.visible && root.inspectorTab === 1 && !root.layoutForSet && !!root.composition.layout
+                                    editingEnabled: root.visible && root.editingCardLayout && !!root.composition.layout
                                     onEdited: value => { root.blockEditingRequested = false; root.showBlockLayoutChoices = false; root.setCardField("layout", value) }
                                     onEditBlocksRequested: root.openBlockEditor()
                                     onSavePresetRequested: root.openPresetSave(true)
                                     onBatchRequested: root.openBatchLayout()
                                     onUndoBatchRequested: root.undoLayoutBatch()
                                 }
-                                Label { Layout.fillWidth: true; visible: !root.frontTemplate && !root.layoutForSet && !root.composition.layout; text: qsTr("These cards use their original layout. Choose Whole set to switch to a flexible layout."); color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 11 }
-                                ColumnLayout {
-                                    Layout.fillWidth: true; Layout.margins: 18; spacing: 9
-                                    visible: !!root.frontTemplate && !root.layoutForSet
-                                    Label { text: qsTr("Shared SVG frame"); font.weight: Font.DemiBold; color: Theme.text }
-                                    Label { Layout.fillWidth: true; text: qsTr("Current palette · %1").arg((root.currentCard || {}).palette || qsTr("Template colors")); color: Theme.muted; wrapMode: Text.WordWrap }
-                                    ShapeButton { text: qsTr("Edit card content…"); onClicked: root.inspectorTab = 0 }
-                                    ShapeButton { text: qsTr("Frame and set options…"); onClicked: setLayoutDialog.open() }
+                                ShapeButton { visible: !root.composition.layout; text: qsTr("Choose a set layout…"); onClicked: root.openSetLayout() }
+                            }
+                            ColumnLayout {
+                                id: setLayoutDialog
+                                objectName: "cardKitSetLayoutDialog"
+                                visible: root.editingSetLayout
+                                Layout.fillWidth: true; Layout.margins: 15; spacing: 14
+                                property bool customRatioExpanded: false
+                                property string ratioError: ""
+                                function applyCustomRatio() {
+                                    let width = NaN, height = NaN
+                                    try { width = Number.fromLocaleString(Qt.locale(), customWidth.text); height = Number.fromLocaleString(Qt.locale(), customHeight.text) } catch (_) {}
+                                    const ratio = width / height
+                                    if (!customWidth.acceptableInput || !customHeight.acceptableInput || !isFinite(width) || !isFinite(height) || width <= 0 || height <= 0 || ratio < 0.1 || ratio > 10) {
+                                        ratioError = qsTr("Enter a positive width and height. Neither side can be more than ten times the other."); return false
+                                    }
+                                    ratioError = ""
+                                    root.setCanvas(ratio >= 1 ? 2400 : Math.round(2400 * ratio), ratio >= 1 ? Math.round(2400 / ratio) : 2400)
+                                    return true
+                                }
+                                RowLayout {
+                                    visible: !!root.frontTemplate; Layout.fillWidth: true; spacing: 8
+                                    Label { objectName: "deckSharedFrameHeading"; Layout.fillWidth: true; text: qsTr("Shared SVG frame"); color: Theme.textSoft; font.pixelSize: Theme.fontSection; font.weight: Font.DemiBold }
+                                    Label { objectName: "deckProjectAspect"; text: root.setProportions(); color: Theme.muted; font.pixelSize: Theme.fontSection }
+                                }
+                                Flow {
+                                    visible: !!root.frontTemplate; Layout.fillWidth: true
+                                    spacing: 8
+                                    ShapeButton { objectName: "deckProjectReplaceFrame"; compact: true; iconSource: "../../icons/layout.svg"; iconSize: 15; text: qsTr("Replace shared frame…"); onClicked: root.replaceTemplateRequested() }
+                                    ShapeButton { objectName: "deckProjectExportSources"; compact: true; quiet: true; iconSource: "../../icons/export.svg"; iconSize: 15; text: qsTr("Export sources…"); onClicked: root.exportTemplateRequested() }
                                 }
                                 ColumnLayout {
-                                    id: setLayoutDialog
-                                    objectName: "cardKitSetLayoutDialog"
-                                    visible: root.layoutForSet
-                                    Layout.fillWidth: true; spacing: 12
-                                    property bool promptsExpanded: false
-                                    property bool customRatioExpanded: false
-                                    property string ratioError: ""
-                                    function open() { root.inspectorTab = 1; root.layoutForSet = true }
-                                    function close() { root.inspectorTab = 0; root.layoutForSet = false }
-                                    function applyCustomRatio() {
-                                        let width = NaN, height = NaN
-                                        try { width = Number.fromLocaleString(Qt.locale(), customWidth.text); height = Number.fromLocaleString(Qt.locale(), customHeight.text) } catch (_) {}
-                                        const ratio = width / height
-                                        if (!customWidth.acceptableInput || !customHeight.acceptableInput || !isFinite(width) || !isFinite(height) || width <= 0 || height <= 0 || ratio < 0.1 || ratio > 10) {
-                                            ratioError = qsTr("Enter a positive width and height. Neither side can be more than ten times the other."); return false
-                                        }
-                                        ratioError = ""
-                                        root.setCanvas(ratio >= 1 ? 2400 : Math.round(2400 * ratio), ratio >= 1 ? Math.round(2400 / ratio) : 2400)
-                                        return true
-                                    }
-                                    Label { text: qsTr("Card set name"); color: Theme.textSoft; font.pixelSize: 11 }
-                                    ShapeTextField { objectName: "cardKitName"; Layout.fillWidth: true; text: root.composition.name || ""; placeholderText: qsTr("Name this card set"); onTextEdited: root.setField("name", text) }
-                                    CardBackEditor {
-                                        Layout.fillWidth: true; backend: root.backend
-                                        configuration: root.composition.back || null
-                                        editIdentity: root.menuIdentity(false)
-                                        editingEnabled: root.visible && root.inspectorTab === 1 && root.layoutForSet
-                                        canvasWidth: root.currentLayout.canvas_width || root.composition.canvas_width || 750
-                                        canvasHeight: root.currentLayout.canvas_height || root.composition.canvas_height || 1050
-                                        previewSvg: (root.controller.preview.back || {}).svg || ""
-                                        onEdited: value => root.setBackConfiguration(value)
-                                        onImportRequested: root.beginBackImageImport()
-                                    }
-                                    RowLayout {
-                                        visible: !!root.frontTemplate; Layout.fillWidth: true
-                                        ShapeButton { Layout.fillWidth: true; text: qsTr("Replace shared frame…"); onClicked: root.replaceTemplateRequested() }
-                                        ShapeButton { Layout.fillWidth: true; text: qsTr("Export sources…"); onClicked: root.exportTemplateRequested() }
-                                    }
-                                    ColumnLayout {
                                     visible: !root.frontTemplate
                                     Layout.fillWidth: true; spacing: 12
-                                    Label { text: qsTr("Card proportions"); color: Theme.textSoft; font.pixelSize: 11 }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label { Layout.fillWidth: true; text: qsTr("Card proportions"); color: Theme.textSoft; font.pixelSize: Theme.fontSection; font.weight: Font.DemiBold }
+                                        Label { text: root.setProportions(); color: Theme.muted; font.pixelSize: Theme.fontSection }
+                                    }
                                     ShapeComboBox {
                                         objectName: "cardKitShape"; Layout.fillWidth: true
                                         model: [qsTr("Keep current proportions"), qsTr("Portrait · 5:7"), qsTr("Landscape · 7:5"), qsTr("Square · 1:1"), qsTr("Landscape · 3:2"), qsTr("Portrait · 2:3")]
@@ -1253,7 +1519,7 @@ Page {
                                         }
                                         onActivated: index => { const sizes = [[0, 0], [750, 1050], [1050, 750], [900, 900], [1200, 800], [800, 1200]]; if (index > 0) root.setCanvas(sizes[index][0], sizes[index][1]) }
                                     }
-                                    ToolButton { objectName: "cardKitCustomRatio"; text: (setLayoutDialog.customRatioExpanded ? "⌄  " : "›  ") + qsTr("Custom proportions"); font.pixelSize: 11; onClicked: setLayoutDialog.customRatioExpanded = !setLayoutDialog.customRatioExpanded }
+                                    ShapeDisclosure { objectName: "cardKitCustomRatio"; disclosed: setLayoutDialog.customRatioExpanded; text: qsTr("Custom proportions"); onClicked: setLayoutDialog.customRatioExpanded = !setLayoutDialog.customRatioExpanded }
                                     RowLayout {
                                         visible: setLayoutDialog.customRatioExpanded; Layout.fillWidth: true
                                         ShapeTextField { id: customWidth; objectName: "cardKitRatioWidth"; Layout.fillWidth: true; placeholderText: qsTr("Width"); text: "3"; validator: DoubleValidator { bottom: 0.001; top: 10000; decimals: 3; notation: DoubleValidator.StandardNotation } }
@@ -1266,23 +1532,26 @@ Page {
                                     CardLayoutOptions {
                                         objectName: "cardKitDefaultLayoutOptions"; Layout.fillWidth: true
                                         presetStore: root.layoutPresets; canUndoBatch: root.canUndoLayoutBatch
-                                        configuration: root.composition.layout || null; resolved: root.controller.preview.default_layout || ({})
+                                        configuration: root.composition.layout || null; resolved: root.previewSnapshot.default_layout || ({})
                                         editIdentity: root.backend.projectId + "|" + root.backend.bundlePath + "|" + (root.controller.draft.artifact_id || "") + "|default"
-                                        editingEnabled: root.visible && root.inspectorTab === 1 && root.layoutForSet
+                                        editingEnabled: root.visible && root.editingSetLayout
                                         onEdited: value => root.setField("layout", value)
                                         onSavePresetRequested: root.openPresetSave(false)
                                         onBatchRequested: root.openBatchLayout()
                                         onUndoBatchRequested: root.undoLayoutBatch()
                                     }
-                                    ToolButton { text: (setLayoutDialog.promptsExpanded ? "⌄  " : "›  ") + qsTr("Creative direction"); font.pixelSize: 11; onClicked: setLayoutDialog.promptsExpanded = !setLayoutDialog.promptsExpanded }
-                                    ColumnLayout {
-                                        visible: setLayoutDialog.promptsExpanded; Layout.fillWidth: true; spacing: 8
-                                        Label { text: qsTr("Shared brief"); color: Theme.muted; font.pixelSize: 11 }
-                                        ShapeTextEditor { objectName: "cardKitBrief"; Layout.fillWidth: true; Layout.preferredHeight: 95; text: root.composition.brief || ""; placeholderText: qsTr("What are these cards for?"); wrapMode: TextEdit.Wrap; onTextChanged: if (editorActiveFocus) root.setField("brief", text) }
-                                        Label { text: qsTr("Visual style"); color: Theme.muted; font.pixelSize: 11 }
-                                        ShapeTextEditor { objectName: "cardKitStyle"; Layout.fillWidth: true; Layout.preferredHeight: 80; text: root.composition.style || ""; placeholderText: qsTr("Palette, mood and illustration style…"); wrapMode: TextEdit.Wrap; onTextChanged: if (editorActiveFocus) root.setField("style", text) }
-                                    }
-                                    }
+                                }
+                                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
+                                CardBackEditor {
+                                    Layout.fillWidth: true; backend: root.backend
+                                    configuration: root.composition.back || null
+                                    editIdentity: root.menuIdentity(false)
+                                    editingEnabled: root.visible && root.editingSetLayout
+                                    canvasWidth: root.currentLayout.canvas_width || root.composition.canvas_width || 750
+                                    canvasHeight: root.currentLayout.canvas_height || root.composition.canvas_height || 1050
+                                    previewSvg: (root.previewSnapshot.back || {}).svg || ""
+                                    onEdited: value => root.setBackConfiguration(value)
+                                    onImportRequested: root.beginBackImageImport()
                                 }
                             }
                             Item { Layout.preferredHeight: 18 }
@@ -1292,15 +1561,106 @@ Page {
             }
         }
         Rectangle {
+            Layout.fillWidth: true; implicitHeight: 42
+            visible: root.canUndoCardRemoval
+            color: Theme.panelRaised
+            Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Theme.border }
+            RowLayout {
+                anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 12; spacing: 8
+                Label { Layout.fillWidth: true; text: root.cardRemoval ? qsTr("Removed %1").arg(root.cardRemoval.title) : ""; textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.textSoft; font.pixelSize: Theme.fontSection }
+                ShapeButton { objectName: "deckUndoCardRemoval"; text: qsTr("Undo removal"); compact: true; quiet: true; onClicked: root.undoCardRemoval() }
+                ShapeIconButton { objectName: "deckDismissCardRemoval"; source: "../../icons/close.svg"; buttonSize: 24; iconSize: 13; toolTipText: qsTr("Dismiss"); onClicked: root.cardRemoval = null }
+            }
+        }
+        Rectangle {
             Layout.fillWidth: true; implicitHeight: feedbackText.implicitHeight + 20
             visible: feedbackText.text.length > 0
             color: Theme.warningSoft
             Label {
                 id: feedbackText; objectName: "cardKitFeedback"
                 anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 20; anchors.topMargin: 10; anchors.bottomMargin: 10
-                text: root.localError || root.controller.error || (root.imageCropLimited ? root.imageCropMessage : (root.controller.preview.stale_inputs || []).length > 0 ? qsTr("Some chosen materials have newer versions. Choose them explicitly if you want to update these cards.") : "")
+                text: root.localError || root.controller.error || (root.imageCropLimited ? root.imageCropMessage : (root.previewSnapshot.stale_inputs || []).length > 0 ? qsTr("Some chosen materials have newer versions. Choose them explicitly if you want to update these cards.") : "")
                 color: root.localError.length || root.controller.error.length ? Theme.danger : Theme.warning
                 wrapMode: Text.WordWrap; font.pixelSize: 11
+            }
+        }
+    }
+    ShapeDialog {
+        id: projectSettings
+        objectName: "deckProjectSettingsDialog"
+        parent: Overlay.overlay; anchors.centerIn: parent
+        width: Math.min(510, parent.width - 40)
+        modal: true; title: qsTr("Project settings")
+        contentItem: ColumnLayout {
+            spacing: 12
+            Rectangle {
+                objectName: "deckProjectOverview"
+                Layout.fillWidth: true; implicitHeight: projectOverview.implicitHeight + 16
+                radius: Theme.controlRadius; color: Theme.panelRaised; border.color: Theme.border
+                ColumnLayout {
+                    id: projectOverview
+                    anchors.fill: parent; anchors.margins: 8; anchors.leftMargin: 11
+                    spacing: 1
+                    Label { Layout.fillWidth: true; text: root.backend.projectName; textFormat: Text.PlainText; color: Theme.text; font.pixelSize: Theme.fontBody; font.weight: Font.Medium; elide: Text.ElideRight }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 6
+                        Label {
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            text: root.backend.bundlePath; textFormat: Text.PlainText
+                            color: Theme.muted; font.pixelSize: Theme.fontSection; elide: Text.ElideLeft
+                            HoverHandler { id: projectPathHover }
+                            ToolTip.visible: projectPathHover.hovered && truncated
+                            ToolTip.delay: 500
+                            ToolTip.text: text
+                        }
+                        ShapeIconButton {
+                            objectName: "deckCopyProjectPath"
+                            source: "../../icons/duplicate.svg"; toolTipText: qsTr("Copy project path")
+                            buttonSize: 26; iconSize: 15
+                            onClicked: root.copyProjectPathRequested()
+                        }
+                    }
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true; spacing: 6
+                visible: root.savedKits.length > 2
+                Label { text: qsTr("Active card set"); color: Theme.textSoft; font.pixelSize: Theme.fontSection }
+                ShapeComboBox {
+                    objectName: "deckProjectCardSet"
+                    Layout.fillWidth: true
+                    readonly property var choices: root.savedKits.slice(1)
+                    model: choices.map(item => item.name)
+                    selectedIndex: choices.findIndex(item => item.id === root.controller.draft.artifact_id)
+                    onActivated: index => { if (choices[index]) root.selectKit(choices[index].id) }
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true; spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 8
+                    Label { Layout.fillWidth: true; text: qsTr("Card set name"); color: Theme.textSoft; font.pixelSize: Theme.fontSection }
+                    Label { text: qsTr("%1 cards · %2 copies").arg(root.cards.length).arg(root.totalCopies); color: Theme.muted; font.pixelSize: Theme.fontMeta }
+                }
+                ShapeTextField { objectName: "cardKitName"; Layout.fillWidth: true; text: root.composition.name || ""; placeholderText: qsTr("Name this card set"); Accessible.name: qsTr("Card set name"); onTextEdited: root.setField("name", text) }
+            }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
+            Label { text: qsTr("Creative direction"); color: Theme.textSoft; font.pixelSize: Theme.fontSection; font.weight: Font.DemiBold }
+            ColumnLayout {
+                Layout.fillWidth: true; spacing: 8
+                Label { text: qsTr("Shared brief"); color: Theme.muted; font.pixelSize: 11 }
+                ShapeTextEditor { objectName: "cardKitBrief"; Layout.fillWidth: true; Layout.preferredHeight: 76; text: root.composition.brief || ""; placeholderText: qsTr("What are these cards for?"); wrapMode: TextEdit.Wrap; onTextChanged: if (editorActiveFocus) root.setField("brief", text) }
+                Label { text: qsTr("Visual style"); color: Theme.muted; font.pixelSize: 11 }
+                ShapeTextEditor { objectName: "cardKitStyle"; Layout.fillWidth: true; Layout.preferredHeight: 72; text: root.composition.style || ""; placeholderText: qsTr("Palette, mood and illustration style…"); wrapMode: TextEdit.Wrap; onTextChanged: if (editorActiveFocus) root.setField("style", text) }
+            }
+            Label {
+                Layout.fillWidth: true; visible: text.length > 0; text: root.controller.error
+                color: Theme.danger; wrapMode: Text.WordWrap
+            }
+            ShapeButton {
+                objectName: "deckProjectSettingsDone"
+                Layout.alignment: Qt.AlignRight; text: qsTr("Done"); primary: true
+                onClicked: if (root.flush()) projectSettings.close()
             }
         }
     }
@@ -1324,7 +1684,7 @@ Page {
         popupType: Popup.Item
         id: addMenu; objectName: "cardKitAddMenu"
         property string targetIdentity: ""
-        readonly property bool targetCurrent: targetIdentity === root.menuIdentity(false)
+        readonly property bool targetCurrent: !root.versionSaving && targetIdentity === root.menuIdentity(false)
         ShapeMenuItem { objectName: "cardKitAddCard"; icon.source: "../../icons/add.svg"; icon.color: Theme.text; text: qsTr("Blank card"); enabled: addMenu.targetCurrent && root.cards.length < 64; onTriggered: if (addMenu.targetCurrent) root.addCard() }
         ShapeMenuItem { objectName: "cardKitAddImages"; icon.source: "../../icons/image.svg"; icon.color: Theme.text; text: root.frontTemplate ? qsTr("Cards from artwork…") : qsTr("Existing card images…"); enabled: addMenu.targetCurrent && root.cards.length < 64; onTriggered: if (addMenu.targetCurrent) root.beginCardImages() }
         ShapeMenuItem { objectName: "cardKitAddFromList"; icon.source: "../../icons/layout.svg"; icon.color: Theme.text; text: qsTr("Cards from a list…"); visible: !root.frontTemplate; enabled: addMenu.targetCurrent && root.cards.length < 64; onTriggered: if (addMenu.targetCurrent) root.openCardList() }
@@ -1335,7 +1695,7 @@ Page {
         popupType: Popup.Item
         id: cardActions; objectName: "cardKitCardActions"
         property string targetIdentity: ""
-        readonly property bool targetCurrent: targetIdentity === root.menuIdentity(true)
+        readonly property bool targetCurrent: !root.versionSaving && targetIdentity === root.menuIdentity(true)
         ShapeMenuItem { objectName: "deckDuplicateCardMenu"; icon.source: "../../icons/duplicate.svg"; icon.color: Theme.text; text: qsTr("Duplicate card"); enabled: cardActions.targetCurrent && root.cards.length < 64; onTriggered: if (cardActions.targetCurrent) root.duplicateCard() }
         ShapeMenuItem { objectName: "cardKitMoveUp"; icon.source: "../../icons/arrow-up.svg"; icon.color: Theme.text; text: qsTr("Move up"); enabled: cardActions.targetCurrent && root.cards.findIndex(c => c.id === root.selectedCardId) > 0; onTriggered: if (cardActions.targetCurrent) root.moveCard(-1) }
         ShapeMenuItem { objectName: "cardKitMoveDown"; icon.source: "../../icons/arrow-down.svg"; icon.color: Theme.text; text: qsTr("Move down"); enabled: cardActions.targetCurrent && root.cards.findIndex(c => c.id === root.selectedCardId) < root.cards.length - 1; onTriggered: if (cardActions.targetCurrent) root.moveCard(1) }
@@ -1345,7 +1705,7 @@ Page {
     CardDraftDialog {
         id: assistantDialog
         assistant: root.assistant
-        currentIdentity: root.assistantIdentity()
+        currentIdentity: visible ? root.assistantIdentity() : ""
         language: root.assistantLanguage
         availableCards: 64 - CardListImport.effectiveCards(root.composition).length
         onAppendRequested: (rows, identity) => root.appendAssistantCards(rows, identity)
@@ -1376,20 +1736,96 @@ Page {
         function openFor(button) { targetIdentity = root.menuIdentity(true); popup(button, 0, button.height) }
         ShapeMenuItem { objectName: "cardKitImportArtwork"; icon.source: "../../icons/open.svg"; icon.color: Theme.text; text: qsTr("Import image…"); enabled: imageMenu.targetCurrent; onTriggered: if (imageMenu.targetCurrent) root.beginImageImport() }
         ShapeMenuItem { objectName: "cardKitGenerateArtwork"; icon.source: "../../icons/sparkle.svg"; icon.color: Theme.text; text: qsTr("Create image in Shape…"); enabled: imageMenu.targetCurrent; onTriggered: if (imageMenu.targetCurrent) root.openArtworkGeneration() }
-        ShapeMenu {
-        popupType: Popup.Item
-            id: acceptedImages; objectName: "cardKitArtworkPicker"; title: qsTr("Images in this project")
-            enabled: imageMenu.targetCurrent && root.images.length > 1
-            Instantiator {
-                model: root.images.slice(1)
-                delegate: ShapeMenuItem { required property var modelData; text: modelData.name; onTriggered: if (imageMenu.targetCurrent && root.currentCard) root.bindArtwork(root.selectedCardId, root.pin(modelData)) }
-                onObjectAdded: (index, object) => acceptedImages.insertItem(index, object)
-                onObjectRemoved: (index, object) => acceptedImages.removeItem(object)
+        ShapeMenuItem {
+            objectName: "cardKitArtworkPicker"; text: qsTr("Images in this project") + "…"
+            enabled: imageMenu.targetCurrent && root.hasProjectImages
+            onTriggered: {
+                imagePicker.targetIdentity = imageMenu.targetIdentity
+                imageSearch.clear()
+                imagePicker.open()
             }
         }
         ShapeMenuItem { objectName: "cardKitRefineArtwork"; text: root.artworkTargetExists && root.editingArtwork && root.artworkCardId === root.selectedCardId ? qsTr("Continue in Shadow…") : qsTr("Refine in Shadow…"); enabled: imageMenu.targetCurrent && root.currentCard !== null && !!root.currentCard.artwork; onTriggered: if (imageMenu.targetCurrent) root.beginArtworkEdit() }
         ShapeMenuSeparator {}
         ShapeMenuItem { objectName: "cardKitRemoveImage"; destructive: true; icon.source: "../../icons/trash.svg"; icon.color: Theme.text; text: qsTr("Remove image"); enabled: imageMenu.targetCurrent && root.currentCard !== null && !!root.currentCard.artwork; onTriggered: if (imageMenu.targetCurrent) root.removeArtwork() }
+    }
+    ShapeDialog {
+        id: imagePicker
+        objectName: "deckProjectImagePicker"
+        parent: Overlay.overlay; anchors.centerIn: parent
+        width: Math.min(520, parent.width - 40); height: Math.min(560, parent.height - 40)
+        modal: true; title: qsTr("Images in this project")
+        property string targetIdentity: ""
+        readonly property var rows: {
+            if (!visible) return []
+            const entries = root.backend.artifacts.filter(item => item.kindKey === "image_raster" && item.hasAcceptedRevision)
+            const counts = Object.create(null)
+            for (const item of entries) counts[item.name] = (counts[item.name] || 0) + 1
+            const current = (root.currentCard || {}).artwork || ({})
+            const usage = Object.create(null)
+            for (const card of root.cards) {
+                if (!card.artwork) continue
+                const revision = card.artwork.revision_id
+                usage[revision] = (usage[revision] || 0) + 1
+            }
+            const query = imageSearch.text.trim().toLocaleLowerCase()
+            return entries.map(item => {
+                const revision = item.acceptedRevisionId
+                return {source: root.pin(item), name: item.name,
+                        version: counts[item.name] > 1 ? revision.slice(-8) : "",
+                        current: revision === current.revision_id && item.id === current.artifact_id,
+                        uses: usage[revision] || 0}
+            }).filter(row => row.name.toLocaleLowerCase().includes(query) || row.version.includes(query))
+              .sort((a, b) => Number(b.current) - Number(a.current) || Number(b.uses > 0) - Number(a.uses > 0))
+        }
+        onOpened: imageSearch.forceActiveFocus()
+        function choose(row) {
+            if (!row || targetIdentity !== root.menuIdentity(true)) return
+            if (row.current || root.bindArtwork(root.selectedCardId, row.source)) close()
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            ShapeTextField {
+                id: imageSearch
+                objectName: "deckProjectImageSearch"
+                Layout.fillWidth: true; placeholderText: qsTr("Search project images…")
+                Accessible.name: placeholderText
+                onAccepted: if (imagePicker.rows.length === 1) imagePicker.choose(imagePicker.rows[0])
+            }
+            ListView {
+                id: projectImages
+                objectName: "deckProjectImageList"
+                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 3
+                model: imagePicker.rows
+                ScrollBar.vertical: ScrollBar {}
+                delegate: ItemDelegate {
+                    id: imageRow
+                    required property var modelData
+                    width: ListView.view.width
+                    highlighted: modelData.current
+                    onClicked: imagePicker.choose(modelData)
+                    contentItem: ColumnLayout {
+                        spacing: 2
+                        Label {
+                            Layout.fillWidth: true; text: imageRow.modelData.name; textFormat: Text.PlainText
+                            elide: Text.ElideRight; color: Theme.text; font.pixelSize: Theme.fontBody
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: [imageRow.modelData.current ? qsTr("Current artwork")
+                                : imageRow.modelData.uses ? qsTr("Used on %1 cards").arg(imageRow.modelData.uses) : "",
+                                imageRow.modelData.version].filter(value => value.length).join(" · ")
+                            visible: text.length > 0; color: Theme.muted; font.pixelSize: Theme.fontSection
+                        }
+                    }
+                }
+                Label {
+                    anchors.centerIn: parent; visible: projectImages.count === 0
+                    text: qsTr("No matching images"); color: Theme.muted
+                }
+            }
+            ShapeButton { Layout.alignment: Qt.AlignRight; quiet: true; text: qsTr("Cancel"); onClicked: imagePicker.close() }
+        }
     }
     function exportKitFiles(file, projectId, projectPath, sourcePin) {
         if (projectId !== backend.projectId || projectPath !== backend.bundlePath
@@ -1398,7 +1834,13 @@ Page {
         if (success) fileExported(file.toString(), "zip", sourcePin)
         return success
     }
-    CardPrintDialog { id: printDialog; backend: root.backend; controller: root.cardPrint; onEditCardRequested: cardId => { root.selectedCardId = cardId; root.inspectorTab = 0; root.localError = "" }; onFileExported: (path, source) => root.fileExported(path, "pdf", source) }
+    CardPrintDialog {
+        id: printDialog
+        backend: root.backend; controller: root.cardPrint
+        acceptDraft: target => root.adoptPrintDraft(target)
+        onEditCardRequested: cardId => { root.selectedCardId = cardId; root.showCardContent(); root.localError = "" }
+        onFileExported: (path, source) => root.fileExported(path, "pdf", source)
+    }
     CardImageIntakeDialog {
         id: imageIntake
         backend: root.backend; controller: root.controller

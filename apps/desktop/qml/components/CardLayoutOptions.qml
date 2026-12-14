@@ -189,7 +189,7 @@ ColumnLayout {
             ShapeButton { quiet: true; text: qsTr("Reset text position"); onClicked: root.resetTextPosition() }
         }
     }
-    ToolButton { objectName: "cardLayoutAdvanced"; text: (root.expanded ? "⌄  " : "›  ") + (root.blockMode ? qsTr("Background & border") : qsTr("Colors, border & spacing")); font.pixelSize: 11; onClicked: root.expanded = !root.expanded }
+    ShapeDisclosure { objectName: "cardLayoutAdvanced"; disclosed: root.expanded; text: root.blockMode ? qsTr("Background & border") : qsTr("Colors, border & spacing"); onClicked: root.expanded = !root.expanded }
     ColumnLayout {
         visible: root.expanded
         Layout.fillWidth: true; spacing: 8

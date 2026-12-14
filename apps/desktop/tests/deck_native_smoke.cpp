@@ -22,9 +22,11 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -220,7 +222,7 @@ verifyIcon(QObject& button, QQuickWindow& window, const QImage& capture, const Q
         {"mean_pixel_error", error}
     };
 }
-void click(QQuickWindow& window, QObject& control) {
+void click(QQuickWindow& window, QObject& control, int settleMs = 80) {
     auto* item = qobject_cast<QQuickItem*>(&control);
     if (!item || !item->isVisible() || !item->isEnabled())
         throw std::runtime_error(
@@ -253,7 +255,8 @@ void click(QQuickWindow& window, QObject& control) {
         Qt::NoModifier
     );
     QCoreApplication::sendEvent(&window, &release);
-    settle(80);
+    if (settleMs)
+        settle(settleMs);
 }
 int visibleButtons(QQuickItem* item, QQuickWindow& window) {
     if (!item || !item->isVisible())
@@ -444,6 +447,42 @@ bool deck_native_smoke::verify(
                 "Qt application icon resolves at small sizes"
             );
         }
+        {
+            const auto previousSize = window->size();
+            const auto previousLanguage = preferences.languageMode();
+            window->resize(980, 680);
+            for (const auto appearance : {1, 2}) {
+                preferences.setLanguageMode(appearance == 1 ? "zh_CN" : "en");
+                preferences.setAppearanceMode(appearance);
+                settle();
+                const auto bounds = [&](const char* name) {
+                    auto* item = qobject_cast<QQuickItem*>(&child(root, name));
+                    require(item && item->isVisible(), "visible welcome control");
+                    return item->mapRectToScene(item->boundingRect());
+                };
+                const auto first = bounds("deckWelcomeNew");
+                auto previous = first;
+                for (const auto* name : {"deckWelcomeImages", "deckWelcomeList", "deckWelcomeTemplate"}) {
+                    const auto next = bounds(name);
+                    require(next.left() > previous.right() && next.top() == first.top()
+                                && next.height() == first.height()
+                                && std::abs(next.width() - first.width()) <= 1,
+                            "welcome actions share an even row");
+                    previous = next;
+                }
+                const auto openAction = bounds("deckWelcomeOpen");
+                require(openAction.top() > first.bottom()
+                            && std::abs(openAction.right() - previous.right()) <= 1,
+                        "the recent-project controls sit below the creation actions");
+                require(window->grabWindow().save(QDir(directory).filePath(
+                            appearance == 1 ? "deck-welcome-zh.png" : "deck-welcome-en-dark.png")),
+                        "welcome page screenshot");
+            }
+            preferences.setLanguageMode(previousLanguage);
+            preferences.setAppearanceMode(1);
+            window->resize(previousSize);
+            settle();
+        }
         auto& workspace = child(root, "cardKitWorkspace");
         require(qobject_cast<QQuickItem*>(&workspace), "card editor is embedded Page");
         require(
@@ -519,18 +558,31 @@ bool deck_native_smoke::verify(
                 && workspace.property("selectedCardId").toString() == addedId,
             "row menu reorders the selected stable card"
         );
+        const auto cardsBeforeRemoval = value(workspace, "cards").toList();
         click(*window, child(root, ("cardKitRowMenu-" + addedId).toUtf8().constData()));
         click(*window, child(root, "cardKitRemoveCard"));
         require(
-            value(workspace, "cards").toList().size() == 1,
-            "row action removes only the selected card"
+            value(workspace, "cards").toList().size() == 1
+                && evaluate(workspace, "flush()").toBool(),
+            "row action saves removal of only the selected card"
         );
+        click(*window, child(root, "deckUndoCardRemoval"));
+        require(
+            value(workspace, "cards").toList() == cardsBeforeRemoval
+                && cards.draft().value("composition").toMap().value("cards").toList()
+                       == cardsBeforeRemoval
+                && workspace.property("selectedCardId").toString() == addedId,
+            "undo restores the saved deletion, exact card fields and original order"
+        );
+        click(*window, child(root, ("cardKitRowMenu-" + addedId).toUtf8().constData()));
+        click(*window, child(root, "cardKitRemoveCard"));
+        click(*window, child(root, "deckDismissCardRemoval"));
         click(*window, child(root, "deckLayoutTab"));
-        click(*window, child(root, "cardKitSetLayout"));
         require(
             qobject_cast<QQuickItem*>(&child(root, "cardKitSetLayoutDialog"))
-                && child(root, "cardKitShape").property("visible").toBool(),
-            "whole-set layout is editable inline beside the card"
+                && child(root, "cardKitShape").property("visible").toBool()
+                && !child(root, "cardKitCardLayoutOptions").property("visible").toBool(),
+            "Layout opens whole-set settings directly"
         );
         const auto cardIdsBeforePreset = value(workspace, "cards").toList();
         click(*window, child(child(root, "cardKitDefaultLayoutOptions"), "cardPreset-study"));
@@ -540,7 +592,8 @@ bool deck_native_smoke::verify(
                 && value(workspace, "cards").toList() == cardIdsBeforePreset,
             "visual preset changes only layout and preserves card content and IDs"
         );
-        click(*window, child(root, "deckCardLayoutScope"));
+        click(*window, child(root, "deckContentTab"));
+        click(*window, child(root, "deckAdjustCardLayout"));
         click(*window, child(child(root, "cardKitCardLayoutOptions"), "cardPreset-caption"));
         require(
             evaluate(workspace, "flush()").toBool()
@@ -640,6 +693,11 @@ bool deck_native_smoke::verify(
         require(cards.currentAccepted(), "exact accepted state");
         const auto count = backend.artifactCount();
         evaluate(workspace, "selectedCardId = 'picture-text'; synchronize()");
+        const auto workbenchBounds = [&](const char* name) {
+            const auto* item = qobject_cast<QQuickItem*>(&child(root, name));
+            require(item, name);
+            return item->mapRectToScene(item->boundingRect());
+        };
         QJsonArray uiEvidence;
         for (const auto& size : {QSize(1280, 840), QSize(1120, 720), QSize(980, 680)}) {
             window->resize(size);
@@ -648,6 +706,28 @@ bool deck_native_smoke::verify(
                 for (const auto& language : {QStringLiteral("en"), QStringLiteral("zh_CN")}) {
                     preferences.setLanguageMode(language);
                     settle(200);
+                    if (appearance == 1 && language == "en") {
+                        const auto inspector = workbenchBounds("deckInspector");
+                        const auto canvas = workbenchBounds("deckCardCanvas");
+                        auto& contentTab = child(root, "deckContentTab");
+                        auto& layoutTab = child(root, "deckLayoutTab");
+                        click(*window, layoutTab);
+                        require(
+                            layoutTab.property("checked").toBool()
+                                && !contentTab.property("checked").toBool()
+                                && workbenchBounds("deckInspector") == inspector
+                                && workbenchBounds("deckCardCanvas") == canvas,
+                            "switching to Layout keeps the inspector and card canvas still"
+                        );
+                        click(*window, contentTab);
+                        require(
+                            contentTab.property("checked").toBool()
+                                && !layoutTab.property("checked").toBool()
+                                && workbenchBounds("deckInspector") == inspector
+                                && workbenchBounds("deckCardCanvas") == canvas,
+                            "switching back to Content keeps both columns in place"
+                        );
+                    }
                     const auto chromeColor = window->color();
                     require(
                         chromeColor.red() == chromeColor.green()
@@ -668,16 +748,32 @@ bool deck_native_smoke::verify(
                         "toolbar actions remain within the native window control safe areas"
                     );
                     auto* heading = qobject_cast<QQuickItem*>(&child(root, "deckProjectHeading"));
-                    auto* print = qobject_cast<QQuickItem*>(&child(root, "cardKitPrint"));
+                    const auto centerY = [](const QQuickItem& item) {
+                        return item.mapToScene(item.boundingRect().center()).y();
+                    };
+                    const auto* toolbar = qobject_cast<QQuickItem*>(&titleBar);
                     require(
-                        heading->property("lineCount").toInt() == 1 && heading->height() <= 20
-                            && print->width() == 32 && print->height() == 32
-                            && std::abs(
-                                   projectButton->mapToScene(projectButton->boundingRect().center())
-                                       .y()
-                                   - print->mapToScene(print->boundingRect().center()).y()
-                               ) < 0.5,
-                        "project heading and compact print action occupy one aligned toolbar row"
+                        toolbar && toolbar->height() == 44 && heading
+                            && heading->property("lineCount").toInt() == 1,
+                        "title toolbar has a compact single row"
+                    );
+                    for (const auto* name :
+                         {"deckTitleWordmark", "deckProjectMenuButton", "deckProjectHeading",
+                          "deckProjectSettingsButton", "deckUndoDraft", "deckRedoDraft",
+                          "deckLanguageButton", "deckAppearanceButton",
+                          "deckSettingsButton", "deckSaveStatus", "cardKitAccept", "cardKitPrint",
+                          "deckMoreMenuButton"}) {
+                        const auto* item = qobject_cast<QQuickItem*>(&child(root, name));
+                        require(item && std::abs(centerY(*item) - centerY(*toolbar)) <= 0.5,
+                                "toolbar text and controls share the vertical center");
+                    }
+                    const auto& printAction = child(root, "cardKitPrint");
+                    require(
+                        printAction.property("width").toInt() == 28
+                            && printAction.property("height").toInt() == 28
+                            && printAction.property("iconSize").toInt() == 16
+                            && !printAction.property("primary").toBool(),
+                        "printing uses the same quiet icon scale as the adjacent actions"
                     );
                     const auto& preview = child(root, "cardKitPreviewImage");
                     const auto previewWidth = preview.property("paintedWidth").toDouble();
@@ -686,8 +782,7 @@ bool deck_native_smoke::verify(
                         previewWidth > 300 && previewHeight > 400,
                         "card face dominates the workbench"
                     );
-                    // Card checking and artwork generation each add one workbench action.
-                    require(controls <= 25, "compact controls keep the resting workbench bounded");
+                    require(controls <= 28, "compact controls keep the resting workbench bounded");
                     const auto path =
                         QDir(directory).filePath(QString("deck-%1-%2-%3.png")
                                                      .arg(language == "en" ? "en" : "zh")
@@ -698,7 +793,9 @@ bool deck_native_smoke::verify(
                     const auto capture = window->grabWindow();
                     QJsonArray iconEvidence;
                     for (const auto* name :
-                         {"deckLanguageButton",
+                         {"deckUndoDraft",
+                          "deckRedoDraft",
+                          "deckLanguageButton",
                           "deckAppearanceButton",
                           "deckSettingsButton",
                           "cardKitPrint",
@@ -808,14 +905,13 @@ bool deck_native_smoke::verify(
             };
             sendKey(Qt::Key_Home);
             const auto firstId = workspace.property("selectedCardId").toString();
+            const auto reviewedBeforeNavigation = cards.preview();
             require(list.property("currentIndex").toInt() == 0, "Home selects the first card");
             sendKey(Qt::Key_Down, Qt::KeypadModifier);
             require(
                 list.property("currentIndex").toInt() == 1
-                    && workspace.property("selectedCardId").toString() != firstId
-                    && cards.preview().value("selected_card_id").toString()
-                           == workspace.property("selectedCardId").toString(),
-                "keyboard navigation updates the selection, editor and preview together"
+                    && workspace.property("selectedCardId").toString() != firstId,
+                "keyboard navigation updates the editor immediately"
             );
             sendKey(Qt::Key_End);
             require(list.property("currentIndex").toInt() == 2, "End selects the final card");
@@ -826,6 +922,10 @@ bool deck_native_smoke::verify(
                 list.property("currentIndex").toInt() == 2,
                 "a row click updates the list index after keyboard navigation"
             );
+            require(wait([&] {
+                return value(workspace, "previewSnapshot").toMap().value("selected_card_id") == "picture-text";
+            }, 4000) && cards.preview() == reviewedBeforeNavigation,
+                "rapid navigation displays the latest card without replacing the review");
         }
         click(*window, child(root, "deckImageMenuButton"));
         evaluate(workspace, "selectedCardId = 'landscape'");
@@ -854,10 +954,9 @@ bool deck_native_smoke::verify(
         );
         click(*window, child(root, "cardKitRow-picture-text"));
         click(*window, child(root, "deckLayoutTab"));
-        click(*window, child(root, "deckCardLayoutScope"));
         require(
             window->grabWindow().save(QDir(directory).filePath("deck-layout-en-1120.png")),
-            "inline card layout inspector screenshot"
+            "whole-set layout inspector screenshot"
         );
         click(*window, child(root, "deckContentTab"));
         auto* printButton = qobject_cast<QQuickItem*>(&child(root, "cardKitPrint"));
@@ -893,13 +992,21 @@ bool deck_native_smoke::verify(
         );
         evaluate(child(root, "deckMoreMenu"), "close()");
         click(*window, child(root, "cardKitPrint"));
-        settle(200);
+        const auto awaitPrint = [&] { return wait([&] { return printing.ready(); }, 6000); };
+        const auto awaitSheetImage = [&] {
+            auto& image = child(root, "cardPrintSheetPreview");
+            return wait([&] {
+                return image.property("status").toInt() == 1
+                       && image.property("source").toUrl() == QUrl(printing.previewSource())
+                       && image.property("paintedWidth").toDouble() > 0;
+            }, 6000);
+        };
         require(
             cards.source() == source && backend.artifactCount() == count,
             "opening print does not reaccept or switch content"
         );
         require(
-            printing.ready() && printing.plan().value("page_count").toInt() == 2
+            awaitPrint() && printing.plan().value("page_count").toInt() == 2
                 && printing.plan().value("total_copies").toInt() == 12,
             "12 copies create full and partial pages"
         );
@@ -917,9 +1024,15 @@ bool deck_native_smoke::verify(
                 && !printDialog.property("advanced").toBool(),
             "paper margin is available without opening fine adjustments"
         );
+        evaluate(printDialog, "setOption('margin_mm', 10); refresh()");
         marginControl.setProperty("value", 120);
         require(QMetaObject::invokeMethod(&marginControl, "valueModified"), "edit paper margin");
-        settle(240);
+        require(
+            printing.preparing() && !printing.ready()
+                && !child(root, "cardPrintExport").property("enabled").toBool(),
+            "an outdated background plan cannot be exported while the latest margin is pending"
+        );
+        require(awaitPrint(), "background preparation publishes the latest settings");
         const auto insetOptions = printing.plan().value("options").toMap();
         require(
             printing.ready() && insetOptions.value("margin_mm").toDouble() == 12.0
@@ -931,14 +1044,33 @@ bool deck_native_smoke::verify(
         settle(100);
         click(*window, child(root, "cardKitPrint"));
         require(
-            printing.ready()
+            awaitPrint()
                 && printing.plan().value("options").toMap().value("margin_mm").toDouble() == 12.0
                 && printing.plan().value("columns").toInt() == 2
                 && printing.plan().value("rows").toInt() == 3
                 && printing.plan().value("total_copies").toInt() == 3,
             "returning to cards before the refresh timer fires preserves sheet choices"
         );
-        require(evaluate(printDialog, "resetLayout()").toBool(), "reset saved sheet choices");
+        {
+            CardPrintController reopened(backend, documents.cli(), QDir(directory).filePath("deck.conf"));
+            const auto persisted = reopened.savedLayout(printDialog.property("layoutIdentity").toString());
+            require(
+                persisted.value("gridColumns").toInt() == 2 && persisted.value("gridRows").toInt() == 3
+                    && persisted.value("options").toMap().value("margin_mm").toDouble() == 12.0,
+                "a new print controller reads this card set's confirmed print settings from disk"
+            );
+        }
+        evaluate(printDialog, "closeLayout()");
+        settle(100);
+        evaluate(printDialog, "sessionLayouts = []");
+        click(*window, child(root, "cardKitPrint"));
+        require(
+            awaitPrint() && printing.plan().value("columns").toInt() == 2
+                && printing.plan().value("rows").toInt() == 3
+                && printing.plan().value("total_copies").toInt() == 3,
+            "printing restores persisted choices with no session cache"
+        );
+        require(evaluate(printDialog, "resetLayout()").toBool() && awaitPrint(), "reset saved sheet choices");
         require(
             printing.plan().value("options").toMap().value("margin_mm").toDouble() == 5.0
                 && printing.plan().value("columns").toInt() == 3
@@ -1033,15 +1165,14 @@ bool deck_native_smoke::verify(
             "actual shared painter previews"
         );
         require(
-            window->grabWindow().save(QDir(directory).filePath("deck-print-en-1120.png")),
+            awaitSheetImage() && window->grabWindow().save(QDir(directory).filePath("deck-print-en-1120.png")),
             "print layout actual window"
         );
         const auto previousPlanVersion = printing.version();
         const auto previousPlanPreview = printing.previewSource();
         click(*window, child(root, "cardSheetPreset-2x3"));
-        settle(240);
         require(
-            printing.ready() && printing.plan().value("columns").toInt() == 2
+            awaitPrint() && printing.plan().value("columns").toInt() == 2
                 && printing.plan().value("rows").toInt() == 3
                 && printing.plan().value("page_count").toInt() == 2,
             "quick grid applies exact two-column three-row layout"
@@ -1062,12 +1193,12 @@ bool deck_native_smoke::verify(
         );
         evaluate(printDialog, "contentMode = 1; refresh()");
         require(
-            printing.ready() && printing.plan().value("total_copies").toInt() == 3
+            awaitPrint() && printing.plan().value("total_copies").toInt() == 3
                 && printing.plan().value("page_count").toInt() == 1,
             "different designs mix on one A4 sheet without changing authored quantities"
         );
         require(
-            window->grabWindow().save(QDir(directory).filePath("deck-print-mixed.png")),
+            awaitSheetImage() && window->grabWindow().save(QDir(directory).filePath("deck-print-mixed.png")),
             "mixed sheet screenshot"
         );
         const auto mixedPdf = QDir(directory).filePath("mixed-native.pdf");
@@ -1144,7 +1275,7 @@ bool deck_native_smoke::verify(
             "contentMode = 2; selectedCardId = 'landscape'; fillSheet = true; refresh()"
         );
         require(
-            printing.ready() && printing.plan().value("total_copies").toInt() == 6,
+            awaitPrint() && printing.plan().value("total_copies").toInt() == 6,
             "one selected card repeats across the complete six-up sheet"
         );
         require(
@@ -1170,7 +1301,7 @@ bool deck_native_smoke::verify(
             "language switch preserves the displayed repeat mode and selected card"
         );
         require(
-            window->grabWindow().save(
+            awaitSheetImage() && window->grabWindow().save(
                 QDir(directory).filePath("deck-print-repeat-zh-dark-980.png")
             ),
             "compact dark Chinese sheet screenshot"
@@ -1185,7 +1316,7 @@ bool deck_native_smoke::verify(
         preferences.setAppearanceMode(1);
         preferences.setLanguageMode("en");
         evaluate(printDialog, "contentMode = 0; chooseGrid(3,3); refresh()");
-        settle(150);
+        require(awaitPrint(), "return to the default print setup");
         require(
             cards.source() == source && backend.artifactCount() == count,
             "imposition never creates a revision or changes the accepted source"
@@ -1383,7 +1514,7 @@ bool deck_native_smoke::verify(
                     && printing.showPage(1) && printing.previewSource() == oldSecond,
                 "the historical revision still produces its exact pages"
             );
-            require(openCurrentSheet(), "reopen layout after accepting a new card version");
+            require(openCurrentSheet() && awaitPrint(), "reopen layout after accepting a new card version");
             const auto restoredOptions = printing.plan().value("options").toMap();
             require(
                 printing.plan().value("source").toMap() == cards.source()
@@ -1413,7 +1544,7 @@ bool deck_native_smoke::verify(
             require(cards.load(kit), "restore original kit after selected-print regression");
             click(*window, child(root, "cardKitPrint"));
             require(
-                printing.ready() && printDialog.property("gridColumns").toInt() == 3
+                awaitPrint() && printDialog.property("gridColumns").toInt() == 3
                     && printDialog.property("contentMode").toInt() == 0
                     && printing.plan().value("options").toMap().value("margin_mm").toDouble()
                            == 5.0,
@@ -1513,11 +1644,23 @@ bool deck_native_smoke::verify(
             "desktop rejects mixed project before opening a mutable session and preserves current "
             "document"
         );
+        const auto catalogIdentities = [&] {
+            QVariantMap identities;
+            for (const auto& value : backend.artifacts()) {
+                const auto artifact = value.toMap();
+                identities.insert(artifact.value("id").toString(), QVariantList{
+                    artifact.value("name"), artifact.value("kindKey"),
+                    artifact.value("hasAcceptedRevision"), artifact.value("acceptedRevisionId")
+                });
+            }
+            return identities;
+        };
+        const auto identitiesBeforeOpen = catalogIdentities();
         require(
-            documents.openLocalProject(project),
-            "own project remains usable after rejected open"
+            documents.openLocalProject(project) && !identitiesBeforeOpen.isEmpty()
+                && catalogIdentities() == identitiesBeforeOpen && cards.load(kit),
+            "opening from inspected metadata preserves material pins and the editable card set"
         );
-        require(cards.load(kit), "reload original kit after admission check");
         const auto before = backend.artifactCount();
         require(cards.beginNew(), "second kit for late callback fence");
         evaluate(
@@ -1768,16 +1911,55 @@ bool deck_native_smoke::verify(
             "assistant review workflow screenshot"
         );
         click(*window, child(root, "deckAssistantClose"));
-        click(*window, child(root, "deckSettingsButton"));
-        require(
-            child(root, "deckSettingsDialog").property("visible").toBool(),
-            "settings stay reachable without the project menu"
-        );
-        require(
-            window->grabWindow().save(QDir(directory).filePath("deck-settings.png")),
-            "appearance language and model settings screenshot"
-        );
-        evaluate(child(root, "deckSettingsDialog"), "close()");
+        {
+            const auto previousSize = window->size();
+            const auto previousAppearance = preferences.appearanceMode();
+            const auto previousLanguage = preferences.languageMode();
+            window->resize(980, 680);
+            for (const auto appearance : {1, 2}) {
+                preferences.setLanguageMode(appearance == 1 ? "zh_CN" : "en");
+                preferences.setAppearanceMode(appearance);
+                settle();
+                click(*window, child(root, "deckSettingsButton"));
+                auto& settings = child(root, "deckSettingsDialog");
+                require(settings.property("opened").toBool()
+                            && settings.property("height").toDouble() < window->height() - 40,
+                        "preferences open from the toolbar and fit their content");
+                const char* settingsActions[] = {"deckInferCredential", "deckInferCheck",
+                    "deckChooseCodex", "deckDetectCodex", "deckChooseShape", "deckOpenShape", "deckChooseShadow"};
+                for (const auto* name : settingsActions) {
+                    const auto& action = child(root, name);
+                    require(action.property("compact").toBool() && !action.property("quiet").toBool()
+                                && !action.property("primary").toBool()
+                                && action.property("iconSource").toUrl().isEmpty()
+                                && workbenchBounds(name).height() == 28,
+                            "preferences actions use matching compact text buttons");
+                }
+                const auto leftAction = workbenchBounds("deckInferCredential");
+                const auto rightAction = workbenchBounds("deckInferCheck");
+                for (const auto* name : {"deckChooseCodex", "deckChooseShape", "deckChooseShadow"})
+                    require(std::abs(workbenchBounds(name).left() - leftAction.left()) <= 0.5,
+                            "selection actions share a column");
+                for (const auto* name : {"deckDetectCodex", "deckOpenShape"})
+                    require(std::abs(workbenchBounds(name).left() - rightAction.left()) <= 0.5,
+                            "secondary settings actions align across sections");
+                auto& done = child(root, "deckSettingsDone");
+                require(done.property("primary").toBool() && workbenchBounds("deckSettingsDone").height() == 28,
+                        "the settings footer has one compact primary action");
+                require(
+                    window->grabWindow().save(QDir(directory).filePath(
+                        appearance == 1 ? "deck-settings.png" : "deck-settings-en-dark.png")),
+                    "preferences appearance screenshot"
+                );
+                click(*window, done);
+                require(wait([&] { return !settings.property("visible").toBool(); }, 2000),
+                        "Done closes preferences");
+            }
+            preferences.setLanguageMode(previousLanguage);
+            preferences.setAppearanceMode(previousAppearance);
+            window->resize(previousSize);
+            settle();
+        }
         require(
             card_draft_assistant_smoke::verify(QDir(directory).filePath("assistant-lifecycle")),
             "assistant candidate and cancellation lifecycle"
@@ -1862,11 +2044,11 @@ bool deck_native_smoke::verify(
             const auto legacyDraft = cards.draft();
             require(
                 !evaluate(workspace, "openAssistant()").toBool() && cards.draft() == legacyDraft
-                    && workspace.property("layoutForSet").toBool(),
+                    && workspace.property("editingSetLayout").toBool(),
                 "AI on legacy cards requests an explicit layout choice without altering content"
             );
             require(cards.save(before), "restore original cards after intake regressions");
-            evaluate(workspace, "inspectorTab = 0; layoutForSet = false");
+            evaluate(workspace, "showCardContent()");
         }
         evaluate(workspace, "setCardField(\"rules\", \"Unfinished observation\")");
         click(*window, child(root, "deckAppearanceButton"));
@@ -1920,10 +2102,11 @@ bool deck_native_smoke::verify(
             require(QDir().mkpath(folder.absolutePath()), "template smoke directory");
             QFile templateFile(folder.filePath("frame.svg"));
             require(templateFile.open(QIODevice::WriteOnly), "shared SVG source");
-            const QByteArray svg = R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 880">
-<style>.frame{fill:#F08020}.name{font-size:40}</style>
+            const QByteArray svg = R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="63mm" height="88mm" viewBox="0 0 630 880">
+<style>.frame{fill:#F08020}.name{font-size:40;fill:#202B38}</style>
 <rect class="frame" width="630" height="880"/>
 <image id="artwork" x="30" y="30" width="570" height="620" preserveAspectRatio="xMidYMid slice"/>
+<rect x="455" y="680" width="138" height="73" fill="#E8EDF3"/>
 <text id="name" class="name" x="35" y="725">Sample</text>
 <text id="stage" x="35" y="775">Sample stage</text>
 </svg>)svg";
@@ -1939,7 +2122,7 @@ bool deck_native_smoke::verify(
                 manifest,
                 QJsonDocument::fromJson(R"json({
                     "schema":"deck.template-project/1","name":"Native template check","template":"frame.svg",
-                    "palettes":{"Forest":{"#F08020":"#2060A0"}},
+                    "palettes":{"Forest":{"#F08020":"#2060A0"},"Copper":{"#F08020":"#8E623B"}},
                     "cards":[{"id":"a","artwork":"art-a.png","palette":"Forest","fields":{"name":"First","stage":"幼年期Ⅰ"}},
                              {"id":"b","artwork":"art-b.png","palette":"Forest","fields":{"name":"Second"}}]
                 })json").object()
@@ -1953,17 +2136,20 @@ bool deck_native_smoke::verify(
                     && cards.draft().value("composition").toMap().contains("front_template"),
                 "document controller imports a template project and the window opens its draft"
             );
-            evaluate(workspace, "selectedCardId = 'a'; inspectorTab = 0");
-            auto& secondThumbnail = child(root, "cardKitThumbnail-b");
+            evaluate(workspace, "selectedCardId = 'a'; showCardContent()");
             const auto secondThumbnailImage = [&] {
-                const auto source = secondThumbnail.property("source").toUrl().toString();
+                // A saved card model can replace a ListView delegate during the wait.
+                auto* thumbnail = visualChild(window->contentItem(), "cardKitThumbnail-b");
+                if (!thumbnail || !thumbnail->property("previewReady").toBool())
+                    return QImage{};
+                const auto source = thumbnail->property("source").toUrl().toString();
                 const auto prefix = QStringLiteral("data:image/png;base64,");
                 return source.startsWith(prefix)
                            ? QImage::fromData(QByteArray::fromBase64(source.sliced(prefix.size()).toLatin1()))
                            : QImage{};
             };
             require(
-                wait([&] { return secondThumbnail.property("previewReady").toBool(); }, 5000)
+                wait([&] { return !secondThumbnailImage().isNull(); }, 5000)
                     && workspace.property("selectedCardId") == "a",
                 "the unselected SVG card automatically loads a sidebar thumbnail"
             );
@@ -1973,34 +2159,216 @@ bool deck_native_smoke::verify(
                     && originalThumbnail.pixelColor(originalThumbnail.width() / 2, 34) == QColor("#955428"),
                 "an unselected thumbnail uses its own pinned artwork and SVG frame"
             );
+            const auto draftBeforeLayout = cards.draft();
+            require(wait([&] { return !workspace.property("currentCardPreviewSource").toString().isEmpty(); }, 4000),
+                    "the selected SVG face arrives independently of thumbnails");
+            {
+                auto& face = child(root, "cardKitPreviewImage");
+                QQmlExpression source(QQmlEngine::contextForObject(&face), &face, "source.toString()");
+                bool showedThumbnail = false;
+                source.setNotifyOnValueChanged(true);
+                source.evaluate();
+                QObject::connect(&source, &QQmlExpression::valueChanged, &source, [&] {
+                    showedThumbnail |= source.evaluate().toString().startsWith("data:image/png");
+                });
+                const auto selectedFaceReady = [&](const QString& id) {
+                    const auto url = face.property("source").toUrl().toString();
+                    return face.property("previewReady").toBool() && url.startsWith("data:image/svg+xml")
+                        && url == workspace.property("currentCardPreviewSource").toString()
+                        && value(workspace, "previewSnapshot").toMap().value("selected_card_id") == id;
+                };
+                click(*window, child(root, "cardKitRow-b"), 0);
+                require(wait([&] { return selectedFaceReady("b"); }, 4000),
+                        "selecting a card shows its full SVG face");
+                click(*window, child(root, "cardKitRow-a"), 0);
+                require(wait([&] { return selectedFaceReady("a"); }, 4000) && !showedThumbnail,
+                        "switching card faces never enlarges a sidebar thumbnail on the canvas");
+            }
+            const auto fullSvg = value(workspace, "previewSnapshot").toMap().value("svg").toString().toUtf8();
+            const auto templateInspector = workbenchBounds("deckInspector");
+            const auto templateCanvas = workbenchBounds("deckCardCanvas");
+            click(*window, child(root, "deckLayoutTab"));
+            const auto layoutUrl = workspace.property("layoutPreviewSource").toString();
+            const auto layoutSvg = QByteArray::fromBase64(layoutUrl.section(',', 1).toLatin1());
+            const auto renderFace = [](const QByteArray& svg) {
+                QSvgRenderer renderer(svg);
+                require(renderer.isValid(), "valid card face SVG");
+                QImage face(renderer.defaultSize(), QImage::Format_ARGB32_Premultiplied);
+                face.fill(Qt::transparent);
+                QPainter painter(&face);
+                renderer.render(&painter);
+                return face;
+            };
+            const auto fullFace = renderFace(fullSvg);
+            const auto layoutFace = renderFace(layoutSvg);
+            const auto inspectorFont = [&](const char* id) {
+                return child(root, id).property("font").value<QFont>().pixelSize();
+            };
+            require(
+                child(root, "deckProjectReplaceFrame").property("visible").toBool()
+                    && inspectorFont("deckSharedFrameHeading") == inspectorFont("deckInspectorArtworkLabel")
+                    && inspectorFont("deckCardBackHeading") == inspectorFont("deckInspectorArtworkLabel")
+                    && workbenchBounds("deckInspector") == templateInspector
+                    && workbenchBounds("deckCardCanvas") == templateCanvas
+                    && !child(root, "deckContentInspector").property("visible").toBool()
+                    && !child(root, "deckDuplicateCard").property("visible").toBool()
+                    && !child(root, "cardKitAddMenuButton").property("visible").toBool()
+                    && layoutFace.pixelColor(5, 5) == fullFace.pixelColor(5, 5)
+                    && layoutFace.pixelColor(315, 310) != fullFace.pixelColor(315, 310)
+                    && layoutSvg.contains("opacity=\"0.42\"") && cards.draft() == draftBeforeLayout,
+                "Layout emphasizes the shared frame while dimming card-specific content in preview"
+            );
+            require(
+                window->grabWindow().save(folder.filePath("shared-frame-preview.png")),
+                "shared frame preview screenshot"
+            );
+            click(*window, child(root, "deckContentTab"));
+            require(
+                workspace.property("displayCardSource") == workspace.property("currentCardPreviewSource")
+                    && workspace.property("layoutPreviewSource").toString().isEmpty(),
+                "Content restores the full-strength card face"
+            );
+            click(*window, child(root, "deckProjectSettingsButton"));
+            require(
+                child(root, "deckProjectSettingsDialog").property("opened").toBool()
+                    && child(root, "cardKitName").property("visible").toBool(),
+                "project settings open independently of Layout"
+            );
+            click(*window, child(root, "deckProjectSettingsDone"));
             auto& name = child(root, "cardTemplateField-name");
             require(name.property("visible").toBool() && name.property("text") == "First", "bound text is editable");
-            evaluate(name, "text = '山 & 河'; textEdited()");
-            require(evaluate(workspace, "flush()").toBool(), "save an edited template field");
+            click(*window, name);
+            evaluate(name, "selectAll()");
+            for (const auto& text : {QString::fromUtf8("山"), QString::fromUtf8(" & 河")}) {
+                QInputMethodEvent input;
+                input.setCommitString(text);
+                QCoreApplication::sendEvent(window, &input);
+            }
             auto& paletteButton = child(root, "cardTemplateEditPalette");
+            auto& paletteControl = child(root, "cardTemplatePalette");
+            require(paletteControl.property("width").toInt() <= 32 && !paletteButton.property("visible").toBool(),
+                    "only a compact palette swatch is visible in the resting inspector");
             require(
-                wait([&] { return paletteButton.property("enabled").toBool(); }, 4000)
-                    && cards.preview().value("svg").toString().contains("山 &amp; 河"),
-                "preview refreshes the edited text and exposes the source colors"
+                wait([&] { return value(workspace, "previewSnapshot").toMap().value("svg").toString().contains("山 &amp; 河"); }, 4000)
+                    && &child(root, "cardTemplateField-name") == &name
+                    && name.property("activeFocus").toBool() && name.property("cursorPosition").toInt() == 5,
+                "consecutive text commits and autosave preserve the bound editor and caret"
             );
+            const auto selectPalette = [&](const QString& palette) {
+                click(*window, paletteControl);
+                require(child(root, "deckPalettePicker").property("width").toInt() <= 260,
+                        "existing colors open in a compact popover");
+                auto& search = child(root, "deckPaletteSearch");
+                search.setProperty("text", palette);
+                require(child(root, "deckPaletteList").property("count").toInt() == 1,
+                        "filter the named palettes by their display name");
+                evaluate(search, "accepted()");
+                require(evaluate(workspace, "flush()").toBool()
+                            && cards.draft().value("composition").toMap().value("cards").toList()
+                                   .first().toMap().value("palette") == palette,
+                        "apply a searched palette through the card draft");
+            };
+            selectPalette("Copper");
+            selectPalette("Forest");
+            click(*window, paletteControl);
             click(*window, paletteButton);
-            settle(120);
-            auto& swatch = child(root, "cardTemplateSwatch-#F08020");
-            evaluate(swatch, "text = '#307046'; textEdited()");
-            click(*window, child(root, "cardTemplateSavePalette"));
+            require(child(root, "cardTemplatePaletteScope").property("text").toString().contains("(2)"),
+                    "the shared palette editor shows the affected cards");
+            auto& paletteEditor = child(root, "cardTemplatePaletteDialog");
             require(
-                cards.draft().value("composition").toMap().value("front_template").toMap()
-                    .value("palettes").toMap().value("Forest").toMap().value("#F08020") == "#307046",
-                "palette editor updates the shared palette by name"
+                child(root, "deckPaletteThemeColor").property("text") == "#2060A0"
+                    && !paletteEditor.property("advanced").toBool(),
+                "existing palettes open with one theme color and collapsed advanced colors"
+            );
+            const auto untouchedPaletteDraft = cards.draft();
+            click(*window, child(root, "deckPaletteChooseColor"));
+            auto& colorDialog = child(root, "deckPaletteColorDialog");
+            require(colorDialog.property("visible").toBool(), "theme color opens a real color dialog");
+#if defined(Q_OS_MACOS)
+            const auto beforeSpectrum = colorDialog.property("selectedColor");
+            require(colorDialog.property("width").toInt() < 260 && colorDialog.property("height").toInt() < 240,
+                    "the compact color picker fits next to its swatch");
+            click(*window, child(root, "deckColorSpectrum"));
+            require(colorDialog.property("selectedColor") != beforeSpectrum, "the color spectrum updates the choice");
+#endif
+            evaluate(colorDialog, "selectedColor = '#307046'; accept()");
+            const auto suggestions = value(paletteEditor, "swatches").toMap();
+            require(
+                suggestions.value("#F08020") == "#307046"
+                    && QColor(suggestions.value("#E8EDF3").toString()).isValid()
+                    && suggestions.value("#E8EDF3") != "#E8EDF3"
+                    && !suggestions.contains("#202B38") && cards.draft() == untouchedPaletteDraft,
+                "one picked color stages an accent and a pale tint while preserving the ink and saved draft"
+            );
+            require(window->grabWindow().save(folder.filePath("palette-theme.png")),
+                    "theme editor screenshot");
+            click(*window, child(root, "deckPaletteAdvanced"));
+            auto& paleSwatch = child(root, "cardTemplateSwatch-#E8EDF3");
+            require(workbenchBounds("cardTemplateSwatch-#F08020").left()
+                        == workbenchBounds("cardTemplateSwatch-#E8EDF3").left(),
+                    "advanced replacement fields share a fixed column");
+            evaluate(paleSwatch, "text = '#E1E9E5'; textEdited()");
+            require(window->grabWindow().save(folder.filePath("palette-advanced.png")),
+                    "aligned advanced editor screenshot");
+            click(*window, child(root, "cardTemplateSavePalette"));
+            const auto forest = cards.draft().value("composition").toMap().value("front_template").toMap()
+                                    .value("palettes").toMap().value("Forest").toMap();
+            require(
+                forest.value("#F08020") == "#307046" && forest.value("#E8EDF3") == "#E1E9E5",
+                "one theme color and an advanced override save through the existing shared palette"
             );
             require(
                 wait([&] {
                     const auto updated = secondThumbnailImage();
-                    return secondThumbnail.property("previewReady").toBool() && !updated.isNull()
-                           && updated.pixelColor(3, 3) == QColor("#307046");
+                    return !updated.isNull() && updated.pixelColor(3, 3) == QColor("#307046");
                 }, 5000) && workspace.property("selectedCardId") == "a",
                 "a saved palette update refreshes the unselected thumbnail"
             );
+            const auto paletteComposition = cards.draft().value("composition");
+            click(*window, child(root, "deckUndoDraft"));
+            require(cards.draft().value("composition") == untouchedPaletteDraft.value("composition"),
+                    "Undo restores the saved shared palette in one step");
+            click(*window, child(root, "deckRedoDraft"));
+            require(cards.draft().value("composition") == paletteComposition,
+                    "Redo restores the generated colors and advanced override");
+            {
+                const auto previous = cards.source();
+                auto& save = child(root, "cardKitAccept");
+                require(save.property("primary").toBool() && save.property("height").toInt() == 28,
+                        "save is a compact primary toolbar action");
+                click(*window, save, 0);
+                require(cards.versionSaving() && !save.property("enabled").toBool()
+                            && !child(root, "deckContentInspector").property("enabled").toBool()
+                            && cards.source() == previous,
+                        "toolbar save returns with an exact version still in progress");
+                click(*window, child(root, "cardKitRow-b"), 0);
+                require(cards.versionSaving() && workspace.property("selectedCardId") == "b",
+                        "another card remains selectable during the version save");
+                require(wait([&] { return !cards.versionSaving(); }, 6000)
+                            && cards.currentAccepted() && cards.canExport()
+                            && cards.source() != previous && !save.property("enabled").toBool()
+                            && workspace.property("selectedCardId") == "b"
+                            && cards.draft().value("composition") == paletteComposition,
+                        "save publishes the captured draft and retains the browsed card");
+                click(*window, child(root, "cardKitRow-a"));
+            }
+            {
+                const auto secondArt = cards.draft().value("composition").toMap().value("cards")
+                                           .toList().at(1).toMap().value("artwork");
+                click(*window, child(root, "deckImageMenuButton"));
+                click(*window, child(root, "cardKitArtworkPicker"));
+                auto& picker = child(root, "deckProjectImagePicker");
+                auto& imageSearch = child(root, "deckProjectImageSearch");
+                require(picker.property("opened").toBool() && imageSearch.property("activeFocus").toBool(),
+                        "project images open a searchable picker with keyboard focus");
+                imageSearch.setProperty("text", "art-b");
+                require(child(root, "deckProjectImageList").property("count").toInt() == 1,
+                        "the image filter finds the named project asset");
+                evaluate(imageSearch, "accepted()");
+                require(cards.draft().value("composition").toMap().value("cards")
+                            .toList().first().toMap().value("artwork") == secondArt,
+                        "choosing a project image saves its exact accepted revision on the target card");
+            }
             art.fill(QColor("#7444A0"));
             const auto replacement = folder.filePath("art-c.png");
             require(art.save(replacement), "replacement template illustration");
@@ -2012,12 +2380,59 @@ bool deck_native_smoke::verify(
                 ).toBool(),
                 "the standard artwork intake binds a new source to the selected template card"
             );
-            require(cards.review("a") && cards.accept(), "review and accept the two templated cards");
-            require(printing.prepare(cards.source(), {}, {}), "use the normal PDF plan for an SVG template");
+            const auto originalTemplateSource = cards.source();
+            const auto templateDraft = cards.draft();
+            const auto profileKey =
+                QString::fromUtf8(QJsonDocument(
+                                      QJsonArray{
+                                          backend.projectId(),
+                                          backend.bundlePath(),
+                                          templateDraft.value("artifact_id").toString()
+                                      }
+                )
+                                      .toJson(QJsonDocument::Compact));
+            printing.saveLayout(
+                profileKey,
+                {{"options", QVariantMap{{"margin_mm", 5.0}}},
+                 {"sizeAnchor", ""},
+                 {"keepProportions", true},
+                 {"gridColumns", 3},
+                 {"gridRows", 3},
+                 {"contentMode", 0},
+                 {"fillSheet", true},
+                 {"repeatCopies", 9},
+                 {"sideMode", 2},
+                 {"advanced", true}}
+            );
+            click(*window, child(root, "cardKitPrint"));
+            require(
+                printDialog.property("opened").toBool() && !printing.ready()
+                    && printing.error().contains("Add a card back") && !cards.currentAccepted()
+                    && cards.source() == originalTemplateSource,
+                "preflight keeps the draft unaccepted when the requested sheet cannot print"
+            );
+            require(
+                evaluate(printDialog, "resetLayout()").toBool(),
+                "reset incompatible draft print settings"
+            );
+            require(
+                awaitPrint() && cards.currentAccepted()
+                    && printDialog.property("gridColumns").toInt() == 0
+                    && printing.plan().value("options").toMap().value("card_width_mm").toDouble()
+                           == 63.0
+                    && printing.plan().value("options").toMap().value("card_height_mm").toDouble()
+                           == 88.0,
+                "the valid draft adopts and prints at the SVG's authored physical size"
+            );
             const auto planRequest = folder.filePath("plan.json");
-            write(planRequest, {{"action", "print_plan"}, {"source", QJsonObject::fromVariantMap(cards.source())}});
+            write(
+                planRequest,
+                {{"action", "print_plan"}, {"source", QJsonObject::fromVariantMap(cards.source())}}
+            );
             const auto plan = card_print::prepare(
-                documents.cli().run({"card-kit", backend.bundlePath(), planRequest})["print_plan"].toObject()
+                documents.cli()
+                    .run({"card-kit", backend.bundlePath(), planRequest})["print_plan"]
+                    .toObject()
             );
             require(
                 plan->cards.value("a").contains("山 &amp; 河") && plan->cards.value("a").contains("#307046")
@@ -2040,6 +2455,7 @@ bool deck_native_smoke::verify(
                     && wait([&] { return !printing.running(); }) && printing.error().isEmpty(),
                 "native PDF exports the template set"
             );
+            evaluate(printDialog, "closeLayout()");
             const auto output = folder.filePath("exported");
             require(
                 documents.exportTemplate(
@@ -2084,12 +2500,17 @@ bool deck_native_smoke::verify(
              {"application_icon_loaded", true},
              {"monochrome_both_appearances", true},
              {"toolbar_icon_contrast_both_appearances", true},
+             {"toolbar_save_version_and_browse", true},
+             {"sharp_card_switch_and_consistent_inspector_type", true},
              {"preferences_live_and_persisted", true},
+             {"consistent_settings_actions", true},
+             {"compact_welcome_actions", true},
              {"fresh_profile_defaults_to_light", true},
              {"integrated_titlebar_safe_at_980", true},
              {"assistant_stale_candidate_fenced", true},
              {"assistant_cancel_before_start_acknowledgement", true},
              {"project_open_error_in_active_dialog", true},
+             {"project_open_preserves_catalog_pins", true},
              {"selected_copy_print_native_pdf", true},
              {"restored_image_task_exit_detected", true},
              {"image_default_text_list_visible", true},

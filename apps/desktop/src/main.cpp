@@ -3,7 +3,7 @@
 #include "card_kit_controller.hpp"
 #include "card_layout_preset_store.hpp"
 #include "card_print_controller.hpp"
-#include "card_thumbnail_controller.hpp"
+#include "card_preview_controller.hpp"
 #include "codex_artwork_controller.hpp"
 #include "deck_cli_client.hpp"
 #include "deck_document_controller.hpp"
@@ -139,8 +139,8 @@ int main(int argc, char* argv[]) {
         QDir(QFileInfo(settings).absolutePath()).filePath("card-layout-presets.json"),
         &app
     );
-    CardPrintController print(backend, cli, &app);
-    CardThumbnailController thumbnails(backend, cli, &app);
+    CardPrintController print(backend, cli, settings, &app);
+    CardPreviewController cardPreviews(backend, cli, &app);
     CodexArtworkController codexArtwork(backend, cards, cli, settings, &app);
     MaterialEditController material(backend, settings, &app);
     DeckDocumentController documents(backend, cli, settings, &app);
@@ -210,7 +210,7 @@ int main(int argc, char* argv[]) {
          {"cardKit", QVariant::fromValue(&cards)},
          {"layoutPresets", QVariant::fromValue(&layoutPresets)},
          {"cardPrint", QVariant::fromValue(&print)},
-         {"cardThumbnails", QVariant::fromValue(&thumbnails)},
+         {"cardPreviews", QVariant::fromValue(&cardPreviews)},
          {"codexArtwork", QVariant::fromValue(&codexArtwork)},
          {"materialEdit", QVariant::fromValue(&material)},
          {"preferences", QVariant::fromValue(&preferences)},

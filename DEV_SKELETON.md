@@ -15,7 +15,10 @@ own implementation facts. This initial repository is under active development.
 - `CardLayoutPresetStore` owns the personal layout library beside application settings, with
   bounded JSON, atomic writes and a short file lock. Presets contain resolved layout settings,
   never card text or material pins. Workspace batch application uses stable card IDs and one
-  draft save; its local undo checks the target state before restoring layouts.
+  draft save; its local undo checks the target state before restoring layouts. The workspace also
+  restores the latest removed card by stable ID and saves it through the same draft service.
+  The workbench keeps a bounded session undo/redo history of draft edits. Restoring an entry uses
+  the same exact-draft save as editing, including its stale-draft checks.
 - Block layouts extend the existing CardKit layout contract. Ordered, bounded rectangles bind
   to card fields rather than copying content. The domain validates geometry and styles, and the
   core renders both the authoring SVG and physical PDF faces. The QML editor owns selection,
@@ -23,6 +26,17 @@ own implementation facts. This initial repository is under active development.
 - The pinned CardKit domain/core owners, adapted under `third_party/shape-domain` and
   `third_party/shape-core`, own card data, recoverable drafts, preview, accepted versions and
   card-face/print geometry. The reused Qt print owner paints both preview and PDF.
+- `CardPreviewController` browses the saved draft off the interface thread. The selected face and
+  viewport thumbnails have independent queues. The main canvas uses the full face preview.
+  A separate read slot preloads up to two neighboring faces into the bounded exact-draft cache.
+  Thumbnail reuse depends on the card's exact pins, frame and effective palette. Browsing never
+  creates the full review used to accept a version.
+  Deck stages the pinned Shape desktop adapter in the build tree. CardKit owns the saved graph,
+  and draft edits refresh its projection. When opening a project, the desktop reuses the material
+  identities and pinned heads from its read-only admission check. The native session still owns
+  reads and writes, and can resolve detailed material history when needed. The toolbar save
+  checks and accepts the exact draft in a separate desktop session. The GUI adopts the saved kit's
+  catalog entry and derivation only for the matching open project and draft.
 - The CardKit template owner validates passive SVGs, binds card fields and named palettes, and
   supplies the same SVG face to preview and print. A kit pins one exact template revision with its
   per-card artwork. Deck CLI stages portable source folders through the existing project publisher.
@@ -39,13 +53,18 @@ own implementation facts. This initial repository is under active development.
   vendored owners retain their complete crate boundaries and MIT licenses; `shape-cardkit-provenance.json`
   lists base file hashes and intentional adaptations. CLI and native bridge resolve the same Cargo
   patches. Image placeholders are authoring aids; missing artwork still blocks printing.
-- Deck's transient sheet choices are admitted by the CLI print owner, shared by desktop preparation
-  and PDF commands. The core planner fits a chosen grid and supplies shared dashed cut guides for
+- Deck's sheet choices are admitted by the CLI print owner. The desktop remembers each set's last
+  valid layout in local settings. Draft preflight uses the same copy selection, geometry and
+  artwork budget as accepted print jobs. The core planner fits a chosen grid and supplies shared dashed cut guides for
   tightly packed sheets, alongside compatible corner marks. It owns duplex slot reflection, empty
   slot preservation, back calibration and front/back page order. Authored shared backs belong to
   the CardKit domain and accepted material lifecycle; they are separate from sheet choices.
   Qt validates the plan and paints its coordinates without a second layout calculation. Card
   rendering, readable text checks and the single preview/PDF painter stay reused.
+  The print controller prepares one layout on a worker and admits its result only for the
+  current options and exact source. The dialog can remain interactive or close during preparation.
+  Historical card browsing verifies the selected image and uses pinned metadata for other card
+  fronts. Draft review and acceptance still verify the requested material payloads.
 - The card draft assistant owns asynchronous text-candidate lifecycle and cancellation. The
   packaged CLI's assistant owner uses the pinned official Infer Runtime SDK for discovery,
   authentication, exact contracts and local-only requests. It never writes project content;
