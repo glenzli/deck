@@ -1593,7 +1593,7 @@ Page {
                         }
                         InspectorTab {
                             objectName: "deckCodexChatOpen"
-                            text: qsTr("Codex")
+                            text: qsTr("Chat")
                             enabled: root.chatAvailable && !root.chatPresentationBusy
                             ToolTip.visible: hovered || visualFocus
                             ToolTip.text: root.codexChat.busy || chatActions.working ? qsTr("Codex is working…") : root.codexChatShortcutText

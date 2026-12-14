@@ -2,7 +2,7 @@
 
 ## Edit cards in Codex chat
 
-Open a card set and choose **Codex** beside **Content** and **Layout** in the right
+Open a card set and choose **Chat** beside **Content** and **Layout** in the right
 inspector. Press **⌘K** on macOS or **Ctrl+K** elsewhere to focus the message box.
 The conversation scrolls above the composer while the card keeps its full preview area.
 Chat uses the CLI's existing account and may use its quota.
@@ -19,7 +19,7 @@ Reset restores the starting effort for the selected model.
 Press **Return** to send or **Shift+Return** for a line break. To use Return for line
 breaks, turn off **Press Return to send Codex messages** under **Deck preferences → Codex CLI**.
 **⌘Return** on macOS and **Ctrl+Enter** elsewhere send in either mode. Switch to **Content**
-or **Layout** to edit by hand. Returning to **Codex** in the same card set restores the
+or **Layout** to edit by hand. Returning to **Chat** in the same card set restores the
 conversation and any unsent text.
 
 ### Try it with [Pocket Museum](examples/pocket-museum/README.md)
@@ -46,10 +46,10 @@ blocks. Shared SVG cards expose their bound text slots and palettes. Their frame
 shared. Ask for a new illustration or a redraw to start generation from the conversation.
 For example, select the Lantern Fox and ask “Redraw this card's illustration at dusk.
 Keep the fox and its lantern.” Deck uses the card's pinned illustration as the image
-reference. Review the candidate in the right inspector and choose whether to use it in
-the draft. If the request includes other card edits, review the image first and ask for
-those edits in a follow-up. Questions, advice and requests to write a prompt receive a
-text reply.
+reference. Double-click the candidate or choose the magnifying glass to inspect the
+original image. Back in Chat, choose **Use artwork** to put it in the draft. If the
+request includes other card edits, review the image first and ask for those edits in a
+follow-up. Questions, advice and requests to write a prompt receive a text reply.
 
 ### What goes to Codex
 

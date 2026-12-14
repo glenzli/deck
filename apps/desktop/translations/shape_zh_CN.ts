@@ -965,10 +965,6 @@
             <translation>这套共 1 份</translation>
         </message>
         <message>
-            <source>Codex</source>
-            <translation>Codex</translation>
-        </message>
-        <message>
             <source>Codex is working…</source>
             <translation>Codex 正在处理…</translation>
         </message>
@@ -1315,6 +1311,10 @@
         <message>
             <source>Layout</source>
             <translation>版式</translation>
+        </message>
+        <message>
+            <source>Chat</source>
+            <translation>会话</translation>
         </message>
         <message>
             <source>Image</source>

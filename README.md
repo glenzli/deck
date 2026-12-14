@@ -13,13 +13,13 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 ### 界面预览
 
-**在卡面旁边用 Codex。** 右栏的 **Codex** 与「内容」「版式」并列。可以贴一段笔记
+**在卡面旁边用 Codex。** 右栏的 **会话** 与「内容」「版式」并列。可以贴一段笔记
 起草卡片，也可以选定当前卡、已选卡或整套，接着修改文案、配色或版式。
 
 打开[口袋博物馆](docs/examples/pocket-museum/README.md)，选中提灯狐，发消息请 Codex
 把插画重绘成深蓝暮色的树林，并保留金色提灯。Deck 用卡上现有的插图作参考，把候选卡面送回聊天。
 
-![Deck 工作台，中间保留提灯狐原来的卡面，右侧 Codex 聊天显示重绘的候选卡面及采用按钮](docs/screenshots/pocket-museum-codex-zh.png)
+![Deck 工作台，中间保留提灯狐原来的卡面，右侧会话中的 Codex 显示重绘的候选卡面及采用按钮](docs/screenshots/pocket-museum-codex-zh.png)
 
 **放大核对，再采用。** 双击候选图或点放大镜，弹窗中可以看完整插画，并切换到实际尺寸。
 返回聊天后，点「采用插图」更新该卡的草稿。用工作台的撤销可以恢复原图。
@@ -104,7 +104,7 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 建议不会覆盖已有卡片或自动采用版本；目标项目或草稿变化后需要重新生成。
 基础制卡和打印不依赖 AI。
 
-**Codex 对话**通过本机 App Server 使用已有的 Codex 登录。模型和推理强度可在输入框旁选择，
+**会话**通过本机 App Server 使用已有的 Codex 登录。模型和推理强度可在输入框旁选择，
 目录支持时默认使用 GPT-6.2 Sol High。回车默认发送，Shift+回车换行，快捷键可在偏好设置里调整。
 聊天和生图可能使用相应额度。也可以从「内容 → 用 Codex 生成…」单独编辑一张卡的插图描述和参考图。
 [Codex 对话使用说明](docs/AI.md#edit-cards-in-codex-chat) · [单卡插图对话框](docs/AI.md#codex-artwork-in-deck)
@@ -171,7 +171,7 @@ The project is under active development. The current macOS build targets macOS 2
 
 ### Inside Deck
 
-**Work with Codex alongside the canvas.** The **Codex** tab sits beside **Content** and **Layout**
+**Work with Codex alongside the canvas.** The **Chat** tab sits beside **Content** and **Layout**
 in the right inspector. Paste notes to draft a card set, or choose the current card, a selection,
 or the whole set to edit text, palettes, or layout.
 
@@ -179,7 +179,7 @@ Open [Pocket Museum](docs/examples/pocket-museum/README.md#english), select the 
 Codex to redraw it in a deep blue woodland at dusk while keeping its golden lantern. Deck uses the
 card's existing illustration as a reference and returns a candidate card face in chat.
 
-![Deck keeps the original Lantern Fox on the canvas while the Codex sidebar shows the redrawn candidate and the Use artwork button](docs/screenshots/pocket-museum-codex-en.png)
+![Deck keeps the original Lantern Fox on the canvas while Codex shows the redrawn candidate and the Use artwork button in Chat](docs/screenshots/pocket-museum-codex-en.png)
 
 **Inspect the image before using it.** Double-click the candidate or choose the magnifying glass to
 view the whole illustration. The preview also has an actual-size mode. Back in chat, choose
@@ -277,7 +277,7 @@ text generation, no cloud fallback and a zero-cost ceiling. Review the results a
 add them to the current draft. Suggestions do not replace cards or accept a version; changes to
 the target project or draft require a new generation. Basic editing and printing work without AI.
 
-**Codex chat** connects through the installed App Server and uses your existing Codex sign-in.
+**Chat** connects through the installed App Server and uses your existing Codex sign-in.
 Choose the model and reasoning effort beside the message box. Deck defaults to GPT-6.2 Sol High
 when the catalog supports it. Return sends by default, Shift+Return adds a line break, and the
 shortcut can be changed in preferences. Chat and image generation may use their respective quotas.
