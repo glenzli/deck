@@ -7,9 +7,11 @@ QtObject {
     readonly property bool canUndo: undoStack.length > 0
     readonly property bool canRedo: redoStack.length > 0
 
-    function remember(composition, cardId, group = "") {
-        if (!group || group !== editGroup)
-            undoStack = undoStack.slice(-47).concat([{composition, cardId}])
+    function remember(composition, cardId, group = "", batchId = "") {
+        const previous = undoStack[undoStack.length - 1]
+        const grouped = batchId ? previous && previous.batchId === batchId : group && group === editGroup
+        if (!grouped)
+            undoStack = undoStack.slice(-47).concat([{composition, cardId, batchId}])
         redoStack = []
         editGroup = group
     }

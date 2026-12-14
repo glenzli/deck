@@ -195,6 +195,20 @@ void CardPreviewController::showCard(const QString& cardId, const QStringList& n
     startPrefetch();
 }
 
+bool CardPreviewController::retryCard(const QString& cardId, const QString& digest) {
+    if (cardId.isEmpty() || digest != draft_digest_ || unavailableCardId() != cardId)
+        return false;
+    attempted_face_key_.clear();
+    startFace();
+    emit faceChanged();
+    if (thumbnails_.contains(cardId) && thumbnails_.value(cardId).toString().isEmpty()) {
+        thumbnails_.remove(cardId);
+        emit thumbnailsChanged();
+        startThumbnails();
+    }
+    return true;
+}
+
 void CardPreviewController::startFace() {
     const auto key = faceKey(face_id_);
     if (key.isEmpty() || key == attempted_face_key_)

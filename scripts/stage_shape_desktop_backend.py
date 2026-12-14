@@ -104,24 +104,49 @@ stage("card_kit_controller.hpp", "025f4bd4786853dcf4b5ce8f859c03c8a663b4b8f89824
     (b"class QSettings;", b"class QSettings;\nclass QFutureWatcherBase;"),
     (b"  public:\n    explicit CardKitController",
      b"    Q_PROPERTY(bool versionSaving READ versionSaving NOTIFY versionSavingChanged)\n"
+     b"    Q_PROPERTY(bool reviewing READ reviewing NOTIFY reviewingChanged)\n"
+     b"    Q_PROPERTY(quint64 reviewGeneration READ reviewGeneration NOTIFY previewChanged)\n"
      b"  public:\n    explicit CardKitController"),
     (b"    Q_INVOKABLE bool accept();", b"""    Q_INVOKABLE bool accept();
+    Q_INVOKABLE bool reviewAsync(const QString& cardId);
     Q_INVOKABLE bool saveVersion(const QString& cardId);
-    bool versionSaving() const { return version_save_ != nullptr; }"""),
+    Q_INVOKABLE bool acceptReviewedVersion(const QString& artifactId, const QString& draftDigest);
+    bool versionSaving() const { return version_task_ && !reviewing(); }
+    bool reviewing() const { return version_task_ && version_task_kind_ == VersionTask::Review; }
+    quint64 reviewGeneration() const { return review_generation_; }"""),
     (b"    void currentAcceptedChanged();",
-     b"    void currentAcceptedChanged();\n    void versionSavingChanged();"),
+     b"""    void currentAcceptedChanged();
+    void versionSavingChanged();
+    void reviewingChanged();
+    void reviewFinished(const QString& artifactId, const QString& draftDigest, bool success);
+    void reviewedVersionFinished(
+        const QString& artifactId, const QString& draftDigest, const QVariantMap& source
+    );"""),
+    (b"    QJsonObject action(QJsonObject request);", b"""    enum class VersionTask { Review, Save, AcceptReviewed };
+    bool startVersionTask(VersionTask task, const QString& cardId);
+    QJsonObject action(QJsonObject request);"""),
     (b"    bool accepted_current_ = false;",
-     b"    bool accepted_current_ = false;\n    QFutureWatcherBase* version_save_ = nullptr;"),
+     b"""    bool accepted_current_ = false;
+    QFutureWatcherBase* version_task_ = nullptr;
+    VersionTask version_task_kind_ = VersionTask::Review;
+    quint64 review_generation_ = 0;"""),
 ])
 stage("card_kit_controller.cpp", "7fb4e336723cd140fef9dbff4efebe947509132aa69377669ce3eeca31d1cf60", [
     # C++ implementation is in Deck. Keep the Shape controller's destructor out of line.
     (b"CardKitController::~CardKitController() = default;\n", b""),
+    (b"void CardKitController::invalidateReview() {",
+     b"void CardKitController::invalidateReview() {\n    ++review_generation_;"),
     *[
         (signature + b" {", signature + b" {\n    if (versionSaving())\n        return false;")
         for signature in (
             b"bool CardKitController::beginNew()",
             b"bool CardKitController::load(const QString& artifactId)",
             b"bool CardKitController::save(const QVariantMap& composition)",
+        )
+    ],
+    *[
+        (signature + b" {", signature + b" {\n    if (version_task_)\n        return false;")
+        for signature in (
             b"bool CardKitController::review(const QString& cardId)",
             b"bool CardKitController::accept()",
         )

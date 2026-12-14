@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="76mm" height="106mm" viewBox="0 0 760 1060">
+  <rect width="760" height="1060" fill="#FFF9ED"/>
+  <g fill="#B64B25">
+    <path d="M30 36 L53 27 76 36 V41 H30Z M34 44 H40 V61 H34Z M46 44 H52 V61 H46Z M58 44 H64 V61 H58Z M70 44 H75 V61 H70Z M30 64 H78 V69 H30Z"/>
+    <text x="100" y="60" font-family="sans-serif" font-size="30" font-weight="700" letter-spacing="3">POCKET MUSEUM</text>
+    <text x="730" y="60" font-family="sans-serif" font-size="27" font-weight="600" text-anchor="end">奇 妙 生 物 馆</text>
+  </g>
+  <image id="portrait" x="30" y="90" width="700" height="644" href="" preserveAspectRatio="xMidYMid meet"/>
+  <rect data-deck-placeholder="true" x="30" y="90" width="700" height="644" fill="#E5DAC5"/>
+  <text id="name-cn" x="39" y="834" font-family="sans-serif" font-size="73" font-weight="700" fill="#172D36">提灯狐</text>
+  <text id="name-en" x="43" y="891" font-family="serif" font-size="42" font-style="italic" fill="#B64B25">Lantern Fox</text>
+  <g fill="#B64B25">
+    <circle cx="640" cy="835" r="70"/>
+    <circle cx="640" cy="835" r="61" fill="none" stroke="#FFF9ED" stroke-width="2"/>
+    <path d="M637 744 H643 V763 H637Z M637 907 H643 V926 H637Z M548 832 H567 V838 H548Z M713 832 H732 V838 H713Z"/>
+    <path d="M640 784 L644 795 655 799 644 803 640 814 636 803 625 799 636 795Z" fill="#FFF9ED"/>
+  </g>
+  <text id="number" x="640" y="867" font-family="sans-serif" font-size="55" font-weight="700" text-anchor="middle" fill="#FFF9ED">01</text>
+  <path stroke="#B64B25" stroke-width="3" d="M38 938 H722"/>
+  <text id="note" x="40" y="1004" font-family="sans-serif" font-size="33" fill="#172D36">雾越浓，尾巴越亮。它替迷路的人提灯。</text>
+</svg>

@@ -114,6 +114,76 @@ fn ai_follows_discovered_requests_and_reopens_exact_accepted_versions() {
 }
 
 #[test]
+fn advertised_draft_projections_browse_exact_saved_cards_without_a_review() {
+    let fixture = Fixture::new();
+    let caps = fixture.run("capabilities", None, true);
+    let command = &caps["commands"]["card-kit"];
+    let create = json!({
+        "name": "Browse",
+        "composition": {
+            "name": "Browse",
+            "layout": {"mode": "text"},
+            "cards": [{"id": "a", "title": "FIRST"}, {"id": "b", "title": "SECOND"}],
+        },
+    });
+    let created = fixture.run("create", Some(&create), true);
+    let draft = &created["draft"];
+    let before = fixture.run("status", None, true);
+    let mut face = command["requests"]["preview_draft_card"].clone();
+    let mut thumbnails = command["requests"]["preview_thumbnails"].clone();
+    for request in [&mut face, &mut thumbnails] {
+        assert!(
+            command["actions"]
+                .as_array()
+                .unwrap()
+                .contains(&request["action"])
+        );
+        request["artifact_id"] = draft["artifact_id"].clone();
+        request["draft_digest"] = draft["draft_digest"].clone();
+    }
+    face["card_id"] = "b".into();
+    thumbnails["card_ids"] = json!(["a"]);
+
+    let read = |request: &Value| {
+        let output = fixture.raw("card-kit", &fixture.project, Some(request), &[]);
+        let result = support::decode(&output, true);
+        let core_json = ShapeProject::open(&fixture.project)
+            .unwrap()
+            .card_kit_action_json(&request.to_string())
+            .unwrap();
+        let legacy_result: Value = serde_json::from_str(&core_json).unwrap();
+        let envelope = json!({"schema":"deck.cli.result/1","status":"ok","result":legacy_result});
+        assert_eq!(output.stdout.as_slice(), format!("{envelope}\n").as_bytes());
+        assert!(result.get("review_digest").is_none());
+        result
+    };
+    let selected = read(&face);
+    assert_eq!(selected["preview"]["selected_card_id"], "b");
+    assert!(
+        selected["preview"]["svg"]
+            .as_str()
+            .unwrap()
+            .contains("SECOND")
+    );
+    let rows = read(&thumbnails);
+    assert_eq!(rows["thumbnails"].as_object().unwrap().len(), 1);
+    assert!(rows["thumbnails"]["a"].as_str().unwrap().contains("FIRST"));
+    assert_eq!(fixture.run("status", None, true), before);
+
+    let mut next = draft["composition"].clone();
+    next["cards"][1]["title"] = "REVISED".into();
+    let save = json!({"action":"draft_save","artifact_id":draft["artifact_id"],
+        "draft_digest":draft["draft_digest"],"composition":next});
+    let saved = fixture.run("card-kit", Some(&save), true);
+    assert_ne!(saved["draft"]["draft_digest"], draft["draft_digest"]);
+    for request in [&face, &thumbnails] {
+        let stale = fixture.run("card-kit", Some(request), false);
+        assert_eq!(stale["code"], "operation_failed");
+        assert!(stale["message"].as_str().unwrap().contains("draft changed"));
+    }
+}
+
+#[test]
 fn discovery_reports_stale_material_pins_without_refreshing_or_accepting() {
     let fixture = Fixture::new();
     let created = fixture.create();

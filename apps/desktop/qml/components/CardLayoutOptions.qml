@@ -86,21 +86,16 @@ ColumnLayout {
         }
         onRejected: root.colorIdentity = ""
     }
-    CardLayoutPresets {
-        Layout.fillWidth: true
-        configuration: root.configuration
-        presetStore: root.presetStore
-        savedPresets: root.presetStore.presets
-        onChosen: configuration => { root.validationMessage = ""; root.edited(configuration) }
+    Label {
+        id: layoutTypeLabel
+        text: root.perCard ? qsTr("This card’s layout") : qsTr("Default layout")
+        color: Theme.text; font.weight: Font.DemiBold
     }
-    ShapeButton { objectName: "cardLayoutSavePreset"; text: qsTr("Save as preset…"); quiet: true; enabled: root.editingEnabled; onClicked: root.savePresetRequested() }
-    ShapeButton { objectName: "cardLayoutApplyToCards"; text: qsTr("Apply preset to cards…"); quiet: true; enabled: root.editingEnabled; onClicked: root.batchRequested() }
-    ShapeButton { objectName: "cardLayoutUndoBatch"; text: qsTr("Undo last batch layout"); quiet: true; visible: root.canUndoBatch; enabled: root.editingEnabled; onClicked: root.undoBatchRequested() }
-    ShapeButton { objectName: "cardLayoutEditBlocks"; text: qsTr("Edit blocks…"); iconSource: "../../icons/layout.svg"; quiet: true; visible: root.perCard; enabled: root.editingEnabled; onClicked: root.editBlocksRequested() }
-    Label { text: root.perCard ? qsTr("This card’s layout") : qsTr("Default layout"); color: Theme.text; font.weight: Font.DemiBold }
     ShapeComboBox {
         objectName: root.perCard ? "cardLayoutOverride" : "cardLayoutDefault"
         Layout.fillWidth: true
+        Accessible.name: layoutTypeLabel.text
+        enabled: root.editingEnabled
         model: {
             const names = [qsTr("Automatic"), qsTr("Complete image"), qsTr("Text only"), qsTr("Image and text"), qsTr("Game card")].concat(root.perCard || root.blockMode ? [qsTr("Blocks")] : [])
             return root.perCard || !root.configuration
@@ -116,6 +111,22 @@ ColumnLayout {
         color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 12
     }
     Label { Layout.fillWidth: true; visible: root.blockMode; text: qsTr("Edit blocks on an individual card."); color: Theme.muted; wrapMode: Text.WordWrap; font.pixelSize: 11 }
+    CardLayoutPresets {
+        Layout.fillWidth: true
+        enabled: root.editingEnabled
+        configuration: root.configuration
+        presetStore: root.presetStore
+        savedPresets: root.presetStore.presets
+        onChosen: configuration => { root.validationMessage = ""; root.edited(configuration) }
+    }
+    Flow {
+        Layout.fillWidth: true
+        spacing: Theme.spaceXs
+        ShapeButton { objectName: "cardLayoutSavePreset"; text: qsTr("Save as preset…"); compact: true; quiet: true; enabled: root.editingEnabled; onClicked: root.savePresetRequested() }
+        ShapeButton { objectName: "cardLayoutApplyToCards"; text: qsTr("Apply preset to cards…"); compact: true; quiet: true; enabled: root.editingEnabled; onClicked: root.batchRequested() }
+        ShapeButton { objectName: "cardLayoutUndoBatch"; text: qsTr("Undo last batch layout"); compact: true; quiet: true; visible: root.canUndoBatch; enabled: root.editingEnabled; onClicked: root.undoBatchRequested() }
+        ShapeButton { objectName: "cardLayoutEditBlocks"; text: qsTr("Edit blocks…"); compact: true; iconSource: "../../icons/layout.svg"; quiet: true; visible: root.perCard; enabled: root.editingEnabled; onClicked: root.editBlocksRequested() }
+    }
     ColumnLayout {
         visible: !root.blockMode; Layout.fillWidth: true; spacing: 8
         Label { text: qsTr("Image placement"); color: Theme.muted }

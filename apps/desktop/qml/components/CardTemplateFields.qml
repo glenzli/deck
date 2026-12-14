@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Shape.Desktop
+import "CardListImport.js" as CardListImport
 import "CardPalette.js" as Palette
 
 ColumnLayout {
@@ -40,8 +41,16 @@ ColumnLayout {
         case "name-en": return qsTr("English name")
         case "stage": return qsTr("Stage")
         case "attacks": return qsTr("Special moves")
-        default: return slot === (root.template.bindings || {}).title ? qsTr("Title") : slot
+        default:
+            if (slot === (root.template.bindings || {}).title) return qsTr("Title")
+            return slot === "note" ? qsTr("Note") : slot
         }
+    }
+    function textError(value) {
+        const bytes = CardListImport.utf8Length(value)
+        if (bytes < 0 || /[\u0000-\u001f\u007f-\u009f]/.test(value))
+            return qsTr("Remove unsupported characters to save this field.")
+        return bytes > 2048 ? qsTr("Shorten this field to 2,048 bytes to save it.") : ""
     }
     function editPalette(expectedIdentity) {
         if (expectedIdentity !== identity || !sourceColors.length) return
@@ -89,12 +98,23 @@ ColumnLayout {
             Layout.fillWidth: true; spacing: 4
             Label { text: root.fieldLabel(field.modelData); textFormat: Text.PlainText; color: Theme.textSoft; font.pixelSize: Theme.fontSection }
             ShapeTextField {
+                id: input
                 objectName: "cardTemplateField-" + field.modelData
                 Layout.fillWidth: true
-                maximumLength: 2048
                 Accessible.name: root.fieldLabel(field.modelData)
+                Accessible.description: fieldError.text
                 text: root.valueIn(root.card.template_fields, field.modelData)
                 onTextEdited: root.textEdited(field.modelData, text)
+            }
+            Label {
+                id: fieldError
+                objectName: "cardTemplateFieldError-" + field.modelData
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: root.textError(input.text)
+                color: Theme.danger
+                font.pixelSize: Theme.fontSection
+                wrapMode: Text.WordWrap
             }
         }
     }

@@ -26,6 +26,12 @@ ApplicationWindow {
     property bool smokeMode: false
     property bool closeAfterAssistant: false
     property string templateExportStatus: ""
+    property string projectOpenNotice: ""
+    property string openingImageRequest: ""
+    readonly property bool projectWorkActive: documents.importingTemplate || cards.versionSaving
+        || cardKit.reviewing || cardPrint.running || assistant.busy || codexArtwork.busy || materialEdit.running
+    readonly property string projectOpenError: [projectOpenNotice || documents.error,
+        documents.failedProjectPath].filter(value => value.length).join("\n")
     width: 1280; height: 840
     minimumWidth: 980; minimumHeight: 680
     visible: true
@@ -43,42 +49,129 @@ ApplicationWindow {
         if (exchange.active && !exchange.needsImport) exchange.bindCurrent(cardKit.draft.artifact_id || "")
         return true
     }
-    function showProjects() { if (cards.flush()) projectsDialog.open() }
+    function showProjects() {
+        if (!exchange.active && !documents.openingProject) projectsDialog.open()
+    }
+    function prepareProjectSwitch() {
+        if (!exchange.active && !projectWorkActive && !newProjectDialog.visible
+            && !settingsDialog.visible && cards.flush()) return true
+        projectOpenNotice = qsTr("Finish the current operation before opening another project.")
+        return false
+    }
+    function requestDocument(path, imageRequest) {
+        if (documents.openingProject) return
+        projectOpenNotice = ""
+        documents.clearError()
+        if (!prepareProjectSwitch()) return
+        openingImageRequest = imageRequest || ""
+        if (!documents.checkOpenProject(path, imageRequest ? imageTask.target.project_id : ""))
+            openingImageRequest = ""
+    }
+    function finishDocumentOpen() {
+        const task = openingImageRequest
+        openingImageRequest = ""
+        if ((task && (!imageTask.canOpenTarget || imageTask.requestId !== task)) || !prepareProjectSwitch()) {
+            documents.cancelOpenProject()
+            return
+        }
+        if (!documents.finishOpenProject()) return
+        if (task) showImageTarget(task)
+        else cards.openWorkspace("")
+        projectsDialog.close()
+    }
+    function showImageTarget(task) {
+        if (imageTask.requestId !== task || !imageTask.canOpenTarget || !imageTask.targetProjectCurrent) return
+        const target = imageTask.target
+        if (cards.sessionProject !== backend.projectId || cards.sessionPath !== backend.bundlePath
+            || cardKit.draft.artifact_id !== target.kit_id)
+            cards.openWorkspace(target.kit_id)
+        if (cardKit.draft.artifact_id !== target.kit_id || !cards.cards.some(card => card.id === target.card_id)) {
+            projectOpenNotice = qsTr("The original card is unavailable.")
+            return
+        }
+        cards.clearCardFilter()
+        cards.selectedCardId = target.card_id
+        cards.openArtworkGeneration()
+    }
+    function openImageTarget() {
+        if (!imageTask.canOpenTarget || documents.openingProject) return
+        const task = imageTask.requestId
+        if (!imageTask.targetProjectCurrent) {
+            requestDocument(documents.localProjectUrl(imageTask.projectPath), task)
+            return
+        }
+        projectOpenNotice = ""
+        if (prepareProjectSwitch()) showImageTarget(task)
+    }
     function startProject(mode) {
-        if (exchange.active || !cards.flush()) return
+        if (exchange.active || documents.openingProject || !cards.flush()) return
         newProjectDialog.startMode = mode
         newName.text = ""
         newProjectDialog.open()
     }
-    component RecentProjectRow: ItemDelegate {
+    component RecentProjectRow: Item {
         id: row
         required property string path
+        signal openRequested()
         readonly property string cleanPath: path.replace(/[/\\]+$/, "")
         readonly property int separator: Math.max(cleanPath.lastIndexOf("/"), cleanPath.lastIndexOf("\\"))
         readonly property string projectName: cleanPath.slice(separator + 1).replace(/\.deck$/i, "")
         readonly property string location: separator < 0 ? "" : cleanPath.slice(0, Math.max(1, separator))
-        padding: 10
         implicitHeight: 50
-        hoverEnabled: true
-        Accessible.name: projectName
-        Accessible.description: path
-        ToolTip.visible: hovered && locationLabel.truncated
-        ToolTip.delay: 500
-        ToolTip.text: path
-        contentItem: RowLayout {
-            spacing: 12
-            ShapeIcon { Layout.alignment: Qt.AlignVCenter; source: "qrc:/qt/qml/Shape/Desktop/icons/layout.svg"; size: 18 }
-            ColumnLayout {
-                Layout.fillWidth: true; spacing: 2
-                Label { Layout.fillWidth: true; text: row.projectName; textFormat: Text.PlainText; font.pixelSize: Theme.fontBody; font.weight: Font.DemiBold; color: Theme.text; elide: Text.ElideRight }
-                Label { id: locationLabel; Layout.fillWidth: true; visible: text.length > 0; text: row.location; textFormat: Text.PlainText; font.pixelSize: Theme.fontSection; color: Theme.muted; elide: Text.ElideLeft }
-            }
-            ShapeIcon { Layout.alignment: Qt.AlignVCenter; source: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; size: 15; color: Theme.muted }
-        }
-        background: Rectangle {
+        Rectangle {
+            anchors.fill: parent
             radius: Theme.controlRadius
-            border.color: row.visualFocus ? Theme.focusRing : Theme.border
-            color: row.hovered || row.visualFocus ? Theme.surfaceSelected : Theme.panelRaised
+            border.color: openRecent.visualFocus ? Theme.focusRing : Theme.border
+            color: openRecent.hovered || openRecent.visualFocus ? Theme.surfaceSelected : Theme.panelRaised
+        }
+        RowLayout {
+            anchors.fill: parent; anchors.rightMargin: Theme.spaceSm
+            spacing: Theme.spaceXs
+            ItemDelegate {
+                id: openRecent
+                objectName: "deckRecentProjectOpen"
+                Layout.fillWidth: true; Layout.fillHeight: true
+                padding: 10; hoverEnabled: true; focusPolicy: Qt.StrongFocus
+                enabled: !window.documents.openingProject
+                Accessible.name: row.projectName
+                Accessible.description: row.path
+                ToolTip.visible: (hovered || visualFocus) && locationLabel.truncated
+                ToolTip.delay: 500
+                ToolTip.text: row.path
+                background: Item {}
+                contentItem: RowLayout {
+                    spacing: 12
+                    ShapeIcon { Layout.alignment: Qt.AlignVCenter; source: "qrc:/qt/qml/Shape/Desktop/icons/layout.svg"; size: 18 }
+                    ColumnLayout {
+                        Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 2
+                        Label { Layout.fillWidth: true; text: row.projectName; textFormat: Text.PlainText; font.pixelSize: Theme.fontBody; font.weight: Font.DemiBold; color: Theme.text; elide: Text.ElideRight }
+                        Label { id: locationLabel; Layout.fillWidth: true; visible: text.length > 0; text: row.location; textFormat: Text.PlainText; font.pixelSize: Theme.fontSection; color: Theme.muted; elide: Text.ElideLeft }
+                    }
+                    ShapeIcon { Layout.alignment: Qt.AlignVCenter; source: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; size: 15; color: Theme.muted }
+                }
+                onClicked: row.openRequested()
+            }
+            ShapeIconButton {
+                objectName: "deckRemoveRecentProject"
+                buttonSize: Theme.compactControlHeight; iconSize: 14
+                source: "qrc:/qt/qml/Shape/Desktop/icons/close.svg"
+                toolTipText: qsTr("Remove from recent projects")
+                Accessible.description: row.projectName
+                enabled: !window.documents.openingProject
+                onClicked: window.documents.removeRecentProject(row.path)
+            }
+        }
+    }
+    component ProjectOpenProgress: RowLayout {
+        Layout.fillWidth: true
+        Label {
+            Layout.fillWidth: true
+            text: qsTr("Checking project…"); color: Theme.muted
+        }
+        ShapeButton {
+            objectName: "deckCancelProjectOpen"
+            text: qsTr("Cancel"); compact: true; quiet: true
+            onClicked: window.documents.cancelOpenProject()
         }
     }
     component WelcomeAction: ShapeButton {
@@ -86,7 +179,7 @@ ApplicationWindow {
         Layout.preferredHeight: 36
     }
     function openTemplateFile() {
-        if (!window.exchange.active && !window.documents.importingTemplate && cards.flush())
+        if (!window.exchange.active && !window.documents.importingTemplate && !window.documents.openingProject && cards.flush())
             templateFile.open()
     }
     function openTemplateOutput(dialog) {
@@ -105,28 +198,33 @@ ApplicationWindow {
     Connections { target: window.exchange; function onCompleted() { window.close() } }
     Connections {
         target: window.documents
+        function onProjectInspectionReady() { window.finishDocumentOpen() }
         function onTemplateImported(kit) {
             cards.openWorkspace(kit)
             newProjectDialog.close()
         }
     }
-    Connections { target: window.backend; function onProjectChanged() { window.templateExportStatus = "" } }
+    Connections {
+        target: window.backend
+        function onProjectChanged() { window.templateExportStatus = ""; window.projectOpenNotice = "" }
+    }
     onClosing: close => {
+        documents.cancelOpenProject()
         if (assistant.running) { closeAfterAssistant = true; assistant.discard(); close.accepted = false; return }
         if (codexArtwork.busy) { codexArtwork.cancel(); close.accepted = false; return }
         if (cardPrint.running || documents.importingTemplate || !cards.flush()) { close.accepted = false; return }
         if (exchange.active && !exchange.cancel()) close.accepted = false
     }
     Connections { target: window.assistant; function onChanged() { if (window.closeAfterAssistant && !window.assistant.busy) window.close() } }
-    Shortcut { sequences: [StandardKey.Open]; enabled: !window.exchange.active && !cards.versionSaving; onActivated: window.showProjects() }
-    Shortcut { sequences: [StandardKey.New]; enabled: !window.exchange.active && !cards.versionSaving; onActivated: window.startProject("blank") }
+    Shortcut { sequences: [StandardKey.Open]; enabled: !window.exchange.active && !window.documents.openingProject; onActivated: window.showProjects() }
+    Shortcut { sequences: [StandardKey.New]; enabled: !window.exchange.active && !cards.versionSaving && !window.documents.openingProject; onActivated: window.startProject("blank") }
     Shortcut {
         id: saveShortcut
         sequences: [StandardKey.Save]
-        enabled: cards.canSaveVersion
+        enabled: cards.canSaveVersion && !window.documents.openingProject
         onActivated: cards.saveVersion()
     }
-    Shortcut { sequences: [StandardKey.Print]; enabled: window.backend.projectOpen && !window.cardPrint.running && !cards.versionSaving; onActivated: cards.acceptAndPrint() }
+    Shortcut { sequences: [StandardKey.Print]; enabled: window.backend.projectOpen && !window.cardPrint.running && !cards.versionSaving && !window.cardKit.reviewing && !window.documents.openingProject; onActivated: cards.acceptAndPrint() }
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsDialog.open() }
     component TitleBarButton: ShapeIconButton {
         Layout.alignment: Qt.AlignVCenter
@@ -258,17 +356,20 @@ ApplicationWindow {
                 Rectangle { visible: window.backend.projectOpen; implicitWidth: 1; implicitHeight: 16; color: Theme.border; Layout.alignment: Qt.AlignVCenter; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                 Label {
                     objectName: "deckSaveStatus"
+                    readonly property bool draftSaveFailed: cards.dirty && (window.cardKit.error.length || cards.templateDraftError.length)
                     visible: window.backend.projectOpen
                     Layout.alignment: Qt.AlignVCenter
-                    text: cards.versionSaving ? qsTr("Saving version…")
-                        : cards.dirty ? (window.cardKit.error.length ? qsTr("Not saved") : qsTr("Saving…"))
+                    text: draftSaveFailed ? qsTr("Not saved")
+                        : cards.versionSaving ? qsTr("Saving version…")
+                        : window.cardKit.reviewing ? qsTr("Checking cards…")
+                        : cards.dirty ? qsTr("Saving…")
                         : window.cardKit.currentAccepted ? qsTr("Version saved") : qsTr("Draft saved")
-                    color: window.cardKit.error.length ? Theme.danger : Theme.muted; font.pixelSize: Theme.fontSection
+                    color: draftSaveFailed || window.cardKit.error.length ? Theme.danger : Theme.muted; font.pixelSize: Theme.fontSection
                 }
                 ShapeButton {
                     objectName: "cardKitAccept"
                     visible: window.backend.projectOpen
-                    enabled: cards.canSaveVersion
+                    enabled: cards.canSaveVersion && !window.documents.openingProject
                     busy: cards.versionSaving
                     Layout.alignment: Qt.AlignVCenter
                     compact: true; primary: true
@@ -281,7 +382,7 @@ ApplicationWindow {
                     objectName: "cardKitPrint"
                     visible: window.backend.projectOpen
                     toolTipText: !cards.dirty && window.cardKit.currentAccepted ? qsTr("Print…") : qsTr("Accept & print…")
-                    enabled: !window.cardPrint.running && !cards.versionSaving
+                    enabled: !window.cardPrint.running && !cards.versionSaving && !window.cardKit.reviewing && !window.documents.openingProject
                     source: "qrc:/qt/qml/Shape/Desktop/icons/print.svg"
                     onClicked: cards.acceptAndPrint()
                 }
@@ -311,9 +412,9 @@ ApplicationWindow {
     ShapeMenu {
         popupType: Popup.Item
         id: projectMenu; objectName: "deckProjectMenu"
-        ShapeMenuItem { objectName: "deckNewProject"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/add.svg"; icon.color: Theme.text; text: qsTr("New project…"); enabled: !window.exchange.active; onTriggered: window.startProject("blank") }
-        ShapeMenuItem { objectName: "deckOpenProject"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; icon.color: Theme.text; text: qsTr("Open project…"); enabled: !window.exchange.active; onTriggered: window.showProjects() }
-        ShapeMenuItem { objectName: "deckImportTemplate"; text: qsTr("Create from template…"); enabled: !window.exchange.active && !window.documents.importingTemplate; onTriggered: window.openTemplateFile() }
+        ShapeMenuItem { objectName: "deckNewProject"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/add.svg"; icon.color: Theme.text; text: qsTr("New project…"); enabled: !window.exchange.active && !window.documents.openingProject; onTriggered: window.startProject("blank") }
+        ShapeMenuItem { objectName: "deckOpenProject"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; icon.color: Theme.text; text: qsTr("Open project…"); enabled: !window.exchange.active && !window.documents.openingProject; onTriggered: window.showProjects() }
+        ShapeMenuItem { objectName: "deckImportTemplate"; text: qsTr("Create from template…"); enabled: !window.exchange.active && !window.documents.importingTemplate && !window.documents.openingProject; onTriggered: window.openTemplateFile() }
         ShapeMenuSeparator {}
         ShapeMenuItem { objectName: "cardKitNew"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/add.svg"; icon.color: Theme.text; text: qsTr("New card set"); enabled: window.backend.projectOpen; onTriggered: cards.newKit() }
         ShapeMenu {
@@ -336,7 +437,7 @@ ApplicationWindow {
         ShapeMenuItem { objectName: "cardKitExport"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/export.svg"; icon.color: Theme.text; text: qsTr("Export card files…"); enabled: !cards.dirty && window.cardKit.canExport; onTriggered: cards.exportAcceptedFiles() }
         ShapeMenuItem { objectName: "deckExportTemplate"; text: qsTr("Export template sources…"); visible: !!cards.frontTemplate; onTriggered: window.openTemplateOutput(exportTemplateFile) }
         ShapeMenuSeparator {}
-        ShapeMenuItem { objectName: "cardKitReview"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/search.svg"; icon.color: Theme.text; text: qsTr("Check cards"); enabled: !cards.versionSaving; onTriggered: cards.checkCards() }
+        ShapeMenuItem { objectName: "cardKitReview"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/search.svg"; icon.color: Theme.text; text: qsTr("Check cards"); enabled: !cards.versionSaving && !window.cardKit.reviewing && !window.documents.openingProject; onTriggered: cards.checkCards() }
         ShapeMenuSeparator {}
         ShapeMenuItem { objectName: "cardKitCopyDraft"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/duplicate.svg"; icon.color: Theme.text; text: qsTr("Copy complete draft"); onTriggered: window.cardKit.copyDraft(cards.composition) }
         ShapeMenuItem { objectName: "cardKitReloadDraft"; icon.source: "qrc:/qt/qml/Shape/Desktop/icons/back.svg"; icon.color: Theme.text; text: qsTr("Reload saved draft…"); enabled: !cards.versionSaving; onTriggered: cards.requestReloadDraft() }
@@ -356,12 +457,27 @@ ApplicationWindow {
                 ShapeButton { text: qsTr("Cancel return"); onClicked: window.exchange.cancel() }
             }
         }
-        Label {
+        RowLayout {
             Layout.fillWidth: true; Layout.margins: 10
-            visible: text.length > 0
-            text: [window.documents.error || window.exchange.error, window.documents.templateErrorDetail].filter(value => value.length).join("\n")
-            textFormat: Text.PlainText
-            color: Theme.danger; wrapMode: Text.WordWrap
+            visible: !projectsDialog.visible && !newProjectDialog.visible && documentError.text.length > 0
+            Label {
+                id: documentError
+                Layout.fillWidth: true
+                text: [window.projectOpenError || window.exchange.error, window.documents.templateErrorDetail].filter(value => value.length).join("\n")
+                textFormat: Text.PlainText; color: Theme.danger; wrapMode: Text.Wrap
+            }
+            ShapeIconButton {
+                visible: window.projectOpenError.length > 0
+                buttonSize: Theme.compactControlHeight; iconSize: 14
+                source: "qrc:/qt/qml/Shape/Desktop/icons/close.svg"
+                toolTipText: qsTr("Dismiss")
+                onClicked: { window.projectOpenNotice = ""; window.documents.clearError() }
+            }
+        }
+        ProjectOpenProgress {
+            objectName: "deckProjectOpenPending"
+            Layout.margins: 10
+            visible: window.documents.openingProject && !projectsDialog.visible
         }
         Label {
             Layout.fillWidth: true; Layout.margins: 10
@@ -402,6 +518,7 @@ ApplicationWindow {
                 Label { text: qsTr("Start a card project"); font.pixelSize: Theme.fontBody; font.weight: Font.DemiBold; color: Theme.text }
                 RowLayout {
                     Layout.fillWidth: true
+                    enabled: !window.documents.openingProject
                     uniformCellSizes: true
                     spacing: Theme.spaceSm
                     WelcomeAction { objectName: "deckWelcomeNew"; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/add.svg"; text: qsTr("Blank project…"); onClicked: window.startProject("blank") }
@@ -412,7 +529,7 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true; Layout.topMargin: Theme.spaceLg; spacing: Theme.spaceMd
                     Label { Layout.fillWidth: true; text: qsTr("Recent projects"); font.pixelSize: Theme.fontBody; font.weight: Font.DemiBold; color: Theme.text }
-                    ShapeButton { objectName: "deckWelcomeOpen"; compact: true; quiet: true; iconSize: 15; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; text: qsTr("Open project…"); onClicked: window.showProjects() }
+                    ShapeButton { objectName: "deckWelcomeOpen"; enabled: !window.documents.openingProject; compact: true; quiet: true; iconSize: 15; iconSource: "qrc:/qt/qml/Shape/Desktop/icons/open.svg"; text: qsTr("Open project…"); onClicked: window.showProjects() }
                 }
                 Label { visible: recentProjects.count === 0; text: qsTr("No recent projects"); font.pixelSize: Theme.fontSection; color: Theme.muted }
                 ListView {
@@ -421,29 +538,45 @@ ApplicationWindow {
                     Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Theme.spaceXs
                     boundsBehavior: Flickable.StopAtBounds
                     model: window.documents.recentProjects
-                    delegate: RecentProjectRow { required property string modelData; path: modelData; width: ListView.view.width; onClicked: window.openDocument(path, "") }
+                    delegate: RecentProjectRow { required property string modelData; path: modelData; width: ListView.view.width; onOpenRequested: window.requestDocument(window.documents.localProjectUrl(path)) }
                     ScrollBar.vertical: ScrollBar {}
                 }
             }
         }
         Item { visible: !window.backend.projectOpen && window.exchange.active; Layout.fillHeight: true }
         RowLayout {
+            objectName: "deckImageTaskStatus"
             Layout.fillWidth: true; Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.bottomMargin: 8
-            visible: window.imageTask.running || window.imageTask.resultReady || window.imageTask.error.length > 0
+            visible: !window.exchange.active && (window.imageTask.running || window.imageTask.resultReady || window.imageTask.error.length > 0)
             Label {
                 Layout.fillWidth: true
                 text: window.imageTask.error || window.imageTask.status
+                textFormat: Text.PlainText
                 color: window.imageTask.error.length ? Theme.danger : Theme.muted; wrapMode: Text.WordWrap
             }
             ShapeButton {
                 objectName: "deckOpenImageTarget"
-                text: qsTr("Open original card")
-                visible: window.imageTask.target.card_id !== undefined && window.imageTask.target.card_id.length > 0
-                onClicked: {
-                    if (!window.openDocument(window.imageTask.projectPath, window.imageTask.target.kit_id)) return
-                    cards.selectedCardId = window.imageTask.target.card_id
-                    cards.openArtworkGeneration()
-                }
+                compact: true
+                text: window.imageTask.resultReady && window.imageTask.targetCurrent
+                    ? qsTr("Review image…") : qsTr("Open original card")
+                visible: window.imageTask.canOpenTarget
+                enabled: !window.documents.openingProject
+                onClicked: window.openImageTarget()
+            }
+            ShapeButton {
+                objectName: "deckOpenReturnedImageFile"
+                compact: true; quiet: true
+                text: qsTr("Open returned image file")
+                visible: window.imageTask.resultReady && !window.imageTask.targetCurrent
+                onClicked: Qt.openUrlExternally(window.imageTask.previewSource)
+            }
+            ShapeIconButton {
+                objectName: "deckDismissImageTaskError"
+                visible: window.imageTask.error.length > 0
+                buttonSize: Theme.compactControlHeight; iconSize: 14
+                source: "qrc:/qt/qml/Shape/Desktop/icons/close.svg"
+                toolTipText: qsTr("Dismiss")
+                onClicked: window.imageTask.dismissError()
             }
         }
     }
@@ -556,26 +689,34 @@ ApplicationWindow {
         }
     }
     FolderDialog { id: newFolder; title: qsTr("Choose a folder for the project"); currentFolder: newProjectDialog.folder; onAccepted: newProjectDialog.folder = selectedFolder }
-    FolderDialog { id: openFolder; title: qsTr("Open a Deck project folder"); onAccepted: { if (cards.flush() && window.documents.openProject(selectedFolder)) { cards.openWorkspace(""); projectsDialog.close() } } }
+    FolderDialog {
+        id: openFolder
+        title: qsTr("Open a Deck project folder")
+        onAccepted: if (projectsDialog.opened) window.requestDocument(selectedFolder)
+    }
     ShapeDialog {
         id: projectsDialog
         objectName: "deckProjectsDialog"
         parent: Overlay.overlay; anchors.centerIn: parent; width: Math.min(680, parent.width - 40); height: Math.min(520, parent.height - 40)
         modal: true; title: qsTr("Open a Deck project")
-        onAboutToShow: window.documents.clearError()
+        onAboutToShow: { window.projectOpenNotice = ""; window.documents.clearError() }
+        onAboutToHide: window.documents.cancelOpenProject()
         contentItem: ColumnLayout {
-            ShapeButton { text: qsTr("Choose a project folder…"); onClicked: openFolder.open() }
+            ShapeButton { objectName: "deckChooseProjectFolder"; text: qsTr("Choose a project folder…"); enabled: !window.documents.openingProject; onClicked: openFolder.open() }
+            ProjectOpenProgress { objectName: "deckProjectPickerPending"; visible: window.documents.openingProject }
             Label {
                 objectName: "deckProjectOpenError"
                 Layout.fillWidth: true
                 visible: text.length > 0
-                text: window.documents.error; textFormat: Text.PlainText
-                color: Theme.danger; wrapMode: Text.WordWrap
+                text: window.projectOpenError; textFormat: Text.PlainText
+                color: Theme.danger; wrapMode: Text.Wrap
             }
             ListView {
+                objectName: "deckPickerRecent"
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                spacing: Theme.spaceXs; boundsBehavior: Flickable.StopAtBounds
                 model: window.documents.recentProjects
-                delegate: RecentProjectRow { required property string modelData; path: modelData; width: ListView.view.width; onClicked: if (window.openDocument(path, "")) projectsDialog.close() }
+                delegate: RecentProjectRow { required property string modelData; path: modelData; width: ListView.view.width; onOpenRequested: window.requestDocument(window.documents.localProjectUrl(path)) }
                 ScrollBar.vertical: ScrollBar {}
             }
             ShapeButton { Layout.alignment: Qt.AlignRight; text: qsTr("Close"); onClicked: projectsDialog.close() }

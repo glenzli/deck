@@ -106,6 +106,23 @@ last observed draft and output head. Repeating an unchanged save with the curren
 a stale save fails instead of overwriting newer work. Do not add layout to an old composition that
 has none unless the author explicitly chooses to upgrade its appearance.
 
+Use `card-kit` to browse a saved draft.
+
+```json
+{"action":"preview_draft_card","artifact_id":"<kit UUID>","draft_digest":"<current saved digest>","card_id":"spring"}
+```
+
+```json
+{"action":"preview_thumbnails","artifact_id":"<kit UUID>","draft_digest":"<current saved digest>","card_ids":["spring","summer"]}
+```
+
+Both actions require the exact saved draft and stable card IDs. The first returns the selected
+face SVG and card metadata in `result.preview`. It verifies the selected front artwork and uses
+pinned metadata for other fronts. The second accepts 1–12 distinct card IDs and returns a map
+from each requested ID to an SVG string in `result.thumbnails`, with artwork sized for browsing.
+These read-only actions issue no review receipt. Use `preview` for the full check and the
+`review_digest` required by `accept`.
+
 Check the saved draft:
 
 ```json

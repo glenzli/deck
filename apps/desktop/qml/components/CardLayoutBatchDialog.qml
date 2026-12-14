@@ -50,7 +50,7 @@ ShapeDialog {
             }
             ColumnLayout {
                 Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8
-                Label { objectName: "cardLayoutBatchRange"; Layout.fillWidth: true; text: qsTr("Selected: %1 of %2 cards").arg(root.selectedIds.length).arg(root.cards.length); color: Theme.text; font.weight: Font.DemiBold; wrapMode: Text.WordWrap }
+                Label { objectName: "cardLayoutBatchRange"; Layout.fillWidth: true; text: qsTr("%1 of %2 selected").arg(root.selectedIds.length).arg(root.cards.length); color: Theme.text; font.weight: Font.DemiBold; wrapMode: Text.WordWrap }
                 ShapeCheckBox { objectName: "cardLayoutBatchAll"; text: qsTr("All cards"); checked: root.cards.length > 0 && root.selectedIds.length === root.cards.length; onToggled: root.selectAll(checked) }
                 ListView {
                     Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 4

@@ -12,6 +12,10 @@ own implementation facts. This initial repository is under active development.
 - Deck's application shell owns card navigation, project selection, user settings and presentation.
   The icon image provider rasterizes packaged UI vectors at physical pixel density with theme
   tinting; it is independent of the card artwork preview and print owners.
+  The document controller owns recent paths and a single cancellable admission check for interactive
+  opens. The shell rechecks pending edits before switching sessions. Removing a recent entry touches
+  only local settings. A terminal Shape task error belongs to its original project while live tasks
+  and reviewable returns retain their captured targets.
 - `CardLayoutPresetStore` owns the personal layout library beside application settings, with
   bounded JSON, atomic writes and a short file lock. Presets contain resolved layout settings,
   never card text or material pins. Workspace batch application uses stable card IDs and one
@@ -34,8 +38,9 @@ own implementation facts. This initial repository is under active development.
   Deck stages the pinned Shape desktop adapter in the build tree. CardKit owns the saved graph,
   and draft edits refresh its projection. When opening a project, the desktop reuses the material
   identities and pinned heads from its read-only admission check. The native session still owns
-  reads and writes, and can resolve detailed material history when needed. The toolbar save
-  checks and accepts the exact draft in a separate desktop session. The GUI adopts the saved kit's
+  reads and writes, and can resolve detailed material history when needed. A separate desktop
+  session checks or accepts an exact draft for the toolbar and print dialog. An edit invalidates
+  any outstanding review even if the user later returns to the same draft. The GUI adopts the saved kit's
   catalog entry and derivation only for the matching open project and draft.
 - The CardKit template owner validates passive SVGs, binds card fields and named palettes, and
   supplies the same SVG face to preview and print. A kit pins one exact template revision with its
@@ -61,8 +66,12 @@ own implementation facts. This initial repository is under active development.
   the CardKit domain and accepted material lifecycle; they are separate from sheet choices.
   Qt validates the plan and paints its coordinates without a second layout calculation. Card
   rendering, readable text checks and the single preview/PDF painter stay reused.
-  The print controller prepares one layout on a worker and admits its result only for the
-  current options and exact source. The dialog can remain interactive or close during preparation.
+  The print controller serializes draft preflight and sheet preparation on a worker with one
+  pending replacement. The dialog admits only the current options and exact source. Closing it
+  invalidates pending checks. Once adoption starts, settings and dismissal stay locked until the
+  result is known. Sheet preparation then resumes with the accepted pin.
+  A cache miss during page navigation renders in the background. Only the latest page request
+  for the current document can replace the displayed page. Export consumes the prepared document.
   Historical card browsing verifies the selected image and uses pinned metadata for other card
   fronts. Draft review and acceptance still verify the requested material payloads.
 - The card draft assistant owns asynchronous text-candidate lifecycle and cancellation. The

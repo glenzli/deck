@@ -8,7 +8,11 @@ the right inspector switches between content and layout without leaving the card
 cards start with their image and copy count; preserved hidden text stays expandable. Whole-set
 proportions, defaults and creative direction are edited in the same inspector. The top bar keeps
 printing prominent, while project, version, inspection and archive actions live in named menus.
-Saving remains automatic; choosing a version or an external image remains an explicit action.
+Drafts save automatically. Choosing a version or an external image remains an explicit action.
+Interactive opens inspect a single requested project in the background. Cancelling the inspection
+leaves the current document open. Removing a recent entry changes local settings only.
+Both layout inspectors put the layout type before the collapsible preset browser. Built-in layouts
+expand from six to twelve. The personal library only creates tiles for the current page.
 
 ## Reused owners
 
@@ -64,10 +68,12 @@ Use this image is a separate explicit card binding. Changing other cards does no
 `scripts/update_translations.py` extracts actual QML/C++ identities and restores the supplied and
 Deck-owned Simplified Chinese catalog. `scripts/check_translations.py` rejects unfinished entries.
 The linked `--smoke-native` consumer creates and reopens real projects, checks a Unicode/space/#
-path, saves/accepts cards, produces multi-page PDFs through GUI and CLI, and captures 1280px and
-1120px English/Chinese workbenches. Actual pointer interactions cover adding, stable-ID row
+path, saves/accepts cards, produces multi-page PDFs through GUI and CLI, and captures 1280px,
+1120px and 980px English/Chinese workbenches. Actual pointer interactions cover adding, stable-ID row
 reordering/removal, inline layout scopes, image-task and project menus, hidden text and printing.
-It also exercises late import and cancelled/unsupported Shape-probe guards.
+It also exercises keyboard paging of personal layouts, late imports, preview recovery, UTF-8 field
+limits, candidate and image batch undo, superseded print checks and page requests, removal from
+recent projects, and cancelled or unsupported Shape probes.
 `DECK_SHADOW_BINARY` opts into the real isolated Shadow pipeline consumer; no user profile or
 inference credentials are used by the default smoke. Evidence is written outside the checkout.
 

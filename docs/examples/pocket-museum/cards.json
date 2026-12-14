@@ -1,0 +1,103 @@
+{
+  "schema": "deck.template-project/1",
+  "name": "口袋博物馆 · Pocket Museum",
+  "template": "frame.svg",
+  "bindings": {
+    "artwork": "portrait",
+    "text": [
+      "name-cn",
+      "name-en",
+      "number",
+      "note"
+    ],
+    "title": "name-cn"
+  },
+  "palettes": {
+    "Ember": {
+      "#B64B25": "#B54A25"
+    },
+    "Tide": {
+      "#B64B25": "#23568E"
+    },
+    "Meadow": {
+      "#B64B25": "#426C44"
+    },
+    "Heather": {
+      "#B64B25": "#754B8A"
+    },
+    "Reef": {
+      "#B64B25": "#A83550"
+    },
+    "Indigo": {
+      "#B64B25": "#364E98"
+    }
+  },
+  "cards": [
+    {
+      "id": "lantern-fox",
+      "artwork": "artwork/lantern-fox.png",
+      "palette": "Ember",
+      "fields": {
+        "name-cn": "提灯狐",
+        "name-en": "Lantern Fox",
+        "number": "01",
+        "note": "雾越浓，尾巴越亮。它替迷路的人提灯。"
+      }
+    },
+    {
+      "id": "rain-whale",
+      "artwork": "artwork/rain-whale.png",
+      "palette": "Tide",
+      "fields": {
+        "name-cn": "撑伞鲸",
+        "name-en": "Umbrella Whale",
+        "number": "02",
+        "note": "它用一把小伞，为整座岛留住雨声。"
+      }
+    },
+    {
+      "id": "moss-snail",
+      "artwork": "artwork/moss-snail.png",
+      "palette": "Meadow",
+      "fields": {
+        "name-cn": "苔岛蜗",
+        "name-en": "Moss Island Snail",
+        "number": "03",
+        "note": "它走过一掌长的路，背上就长出一座森林。"
+      }
+    },
+    {
+      "id": "eclipse-owl",
+      "artwork": "artwork/eclipse-owl.png",
+      "palette": "Heather",
+      "fields": {
+        "name-cn": "食月鸮",
+        "name-en": "Eclipse Owl",
+        "number": "04",
+        "note": "月食那晚，它把缺失的月牙藏在胸前。"
+      }
+    },
+    {
+      "id": "sailfin",
+      "artwork": "artwork/sailfin.png",
+      "palette": "Reef",
+      "fields": {
+        "name-cn": "风帆鱼",
+        "name-en": "Sailfin",
+        "number": "05",
+        "note": "背鳍一展开，逆风也能游上云层。"
+      }
+    },
+    {
+      "id": "star-moth",
+      "artwork": "artwork/star-moth.png",
+      "palette": "Indigo",
+      "fields": {
+        "name-cn": "织星蛾",
+        "name-en": "Stitchlight Moth",
+        "number": "06",
+        "note": "每次合拢翅膀，夜空便多一条星座线。"
+      }
+    }
+  ]
+}

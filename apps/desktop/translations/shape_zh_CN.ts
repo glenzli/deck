@@ -374,6 +374,10 @@
             <translation>从立绘添加卡片</translation>
         </message>
         <message>
+            <source>There is room for 1 more card. Choose one image or start a new set.</source>
+            <translation>还可以添加 1 张卡牌。请选择一张图片，或新建一套卡牌。</translation>
+        </message>
+        <message>
             <source>There is room for %1 more cards. Choose fewer images or start a new set.</source>
             <translation>还可以添加 %1 张卡牌。请选择更少的图片，或新建一套卡牌。</translation>
         </message>
@@ -442,12 +446,20 @@
             <translation>重试剩余图片</translation>
         </message>
         <message>
+            <source>Retry image</source>
+            <translation>重试图片</translation>
+        </message>
+        <message>
             <source>Continue adding</source>
             <translation>继续添加</translation>
         </message>
         <message>
             <source>Add %1 cards</source>
             <translation>添加 %1 张卡牌</translation>
+        </message>
+        <message>
+            <source>Add 1 card</source>
+            <translation>添加 1 张卡牌</translation>
         </message>
     </context>
     <context>
@@ -518,6 +530,10 @@
         <message>
             <source>Continue saved cards…</source>
             <translation>继续已保存的卡牌…</translation>
+        </message>
+        <message>
+            <source>Card %1, %2. %3</source>
+            <translation>第 %1 张卡的“%2”字段有误。%3</translation>
         </message>
         <message>
             <source>This list is too large for these cards. Add a smaller group.</source>
@@ -604,6 +620,10 @@
             <translation>显示全部卡片</translation>
         </message>
         <message>
+            <source>Checking cards…</source>
+            <translation>正在检查卡片…</translation>
+        </message>
+        <message>
             <source>%1 to check</source>
             <translation>%1 张待处理</translation>
         </message>
@@ -624,12 +644,20 @@
             <translation>没有待处理的卡片</translation>
         </message>
         <message>
+            <source>1 copy in this set</source>
+            <translation>这套共 1 份</translation>
+        </message>
+        <message>
             <source>Draft with Infer…</source>
             <translation>用 Infer 起草…</translation>
         </message>
         <message>
             <source>Preview unavailable</source>
             <translation>预览暂不可用</translation>
+        </message>
+        <message>
+            <source>Retry preview</source>
+            <translation>重试预览</translation>
         </message>
         <message>
             <source>Artwork and card text dimmed</source>
@@ -690,6 +718,14 @@
         <message>
             <source>Dismiss</source>
             <translation>关闭提示</translation>
+        </message>
+        <message>
+            <source>1 card · 1 copy</source>
+            <translation>1 张卡 · 1 份</translation>
+        </message>
+        <message>
+            <source>1 card · %1 copies</source>
+            <translation>1 张卡 · %1 份</translation>
         </message>
         <message>
             <source>Remove image</source>
@@ -1208,6 +1244,10 @@
             <translation>当前立绘</translation>
         </message>
         <message>
+            <source>Used on 1 card</source>
+            <translation>1 张卡正在使用</translation>
+        </message>
+        <message>
             <source>Used on %1 cards</source>
             <translation>%1 张卡正在使用</translation>
         </message>
@@ -1259,7 +1299,7 @@
             <translation>选择预设和要修改的卡片。卡片内容、张数和图片引用保持不变。</translation>
         </message>
         <message>
-            <source>Selected: %1 of %2 cards</source>
+            <source>%1 of %2 selected</source>
             <translation>已选 %1 张，共 %2 张</translation>
         </message>
         <message>
@@ -1599,6 +1639,34 @@
             <source>Layout presets</source>
             <translation>卡面预设</translation>
         </message>
+        <message>
+            <source>Built-in presets</source>
+            <translation>内置预设</translation>
+        </message>
+        <message>
+            <source>Personal presets</source>
+            <translation>个人预设</translation>
+        </message>
+        <message>
+            <source>More built-in presets</source>
+            <translation>更多内置预设</translation>
+        </message>
+        <message>
+            <source>No personal presets</source>
+            <translation>暂无个人预设</translation>
+        </message>
+        <message>
+            <source>Previous preset page</source>
+            <translation>上一页预设</translation>
+        </message>
+        <message>
+            <source>Page %1 of %2</source>
+            <translation>第 %1 页，共 %2 页</translation>
+        </message>
+        <message>
+            <source>Next preset page</source>
+            <translation>下一页预设</translation>
+        </message>
     </context>
     <context>
         <name>CardPaletteEditor</name>
@@ -1717,8 +1785,16 @@
             <translation>正在导出打印 PDF…</translation>
         </message>
         <message>
+            <source>Exported 1 page. Print at 100% or Actual size.</source>
+            <translation>已导出 1 页，请按 100% 或原始尺寸打印。</translation>
+        </message>
+        <message>
             <source>Exported %1 pages. Print at 100% or Actual size.</source>
             <translation>已导出 %1 页，请按 100% 或原始尺寸打印。</translation>
+        </message>
+        <message>
+            <source>Could not show this print page. Try again.</source>
+            <translation>无法显示此打印页，请重试。</translation>
         </message>
         <message>
             <source>Add a card back in Whole set settings, then accept this version before printing backs.</source>
@@ -1779,6 +1855,10 @@
         <message>
             <source>One of the print measurements is outside its allowed range. Check the paper and crop-mark settings.</source>
             <translation>某项打印尺寸超出允许范围，请检查纸张和裁切线设置。</translation>
+        </message>
+        <message>
+            <source>Could not check this draft for printing. Return to the card set and check the saved draft.</source>
+            <translation>打印预检失败。请返回卡组，检查已保存的草稿。</translation>
         </message>
         <message>
             <source>Could not prepare this print layout. Reopen the accepted card version and check its saved artwork, then try again.</source>
@@ -1920,8 +2000,12 @@
             <translation>第 %1 张纸 · 正面</translation>
         </message>
         <message>
-            <source>%1 cards / sheet · %2 copies · %3 sheets · %4 pages</source>
-            <translation>每张纸 %1 张卡 · 共 %2 张卡 · %3 张纸 · %4 页 PDF</translation>
+            <source>Accepting the card version…</source>
+            <translation>正在采用卡组版本…</translation>
+        </message>
+        <message>
+            <source>Checking the draft for printing…</source>
+            <translation>正在进行打印预检…</translation>
         </message>
         <message>
             <source>Export the PDF, then print at 100% / Actual size.</source>
@@ -2016,12 +2100,24 @@
             <translation>裁切线宽度（毫米）</translation>
         </message>
         <message>
+            <source>Retry preview</source>
+            <translation>重试预览</translation>
+        </message>
+        <message>
+            <source>Cards per sheet %1 · Copies %2 · Sheets %3 · Pages %4</source>
+            <translation>每张纸 %1 张卡 · 共 %2 份 · %3 张纸 · %4 页</translation>
+        </message>
+        <message>
             <source>Next page</source>
             <translation>下一页</translation>
         </message>
         <message>
             <source>Back to cards</source>
             <translation>返回卡牌</translation>
+        </message>
+        <message>
+            <source>Rendering page %1…</source>
+            <translation>正在渲染第 %1 页…</translation>
         </message>
         <message>
             <source>Exporting…</source>
@@ -2060,6 +2156,18 @@
         <message>
             <source>Title</source>
             <translation>标题</translation>
+        </message>
+        <message>
+            <source>Note</source>
+            <translation>备注</translation>
+        </message>
+        <message>
+            <source>Remove unsupported characters to save this field.</source>
+            <translation>请移除不支持的字符后再保存。</translation>
+        </message>
+        <message>
+            <source>Shorten this field to 2,048 bytes to save it.</source>
+            <translation>此字段最多可保存 2,048 字节，请缩短文字。</translation>
         </message>
         <message>
             <source>Palette</source>
@@ -2367,12 +2475,24 @@
             <translation>无法导出卡组源文件。</translation>
         </message>
         <message>
+            <source>The Shape task belongs to a different project. Find the original project to open its card.</source>
+            <translation>此 Shape 任务属于另一个项目。请找到原项目，再打开对应卡片。</translation>
+        </message>
+        <message>
             <source>This project contains other Shape workflows. Open it in Shape and choose Continue in Deck to copy the selected cards into a Deck project.</source>
             <translation>此项目还包含其他 Shape 工作。请在 Shape 中打开并选择“在 Deck 中继续”，将选中的卡组复制到 Deck 项目。</translation>
         </message>
         <message>
             <source>Could not open this Deck project. Check the folder and try again.</source>
             <translation>无法打开 Deck 项目，请检查文件夹后重试。</translation>
+        </message>
+        <message>
+            <source>The previous project check is finishing. Try again in a moment.</source>
+            <translation>上次项目检查即将结束，请稍后重试。</translation>
+        </message>
+        <message>
+            <source>The current project changed. Open the project again to continue.</source>
+            <translation>当前项目已切换，请重新打开要处理的项目。</translation>
         </message>
         <message>
             <source>Choose the Shape application or executable.</source>
@@ -2649,6 +2769,22 @@
             <translation>撤销</translation>
         </message>
         <message>
+            <source>Finish the current operation before opening another project.</source>
+            <translation>请先完成当前操作，再打开其他项目。</translation>
+        </message>
+        <message>
+            <source>The original card is unavailable.</source>
+            <translation>找不到原卡片。</translation>
+        </message>
+        <message>
+            <source>Remove from recent projects</source>
+            <translation>从最近项目中移除</translation>
+        </message>
+        <message>
+            <source>Checking project…</source>
+            <translation>正在检查项目…</translation>
+        </message>
+        <message>
             <source>Redo</source>
             <translation>重做</translation>
         </message>
@@ -2657,8 +2793,16 @@
             <translation>正在保存版本…</translation>
         </message>
         <message>
+            <source>Checking cards…</source>
+            <translation>正在检查卡片…</translation>
+        </message>
+        <message>
             <source>Save</source>
             <translation>保存</translation>
+        </message>
+        <message>
+            <source>Dismiss</source>
+            <translation>关闭提示</translation>
         </message>
         <message>
             <source>Start a card project</source>
@@ -2683,6 +2827,14 @@
         <message>
             <source>No recent projects</source>
             <translation>暂无最近项目</translation>
+        </message>
+        <message>
+            <source>Review image…</source>
+            <translation>查看返回图片…</translation>
+        </message>
+        <message>
+            <source>Open returned image file</source>
+            <translation>打开返回图片文件</translation>
         </message>
         <message>
             <source>New project from images</source>
@@ -3291,10 +3443,6 @@
             <translation>此 Shape 不支持 Deck 图片任务。请在设置中选择更新后的 Shape 再重试。</translation>
         </message>
         <message>
-            <source>The original card changed before Shape opened. Check the card and try again.</source>
-            <translation>Shape 打开前，原卡牌发生了变化。请检查卡牌后重试。</translation>
-        </message>
-        <message>
             <source>Checking Shape…</source>
             <translation>正在检查 Shape…</translation>
         </message>
@@ -3307,8 +3455,20 @@
             <translation>图片已返回。检查后选择“使用此图”。</translation>
         </message>
         <message>
-            <source>The image belongs to the original card. Reopen that card to review it; changed cards cannot use this return.</source>
-            <translation>此图片属于原来的卡牌。请重新选择该卡牌检查；已变化的卡牌不能使用此返回图片。</translation>
+            <source>Return to the original card and try again.</source>
+            <translation>请返回原卡片后重试。</translation>
+        </message>
+        <message>
+            <source>A Shape image task is running for another project.</source>
+            <translation>Shape 正在处理另一个项目的图片任务。</translation>
+        </message>
+        <message>
+            <source>The original card changed. You can review the image or import its file explicitly.</source>
+            <translation>原卡片已更改。你可以查看返回的图片，或手动导入图片文件。</translation>
+        </message>
+        <message>
+            <source>A Shape image is ready to review for its original card.</source>
+            <translation>Shape 已返回图片，可在原卡片中查看。</translation>
         </message>
         <message>
             <source>The previous Shape check is finishing. Try again in a moment.</source>
@@ -3327,44 +3487,32 @@
             <translation>无法准备图片任务，请保存卡牌后重试。</translation>
         </message>
         <message>
-            <source>Shape closed without returning an image. Your card is unchanged. Reopen the task with an updated Shape and try again.</source>
-            <translation>Shape 已关闭，但未返回图片；卡牌保持不变。请使用更新后的 Shape 重新发起任务。</translation>
+            <source>Shape closed without returning an image. Start a new task to try again.</source>
+            <translation>Shape 已关闭，未返回图片。请新建任务重试。</translation>
+        </message>
+        <message>
+            <source>The Shape task was cancelled.</source>
+            <translation>Shape 任务已取消。</translation>
+        </message>
+        <message>
+            <source>Shape could not complete this task. Try again.</source>
+            <translation>Shape 未能完成任务，请重试。</translation>
+        </message>
+        <message>
+            <source>The returned image could not be verified. Start a new Shape task.</source>
+            <translation>无法验证返回的图片，请新建 Shape 任务。</translation>
+        </message>
+        <message>
+            <source>Could not use the returned image. Try again or import its file explicitly.</source>
+            <translation>无法使用返回的图片。请重试，或手动导入图片文件。</translation>
         </message>
         <message>
             <source>Shape could not start. Choose the correct application in Settings and try again.</source>
             <translation>Shape 无法启动。请在设置中选择正确的应用后重试。</translation>
         </message>
         <message>
-            <source>The Shape task was cancelled. Your card is unchanged.</source>
-            <translation>Shape 任务已取消，卡牌保持不变。</translation>
-        </message>
-        <message>
-            <source>Shape could not complete this task. Your card is unchanged.</source>
-            <translation>Shape 未能完成此任务，卡牌保持不变。</translation>
-        </message>
-        <message>
-            <source>The returned image could not be verified. Keep your original card and start a new Shape task.</source>
-            <translation>返回图片未通过验证。请保留原卡牌并重新发起 Shape 任务。</translation>
-        </message>
-        <message>
-            <source>The card or its artwork changed. This image cannot be applied to the current card.</source>
-            <translation>卡牌或原图已变化，不能将此图片用于当前卡牌。</translation>
-        </message>
-        <message>
             <source>Image from Shape</source>
             <translation>来自 Shape 的图片</translation>
-        </message>
-        <message>
-            <source>This card changed or the returned image is invalid. The image was not bound to a card. Start a new task, or import a valid image explicitly.</source>
-            <translation>卡牌已变化或返回图片无效，此图片未绑定到卡牌。请重新发起任务，或明确导入有效图片。</translation>
-        </message>
-        <message>
-            <source>The previous Shape task ended without an image. Your card is unchanged; start a new task to continue.</source>
-            <translation>上一次 Shape 任务已结束但未返回图片；卡牌保持不变，请重新发起任务。</translation>
-        </message>
-        <message>
-            <source>The previous image task could not be restored. Your card is unchanged.</source>
-            <translation>未能恢复上一次图片任务，卡牌保持不变。</translation>
         </message>
     </context>
     <context>

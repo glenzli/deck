@@ -37,3 +37,27 @@ must_use_candidate = "allow"
 [patch."https://github.com/glenzli/shape.git"]
 shape-domain = { path = "third_party/shape-domain" }
 shape-core = { path = "third_party/shape-core" }
+
+# Speed up image processing, JSON and hashing in debug builds while keeping Deck and
+# CardKit code easy to step through. Release binaries use Cargo's normal release profile.
+[profile.dev.package.serde_json]
+opt-level = 2
+
+[profile.dev.package.base64]
+opt-level = 2
+
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.png]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+
+[profile.dev.package.blake3]
+opt-level = 3
+
+# Work around host proc-macro loading failures on macOS arm64 with rustc 1.96.
+[profile.release.build-override]
+strip = "none"

@@ -40,32 +40,36 @@ Page {
     property string cardQuery: ""
     property bool attentionOnly: false
     property string checkedDigest: ""
+    property var pendingReview: null
     property bool loadingKit: false
     readonly property var draftSnapshot: controller.draft
-    readonly property var reviewedPreview: controller.preview
-    readonly property var browsePreview: previews.draftDigest === thumbnailDraftDigest ? previews.face : ({})
+    readonly property bool currentSession: sessionProject === backend.projectId && sessionPath === backend.bundlePath
+    readonly property bool browseDraftCurrent: currentSession && !!thumbnailDraftDigest
+        && previews.kitId === draftSnapshot.artifact_id && previews.draftDigest === thumbnailDraftDigest
+    readonly property var reviewedPreview: currentSession ? controller.preview : ({})
+    readonly property var browsePreview: browseDraftCurrent ? previews.face : ({})
     readonly property var previewSnapshot: reviewedPreview.selected_card_id === selectedCardId || !browsePreview.cards
         ? reviewedPreview : browsePreview
     readonly property bool versionSaving: controller.versionSaving
-    readonly property bool canSaveVersion: visible && !versionSaving && !cardPrint.running
+    readonly property bool canSaveVersion: visible && !versionSaving && !controller.reviewing && !printDialog.visible
+        && !cardPrint.running
         && !!draftSnapshot.artifact_id && (dirty || !controller.currentAccepted)
     readonly property bool canUndoDraft: !versionSaving && history.canUndo
     readonly property bool canRedoDraft: !versionSaving && history.canRedo
+    readonly property string templateDraftError: dirty ? templateTextError(composition) : ""
     readonly property var previewCardsById: {
         const index = Object.create(null)
         for (const card of previewSnapshot.cards || []) index[card.id] = card
         return index
     }
+    onPreviewCardsByIdChanged: if (attentionOnly) Qt.callLater(revealRepairedCard)
     readonly property var attentionCards: cards.filter(card => cardNeedsAttention(card))
     readonly property var visibleRows: {
         const query = cardQuery.trim().toLocaleLowerCase()
         return cards.map((card, index) => ({card: card, position: index + 1})).filter(row => {
-            if (attentionOnly && !cardNeedsAttention(row.card)) return false
-            if (!query.length) return true
-            const fields = row.card.template_fields || ({})
-            return [cardName(row.card), row.card.id, String(row.position).padStart(2, "0"),
-                    row.card.card_type, row.card.rules].concat(Object.values(fields))
-                .some(value => String(value || "").toLocaleLowerCase().includes(query))
+            if (attentionOnly && !cardNeedsAttention(row.card)
+                && !(row.card.id === selectedCardId && (dirty || !previewCardsById[row.card.id]))) return false
+            return matchesCardQuery(row.card, row.position, query)
         })
     }
     onVisibleRowsChanged: thumbnailTimer.restart()
@@ -123,10 +127,10 @@ Page {
         && cards.length < 64 && !cards.some(card => card.id === cardRemoval.card.id)
     readonly property var currentPreview: previewCardsById[selectedCardId] || ({})
     readonly property string thumbnailDraftDigest: draftSnapshot.draft_digest || ""
-    readonly property string currentCardPreviewSource: sessionProject === backend.projectId && sessionPath === backend.bundlePath
-        ? reviewedPreview.selected_card_id === selectedCardId ? controller.previewSource
-            : browsePreview.selected_card_id === selectedCardId ? previews.faceSource : ""
-        : ""
+    readonly property string currentCardPreviewSource: reviewedPreview.selected_card_id === selectedCardId ? controller.previewSource
+        : browsePreview.selected_card_id === selectedCardId ? previews.faceSource : ""
+    readonly property bool faceUnavailable: !!currentCard && !currentCardPreviewSource.length
+        && browseDraftCurrent && previews.unavailableCardId === selectedCardId
     readonly property var currentLayout: currentPreview.resolved_layout || ({})
     readonly property size previewCanvasSize: Qt.size(currentLayout.canvas_width || composition.canvas_width || 750,
         currentLayout.canvas_height || composition.canvas_height || 1050)
@@ -137,9 +141,9 @@ Page {
         ? CardLayoutPreview.source(previewSnapshot.svg || "", !!frontTemplate, frontTemplate ? frontTemplate.bindings.text : [])
         : ""
     readonly property string displayCardSource: editingSetLayout ? layoutPreviewSource || currentCardPreviewSource
-        : editingCardLayout && blockEditorActive ? blockEditor.displaySource : currentCardPreviewSource
+        : editingCardLayout && blockEditorActive && currentCardPreviewSource.length ? blockEditor.displaySource : currentCardPreviewSource
     readonly property var hiddenContent: currentPreview.hidden_content || ({artwork: false, text_fields: []})
-    readonly property bool imageCropLimited: (previewSnapshot.cards || []).some(card => (card.issues || []).indexOf("image_crop_limit") >= 0)
+    readonly property bool imageCropLimited: !dirty && (previewSnapshot.cards || []).some(card => (card.issues || []).indexOf("image_crop_limit") >= 0)
     readonly property string imageCropMessage: qsTr("Some images are too narrow or wide for edge cropping. Choose Show the complete image, or use artwork with more suitable proportions.")
     readonly property var listPreview: CardListImport.parse(listText.text, composition, listFirstHeader)
     signal shapeRequested(string instruction)
@@ -149,7 +153,11 @@ Page {
     signal opened()
     signal closeRequested()
     function open() { opened(); return true }
-    function close() { if (!flush()) return false; closeRequested(); return true }
+    function close() {
+        if (!flush()) return false
+        pendingReview = null
+        closeRequested(); return true
+    }
 
     padding: 0
     title: qsTr("Make cards")
@@ -198,35 +206,56 @@ Page {
         id: previewImage
         property string previewIdentity: ""
         property string candidateSource: ""
+        property bool unavailable: false
         property string displayedIdentity: ""
         property string readyIdentity: ""
         property string readySource: ""
-        readonly property string retainedSource: readyIdentity === previewIdentity ? readySource : ""
-        readonly property bool previewReady: status === Image.Ready && readyIdentity === previewIdentity
+        property string failedSource: ""
+        readonly property bool imageFailed: failedSource.length > 0 && failedSource === candidateSource
+            && displayedIdentity === previewIdentity
+        readonly property string retainedSource: readyIdentity === previewIdentity && !unavailable && !imageFailed ? readySource : ""
+        readonly property bool previewReady: status === Image.Ready && !!retainedSource.length
             && readySource === source.toString()
         fillMode: Image.PreserveAspectFit
         asynchronous: false
         retainWhileLoading: true
 
+        function clearImage() {
+            retainWhileLoading = false; source = ""
+            readyIdentity = ""; readySource = ""
+            retainWhileLoading = true
+        }
         function clearPreviousFace() {
             // Clear immediately, then read the candidate after its bindings settle.
-            retainWhileLoading = false; source = ""
-            readyIdentity = ""; readySource = ""; displayedIdentity = previewIdentity
-            retainWhileLoading = true
+            clearImage()
+            displayedIdentity = previewIdentity; failedSource = ""
             Qt.callLater(refreshPreviewSource)
         }
         function refreshPreviewSource() {
-            if (displayedIdentity !== previewIdentity) return
+            if (unavailable || imageFailed || displayedIdentity !== previewIdentity) return
             if (previewIdentity.length && candidateSource.length) source = candidateSource
         }
-        function rememberReadyImage() {
-            if (status === Image.Ready && displayedIdentity === previewIdentity && source.toString().length) {
-                readyIdentity = previewIdentity; readySource = source.toString()
+        function rememberImageStatus() {
+            const loadedSource = source.toString()
+            if (unavailable || displayedIdentity !== previewIdentity || !loadedSource.length) return
+            if (status === Image.Ready) {
+                readyIdentity = previewIdentity; readySource = loadedSource
+            } else if (status === Image.Error && loadedSource === candidateSource) {
+                failedSource = loadedSource
+                clearImage()
             }
         }
+        function retryImage() {
+            failedSource = ""
+            Qt.callLater(refreshPreviewSource)
+        }
         onPreviewIdentityChanged: clearPreviousFace()
-        onCandidateSourceChanged: Qt.callLater(refreshPreviewSource)
-        onStatusChanged: rememberReadyImage()
+        onCandidateSourceChanged: {
+            if (failedSource !== candidateSource) failedSource = ""
+            Qt.callLater(refreshPreviewSource)
+        }
+        onUnavailableChanged: if (unavailable) clearImage(); else Qt.callLater(refreshPreviewSource)
+        onStatusChanged: rememberImageStatus()
         Component.onCompleted: clearPreviousFace()
     }
 
@@ -243,21 +272,25 @@ Page {
     }
     function changed(next, group = "") {
         if (versionSaving) return false
+        const wasSearchingForSelection = cardQuery.length && visibleRows.some(row => row.card.id === selectedCardId)
         history.remember(composition, selectedCardId, group)
         layoutBatchUndo = null
         composition = next; dirty = true; localError = ""
+        if (wasSearchingForSelection && currentCard && !visibleRows.some(row => row.card.id === selectedCardId)) cardQuery = ""
         controller.invalidateReview(); saveTimer.restart()
         return true
     }
-    function saveEdit(next) {
+    function saveEdit(next, batchId = "") {
         if (versionSaving) return false
+        const textError = templateTextError(next)
+        if (textError.length) { localError = textError; return false }
         const before = composition, cardId = selectedCardId
         saveTimer.stop()
         if (!controller.save(next)) {
             if (dirty) saveTimer.restart()
             return false
         }
-        if (before !== composition) history.remember(before, cardId)
+        if (before !== composition) history.remember(before, cardId, "", batchId)
         layoutBatchUndo = null; localError = ""
         if (visible) previewTimer.restart()
         return true
@@ -266,14 +299,18 @@ Page {
         if (versionSaving) return false
         return history.restore(redo, composition, selectedCardId, (snapshot, cardId) => {
             saveTimer.stop()
-            if (!controller.save(snapshot)) {
+            if (templateTextError(snapshot).length) {
+                composition = snapshot; dirty = true
+                controller.invalidateReview()
+            } else if (!controller.save(snapshot)) {
                 if (dirty) saveTimer.restart()
                 return false
+            } else if (dirty) {
+                // A quick undo can return to the saved draft before the edited text was autosaved.
+                synchronize()
             }
-            // A quick undo can return to the saved draft before the edited text was autosaved.
-            if (dirty) synchronize()
             layoutBatchUndo = null; localError = ""
-            if (cards.some(card => card.id === cardId)) selectedCardId = cardId
+            if (!revealCard(cardId) && cards.length) revealCard(cards[0].id)
             previewTimer.restart()
             return true
         })
@@ -284,10 +321,21 @@ Page {
         changed(next, typeof value === "string" ? "set:" + key : "")
     }
     function setTemplateText(slot, value) {
-        if (!frontTemplate || !currentCard || CardListImport.utf8Length(value) > 2048) return
+        if (!frontTemplate || !currentCard) return
         const fields = copy(currentCard.template_fields || {})
         Object.defineProperty(fields, slot, {value: value, enumerable: true, writable: true, configurable: true})
         setCardField("template_fields", fields, false, "template:" + slot)
+    }
+    function templateTextError(draft) {
+        if (!draft.front_template) return ""
+        for (const [index, card] of (draft.cards || []).entries()) {
+            for (const [slot, value] of Object.entries(card.template_fields || {})) {
+                const error = templateFields.textError(value)
+                if (error.length)
+                    return qsTr("Card %1, %2. %3").arg(index + 1).arg(templateFields.fieldLabel(slot)).arg(error)
+            }
+        }
+        return ""
     }
     function saveTemplatePalette(name, colors, identity) {
         if (!frontTemplate || !currentCard || identity !== menuIdentity(true) || !flush()) return false
@@ -322,6 +370,7 @@ Page {
         if (versionSaving) return false
         saveTimer.stop()
         if (!dirty) return true
+        if (templateDraftError.length) return false
         if (!controller.save(composition)) return false
         history.editGroup = ""
         dirty = false; if (visible) previewTimer.restart(); return true
@@ -424,7 +473,7 @@ Page {
         return setBackConfiguration(next) && flush()
     }
     function openWorkspace(artifactId) {
-        clearCardFilter(); checkedDigest = ""
+        clearCardFilter(); checkedDigest = ""; pendingReview = null
         if (sessionProject !== backend.projectId || sessionPath !== backend.bundlePath) {
             sessionProject = backend.projectId; sessionPath = backend.bundlePath; dirty = false; composition = ({cards: []})
             selectedCardId = ""; clearArtwork(); history.clear()
@@ -455,7 +504,7 @@ Page {
         previewTimer.stop(); loadingKit = true
         const loaded = artifactId ? controller.load(artifactId) : controller.beginNew()
         if (loaded) {
-            history.clear(); layoutBatchUndo = null
+            history.clear(); layoutBatchUndo = null; checkedDigest = ""
             clearArtwork(); synchronize(); resumeArtworkEdit()
         }
         loadingKit = false
@@ -466,6 +515,24 @@ Page {
         previewTimer.restart()
     }
     function clearCardFilter() { cardQuery = ""; attentionOnly = false }
+    function matchesCardQuery(card, position, query) {
+        if (!query.length) return true
+        return [cardName(card), card.id, String(position).padStart(2, "0"), card.card_type, card.rules]
+            .concat(Object.values(card.template_fields || {}))
+            .some(value => String(value || "").toLocaleLowerCase().includes(query))
+    }
+    function revealCard(cardId) {
+        const index = cards.findIndex(card => card.id === cardId)
+        if (index < 0) return false
+        if (!matchesCardQuery(cards[index], index + 1, cardQuery.trim().toLocaleLowerCase())) cardQuery = ""
+        selectedCardId = cardId
+        revealRepairedCard()
+        return true
+    }
+    function revealRepairedCard() {
+        if (attentionOnly && !dirty && currentCard && previewCardsById[selectedCardId]
+            && !cardNeedsAttention(currentCard)) attentionOnly = false
+    }
     function addCard() {
         const next = copy(composition)
         const id = nextCardId(new Set(next.cards.map(c => c.id)))
@@ -485,7 +552,7 @@ Page {
     function saveAppendedCards(next, firstCardId) {
         appendSaveError = ""
         // Keep the draft and reviewed candidate intact until saving succeeds.
-        if (!saveEdit(next)) { appendSaveError = controller.error; return false }
+        if (!saveEdit(next)) { appendSaveError = templateDraftError || controller.error; return false }
         clearCardFilter(); localError = ""; selectedCardId = firstCardId
         if (visible) previewTimer.restart()
         return true
@@ -573,7 +640,7 @@ Page {
             left: index > 0 ? next.cards[index - 1].id : "", right: index + 1 < next.cards.length ? next.cards[index + 1].id : ""}
         next.cards.splice(index, 1)
         changed(next)
-        selectedCardId = next.cards[Math.min(index, next.cards.length - 1)].id
+        revealCard(next.cards[Math.min(index, next.cards.length - 1)].id)
         return true
     }
     function undoCardRemoval() {
@@ -588,14 +655,14 @@ Page {
             if (!restoreDraft(false)) return false
         } else if (!saveEdit(next)) return false
         cardRemoval = null
-        clearCardFilter(); selectedCardId = removal.card.id; previewTimer.restart()
+        revealCard(removal.card.id); previewTimer.restart()
         return true
     }
     function cardState(card) {
         if (!card) return ""
         if (artworkTargetExists && editingArtwork && card.id === artworkCardId)
             return artworkCandidate ? qsTr("Review returned artwork") : qsTr("Artwork edit in progress")
-        const state = previewCardsById[card.id]
+        const state = dirty ? null : previewCardsById[card.id]
         const issues = state ? state.issues || [] : []
         if (issues.indexOf("image_crop_limit") >= 0) return qsTr("Use the full image or artwork with different proportions")
         if (issues.indexOf("layout_overflow") >= 0) return qsTr("Shorten text or change the layout")
@@ -617,17 +684,42 @@ Page {
     }
     function cardNeedsAttention(card) {
         const state = previewCardsById[card.id]
-        return !!state && !state.content_ready && (state.issues || []).length > 0
+        return !dirty && !!state && !state.content_ready && (state.issues || []).length > 0
     }
     function checkCards() {
-        if (!flush() || !controller.review(selectedCardId)) return false
-        checkedDigest = thumbnailDraftDigest
+        if (!visible || !currentSession || controller.reviewing || printDialog.visible || !flush()) return false
+        checkedDigest = ""
         localError = ""
+        return startCardReview(false)
+    }
+    function reviewTarget() {
+        return {artifact_id: draftSnapshot.artifact_id, draft_digest: thumbnailDraftDigest,
+            identity: menuIdentity(false), generation: controller.reviewGeneration}
+    }
+    function isCurrentReviewTarget(target) {
+        return visible && currentSession && !dirty && target.identity === menuIdentity(false)
+            && target.draft_digest === thumbnailDraftDigest && target.generation === controller.reviewGeneration
+    }
+    function startCardReview(forPrint) {
+        const target = reviewTarget()
+        if (!controller.reviewAsync(selectedCardId)) return false
+        pendingReview = {target: target, forPrint: forPrint}
+        return true
+    }
+    function finishCardReview(artifactId, draftDigest, success) {
+        const review = pendingReview
+        if (!review || review.target.artifact_id !== artifactId || review.target.draft_digest !== draftDigest) return
+        pendingReview = null
+        if (!success || !controller.hasReview || !isCurrentReviewTarget(review.target)) return
+        if (review.forPrint) {
+            openPrintLayout()
+            return
+        }
+        checkedDigest = thumbnailDraftDigest
         if (attentionCards.length) {
             cardQuery = ""; attentionOnly = true
-            if (!cardNeedsAttention(currentCard || ({}))) selectedCardId = attentionCards[0].id
+            if (!cardNeedsAttention(currentCard || ({}))) revealCard(attentionCards[0].id)
         }
-        return true
     }
     function hiddenDescription() {
         const names = []
@@ -690,39 +782,45 @@ Page {
         const later = (batchOrder || []).slice((batchOrder || []).indexOf(cardId) + 1)
         const insertion = next.cards.findIndex(item => later.indexOf(item.id) >= 0)
         next.cards.splice(insertion < 0 ? next.cards.length : insertion, 0, card)
-        clearCardFilter(); changed(next); selectedCardId = cardId
-        const saved = flush()
-        if (saved && notice.length) localError = notice
-        return {ok: saved, message: saved ? notice : controller.error}
+        const batchId = batchOrder && batchOrder.length ? batchOrder[0] : ""
+        if (!saveEdit(next, batchId)) return {ok: false, message: templateDraftError || controller.error}
+        revealCard(cardId)
+        if (notice.length) localError = notice
+        return {ok: true, message: notice}
     }
     function acceptAndPrint() {
-        if (cardPrint.running || !flush()) return false
+        if (!visible || !currentSession || cardPrint.running || printDialog.visible
+            || controller.reviewing || !flush()) return false
         previewTimer.stop()
+        localError = ""
+        return controller.currentAccepted || controller.hasReview ? openPrintLayout() : startCardReview(true)
+    }
+    function openPrintLayout() {
+        const preview = controller.preview
         if (!controller.currentAccepted) {
-            if (!controller.review(selectedCardId)) return false
-            if (imageCropLimited) { localError = imageCropMessage; return false }
-            const blocker = (controller.preview.cards || []).find(card =>
+            const cropLimited = (preview.cards || []).find(card => (card.issues || []).includes("image_crop_limit"))
+            if (cropLimited) {
+                revealCard(cropLimited.id); localError = imageCropMessage; return false
+            }
+            const blocker = (preview.cards || []).find(card =>
                 (card.issues || []).some(issue => issue !== "layout_overflow"))
             if (blocker) {
                 cardQuery = ""; attentionOnly = true
-                selectedCardId = blocker.id
+                revealCard(blocker.id)
                 localError = qsTr("Complete the content needed by each card’s layout before printing.")
                 return false
             }
         }
         const namedCards = cards.map(card => ({id: card.id, title: cardName(card)}))
-        const defaults = controller.preview.print_defaults
-        const physicalSize = (controller.preview.template || {}).print_size_mm || null
+        const defaults = preview.print_defaults
+        const physicalSize = (preview.template || {}).print_size_mm || null
         if (controller.currentAccepted)
             return printDialog.openForSource(controller.source, defaults, namedCards, selectedCardId, physicalSize)
-        const target = {artifact_id: controller.draft.artifact_id, draft_digest: controller.draft.draft_digest,
-            identity: menuIdentity(false)}
-        return printDialog.openForDraft(target, defaults, namedCards, selectedCardId, physicalSize)
+        return printDialog.openForDraft(reviewTarget(), defaults, namedCards, selectedCardId, physicalSize)
     }
     function adoptPrintDraft(target) {
-        if (dirty || target.identity !== menuIdentity(false) || target.draft_digest !== controller.draft.draft_digest
-            || !controller.accept()) return null
-        return copy(controller.source)
+        return isCurrentReviewTarget(target)
+            && controller.acceptReviewedVersion(target.artifact_id, target.draft_digest)
     }
     function saveVersion() {
         return canSaveVersion && flush() && controller.saveVersion(selectedCardId)
@@ -778,8 +876,14 @@ Page {
         return Qt.size(Math.max(1, Math.ceil(canvasSize.width * scale)),
             Math.max(1, Math.ceil(canvasSize.height * scale)))
     }
+    function retryPreview() {
+        if (faceUnavailable) return previews.retryCard(selectedCardId, thumbnailDraftDigest)
+        if (!cardFace.imageFailed) return false
+        cardFace.retryImage()
+        return true
+    }
     function openLargePreview() {
-        if (!displayCardSource.length) return false
+        if (!displayCardSource.length || canvas.previewUnavailable) return false
         largePreview.svgSource = displayCardSource
         largePreview.canvasWidth = previewCanvasSize.width
         largePreview.canvasHeight = previewCanvasSize.height
@@ -877,7 +981,7 @@ Page {
     }
     function resumeArtworkEdit() {
         for (const card of cards) {
-            if (restoreArtworkEdit(card.id)) { selectedCardId = card.id; return true }
+            if (restoreArtworkEdit(card.id)) return revealCard(card.id)
         }
         return false
     }
@@ -889,7 +993,7 @@ Page {
         const accepted = backend.artifacts.find(a => a.id === artworkArtifactId && a.hasAcceptedRevision)
         if (!accepted || !bindArtwork(artworkCardId, pin(accepted))) return false
         if (editingArtwork) controller.forgetArtworkEdit(artworkCardId)
-        selectedCardId = artworkCardId; refinementDialog.close(); clearArtwork(); return true
+        revealCard(artworkCardId); refinementDialog.close(); clearArtwork(); return true
     }
     function updateArtworkPreview() {
         if (artworkTargetExists && artworkCandidate && backend.prepareImagePreviews(artworkArtifactId, artworkCandidate.id))
@@ -897,11 +1001,16 @@ Page {
         else artworkCandidateSource = ""
     }
     onArtworkCandidateChanged: updateArtworkPreview()
+    onDirtyChanged: {
+        if (dirty) { pendingReview = null; checkedDigest = "" }
+        else if (attentionOnly) Qt.callLater(revealRepairedCard)
+    }
     onThumbnailDraftDigestChanged: {
+        if (pendingReview && pendingReview.target.draft_digest !== thumbnailDraftDigest) pendingReview = null
         previewTimer.restart()
         thumbnailTimer.restart()
     }
-    onVisibleChanged: if (visible) previewTimer.restart()
+    onVisibleChanged: if (visible) previewTimer.restart(); else pendingReview = null
     onSelectedCardIdChanged: {
         showHiddenText = false
         blockEditingRequested = false; showBlockLayoutChoices = false
@@ -916,7 +1025,20 @@ Page {
     onInspectorPageChanged: Qt.callLater(resetInspectorScroll)
     Connections {
         target: root.controller
-        function onDocumentChanged() { root.synchronize() }
+        function onDocumentChanged() {
+            root.synchronize()
+            if (printDialog.pendingDraft && !printDialog.adoptingDraft
+                && !root.isCurrentReviewTarget(printDialog.pendingDraft)) printDialog.closeLayout()
+        }
+        function onReviewFinished(artifactId, draftDigest, success) {
+            root.finishCardReview(artifactId, draftDigest, success)
+        }
+        function onReviewedVersionFinished(artifactId, draftDigest, source) {
+            const current = root.currentSession && root.controller.currentAccepted
+                && source.artifact_id === root.controller.source.artifact_id
+                && source.revision_id === root.controller.source.revision_id
+            printDialog.finishDraftAcceptance(artifactId, draftDigest, current ? source : null, root.controller.error)
+        }
     }
     Connections {
         target: root.backend
@@ -944,6 +1066,17 @@ Page {
         }
     }
     CardDraftHistory { id: history }
+    Shortcut {
+        objectName: "deckFindCardsShortcut"
+        sequences: [StandardKey.Find]
+        context: Qt.WindowShortcut
+        enabled: root.visible && root.currentSession && !blockEditor.gestureActive
+        autoRepeat: false
+        onActivated: {
+            cardSearch.forceActiveFocus(Qt.ShortcutFocusReason)
+            cardSearch.selectAll()
+        }
+    }
     Shortcut { sequences: [StandardKey.Undo]; enabled: root.visible && root.canUndoDraft; onActivated: root.restoreDraft(false) }
     Shortcut { sequences: [StandardKey.Redo]; enabled: root.visible && root.canRedoDraft; onActivated: root.restoreDraft(true) }
     Timer { id: saveTimer; interval: 500; onTriggered: root.flush() }
@@ -951,8 +1084,7 @@ Page {
         id: previewTimer
         interval: 0
         onTriggered: {
-            if (root.loadingKit || !root.visible || root.sessionProject !== root.backend.projectId
-                || root.sessionPath !== root.backend.bundlePath) return
+            if (root.loadingKit || !root.visible || !root.currentSession) return
             const draft = root.draftSnapshot
             root.previews.configure(draft.artifact_id || "", draft.draft_digest || "", draft.composition || ({}))
             const ids = root.visibleRows.map(row => row.card.id)
@@ -1036,7 +1168,17 @@ Page {
                                 root.selectedCardId = root.visibleRows[0].card.id
                                 cardList.forceActiveFocus()
                             }
-                            Keys.onEscapePressed: if (root.cardQuery.length) root.cardQuery = ""
+                            Keys.onDownPressed: event => {
+                                event.accepted = !cardSearch.inputMethodComposing && root.visibleRows.length > 0
+                                    && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier
+                                if (!event.accepted) return
+                                if (cardList.currentIndex < 0) root.selectedCardId = root.visibleRows[0].card.id
+                                cardList.forceActiveFocus(Qt.TabFocusReason)
+                            }
+                            Keys.onEscapePressed: event => {
+                                event.accepted = !cardSearch.inputMethodComposing && root.cardQuery.length > 0
+                                if (event.accepted) root.cardQuery = ""
+                            }
                         }
                         ShapeIcon {
                             anchors.left: parent.left; anchors.leftMargin: 8; anchors.verticalCenter: parent.verticalCenter
@@ -1054,14 +1196,16 @@ Page {
                     ShapeButton {
                         objectName: "deckCheckCards"
                         visible: !root.editingSetLayout || root.attentionOnly
+                        enabled: root.attentionOnly || (!root.versionSaving && !root.controller.reviewing)
                         compact: true; quiet: true; alignContentLeft: true; iconSize: 14
                         iconSource: "../../icons/verified.svg"
                         selected: root.attentionOnly
                         text: root.attentionOnly ? qsTr("Show all cards")
+                            : root.controller.reviewing ? qsTr("Checking cards…")
                             : root.attentionCards.length ? qsTr("%1 to check").arg(root.attentionCards.length)
                             : root.checkedDigest === root.thumbnailDraftDigest && root.checkedDigest.length && !root.dirty
                             ? qsTr("Cards checked") : qsTr("Check cards")
-                        onClicked: if (root.attentionOnly) root.attentionOnly = false; else root.checkCards()
+                        onClicked: if (root.attentionOnly) root.clearCardFilter(); else root.checkCards()
                     }
                     Label {
                         Layout.fillWidth: true; Layout.topMargin: 12
@@ -1083,7 +1227,7 @@ Page {
                             if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier || !count) return
                             let next = currentIndex
                             switch (event.key) {
-                            case Qt.Key_Up: --next; break
+                            case Qt.Key_Up: next = next < 0 ? count - 1 : next - 1; break
                             case Qt.Key_Down: ++next; break
                             case Qt.Key_Home: next = 0; break
                             case Qt.Key_End: next = count - 1; break
@@ -1095,6 +1239,7 @@ Page {
                         }
                         function keepCurrentVisible() { if (currentIndex >= 0 && height > 0) positionViewAtIndex(currentIndex, ListView.Contain) }
                         onCurrentIndexChanged: Qt.callLater(keepCurrentVisible)
+                        onModelChanged: Qt.callLater(keepCurrentVisible)
                         onCountChanged: { Qt.callLater(keepCurrentVisible); thumbnailTimer.restart() }
                         onHeightChanged: { Qt.callLater(keepCurrentVisible); thumbnailTimer.restart() }
                         onRowHeightChanged: { Qt.callLater(keepCurrentVisible); thumbnailTimer.restart() }
@@ -1104,8 +1249,7 @@ Page {
                             id: thumbnailTimer
                             interval: 45
                             onTriggered: {
-                                if (!cardList.visible || cardList.height <= 0 || !root.thumbnailDraftDigest
-                                    || root.previews.draftDigest !== root.thumbnailDraftDigest) return
+                                if (!cardList.visible || cardList.height <= 0 || !root.browseDraftCurrent) return
                                 const pitch = cardList.rowHeight + cardList.spacing
                                 const top = cardList.contentY - cardList.originY
                                 const first = Math.max(0, Math.floor(top / pitch) - 1)
@@ -1145,8 +1289,10 @@ Page {
                                         asynchronous: true
                                         previewIdentity: JSON.stringify([root.sessionProject, root.sessionPath,
                                             root.draftSnapshot.artifact_id || "", cardRow.card.id])
-                                        candidateSource: root.previews.draftDigest === root.thumbnailDraftDigest
+                                        candidateSource: root.browseDraftCurrent
                                             ? root.previews.thumbnails[cardRow.card.id] || "" : ""
+                                        unavailable: root.browseDraftCurrent && !candidateSource.length
+                                            && Object.prototype.hasOwnProperty.call(root.previews.thumbnails, cardRow.card.id)
                                     }
                                     ShapeIcon {
                                         anchors.centerIn: parent; size: 15; color: Theme.muted
@@ -1161,7 +1307,7 @@ Page {
                                     RowLayout {
                                         Layout.fillWidth: true; Layout.preferredHeight: 24; spacing: 4
                                         Label { objectName: "cardKitPosition-" + cardRow.card.id; text: String(cardRow.modelData.position).padStart(2, "0") + "  ·  ×" + (cardRow.card.quantity || 1); color: Theme.muted; font.pixelSize: 10 }
-                                        Rectangle { width: 5; height: 5; radius: 3; color: Theme.warning; visible: root.cardNeedsAttention(cardRow.card) }
+                                        Rectangle { implicitWidth: 5; implicitHeight: 5; radius: 3; color: Theme.warning; visible: root.cardNeedsAttention(cardRow.card) }
                                         Item { Layout.fillWidth: true }
                                         ShapeIconButton {
                                             id: cardRowMenuButton
@@ -1176,7 +1322,11 @@ Page {
                         }
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     }
-                    Label { Layout.fillWidth: true; text: qsTr("%1 copies in this set").arg(root.totalCopies); font.pixelSize: Theme.fontSection; color: Theme.muted; wrapMode: Text.WordWrap }
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.totalCopies === 1 ? qsTr("1 copy in this set") : qsTr("%1 copies in this set").arg(root.totalCopies)
+                        font.pixelSize: Theme.fontSection; color: Theme.muted; wrapMode: Text.WordWrap
+                    }
                     ShapeButton { objectName: "deckCreateWithAI"; iconSource: "../../icons/sparkle.svg"; expanded: true; Layout.fillWidth: true; quiet: true; text: qsTr("Draft with Infer…"); visible: !root.editingSetLayout && !root.frontTemplate; enabled: root.cards.length < 64 && !root.assistant.busy; onClicked: root.openAssistant() }
                 }
             }
@@ -1207,15 +1357,13 @@ Page {
                         ShapeIconButton { objectName: "deckMoveCardUp"; visible: !root.editingSetLayout; buttonSize: 28; iconSize: 16; source: "../../icons/arrow-up.svg"; toolTipText: qsTr("Move card up"); enabled: !root.versionSaving && root.cards.findIndex(c => c.id === root.selectedCardId) > 0; onClicked: root.moveCard(-1) }
                         ShapeIconButton { objectName: "deckMoveCardDown"; visible: !root.editingSetLayout; buttonSize: 28; iconSize: 16; source: "../../icons/arrow-down.svg"; toolTipText: qsTr("Move card down"); enabled: !root.versionSaving && root.cards.findIndex(c => c.id === root.selectedCardId) < root.cards.length - 1; onClicked: root.moveCard(1) }
                         ShapeIconButton { objectName: "deckDuplicateCard"; visible: !root.editingSetLayout; buttonSize: 28; iconSize: 16; source: "../../icons/duplicate.svg"; toolTipText: qsTr("Duplicate card"); enabled: !root.versionSaving && root.currentCard !== null && root.cards.length < 64; onClicked: root.duplicateCard() }
-                        ShapeIconButton { objectName: "cardKitEnlargePreview"; Layout.leftMargin: 4; buttonSize: 28; iconSize: 16; source: "../../icons/zoom-in.svg"; toolTipText: qsTr("Enlarge"); enabled: root.displayCardSource.length > 0; onClicked: root.openLargePreview() }
+                        ShapeIconButton { objectName: "cardKitEnlargePreview"; Layout.leftMargin: 4; buttonSize: 28; iconSize: 16; source: "../../icons/zoom-in.svg"; toolTipText: qsTr("Enlarge"); enabled: root.displayCardSource.length > 0 && !canvas.previewUnavailable; onClicked: root.openLargePreview() }
                     }
                 }
                 Rectangle {
                     id: canvas
                     objectName: "deckCardCanvas"
-                    readonly property bool previewUnavailable: cardFace.status === Image.Error
-                        || (!root.displayCardSource.length && root.previews.draftDigest === root.thumbnailDraftDigest
-                            && root.previews.unavailableCardId === root.selectedCardId)
+                    readonly property bool previewUnavailable: root.faceUnavailable || cardFace.imageFailed
                     readonly property bool awaitingPreview: !!root.currentCard
                         && !previewUnavailable && !cardFace.retainedSource.length
                     Layout.fillWidth: true; Layout.fillHeight: true
@@ -1223,7 +1371,7 @@ Page {
                     Rectangle {
                         anchors.centerIn: parent; anchors.verticalCenterOffset: 3
                         width: cardFace.paintedWidth + 2; height: cardFace.paintedHeight + 2
-                        radius: 3; visible: cardFace.status === Image.Ready; color: Theme.shadowSoft
+                        radius: 3; visible: !!cardFace.retainedSource.length; color: Theme.shadowSoft
                     }
                     CardPreviewImage {
                         id: cardFace
@@ -1231,15 +1379,28 @@ Page {
                         anchors.fill: parent; anchors.leftMargin: 26; anchors.rightMargin: 26; anchors.topMargin: 7; anchors.bottomMargin: 18
                         previewIdentity: root.currentCard ? root.menuIdentity(true) : ""
                         candidateSource: root.displayCardSource
+                        unavailable: root.faceUnavailable
                         asynchronous: true
                         // Keep the vector faces sharp when the fitted card occupies Retina pixels.
                         sourceSize: root.previewRasterSize(width, height, root.previewCanvasSize, Screen.devicePixelRatio)
                     }
-                    Label {
-                        anchors.centerIn: parent; width: parent.width - 60
+                    ColumnLayout {
+                        anchors.centerIn: parent; width: Math.max(0, parent.width - 60)
+                        spacing: Theme.spaceSm
                         visible: !root.currentCard || canvas.previewUnavailable
-                        text: root.currentCard ? qsTr("Preview unavailable") : qsTr("Your card will appear here as you edit.")
-                        wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: Theme.muted
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.currentCard ? qsTr("Preview unavailable") : qsTr("Your card will appear here as you edit.")
+                            wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; color: Theme.muted
+                        }
+                        ShapeButton {
+                            objectName: "cardKitRetryPreview"
+                            Layout.alignment: Qt.AlignHCenter
+                            visible: !!root.currentCard && canvas.previewUnavailable
+                            text: qsTr("Retry preview")
+                            compact: true
+                            onClicked: if (root.retryPreview()) cardList.forceActiveFocus(Qt.OtherFocusReason)
+                        }
                     }
                     BusyIndicator {
                         id: faceLoading
@@ -1254,25 +1415,26 @@ Page {
                         onTriggered: faceLoading.delayed = true
                     }
                     onAwaitingPreviewChanged: if (!awaitingPreview) faceLoading.delayed = false
-                    MouseArea { anchors.fill: cardFace; enabled: !blockOverlay.visible && root.displayCardSource.length > 0; cursorShape: Qt.PointingHandCursor; onDoubleClicked: root.openLargePreview() }
+                    MouseArea { anchors.fill: cardFace; enabled: !blockOverlay.visible && !canvas.previewUnavailable && root.displayCardSource.length > 0; cursorShape: Qt.PointingHandCursor; onDoubleClicked: root.openLargePreview() }
                     CardBlockOverlay {
                         id: blockOverlay
                         editor: blockEditor
                         x: cardFace.x + (cardFace.width - cardFace.paintedWidth) / 2
                         y: cardFace.y + (cardFace.height - cardFace.paintedHeight) / 2
                         width: cardFace.paintedWidth; height: cardFace.paintedHeight
-                        visible: root.blockEditorActive && root.editingCardLayout && width > 0 && height > 0
+                        visible: !canvas.previewUnavailable && root.blockEditorActive && root.editingCardLayout && width > 0 && height > 0
                         enabled: blockEditor.editingEnabled
                     }
                 }
                 Rectangle {
-                    Layout.fillWidth: true; implicitHeight: 29; color: Theme.canvas
+                    Layout.fillWidth: true; implicitHeight: Math.max(29, canvasStatus.implicitHeight + 12); color: Theme.canvas
                     Label {
-                        anchors.centerIn: parent
+                        id: canvasStatus
+                        anchors.centerIn: parent; width: Math.max(0, parent.width - 32)
                         text: root.editingSetLayout ? (root.layoutPreviewSource.length ? qsTr("Artwork and card text dimmed") : "")
                             : root.currentCard ? root.cardState(root.currentCard) : ""
                         color: !root.editingSetLayout && root.currentCard && root.cardNeedsAttention(root.currentCard) ? Theme.warning : Theme.muted
-                        font.pixelSize: Theme.fontSection
+                        font.pixelSize: Theme.fontSection; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
                     }
                 }
             }
@@ -1393,6 +1555,7 @@ Page {
                                     }
                                 }
                                 CardTemplateFields {
+                                    id: templateFields
                                     visible: !!root.frontTemplate
                                     Layout.fillWidth: true
                                     template: root.frontTemplate || ({})
@@ -1579,8 +1742,9 @@ Page {
             Label {
                 id: feedbackText; objectName: "cardKitFeedback"
                 anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 20; anchors.topMargin: 10; anchors.bottomMargin: 10
-                text: root.localError || root.controller.error || (root.imageCropLimited ? root.imageCropMessage : (root.previewSnapshot.stale_inputs || []).length > 0 ? qsTr("Some chosen materials have newer versions. Choose them explicitly if you want to update these cards.") : "")
-                color: root.localError.length || root.controller.error.length ? Theme.danger : Theme.warning
+                text: root.templateDraftError || root.localError || root.controller.error || (root.imageCropLimited ? root.imageCropMessage : !root.dirty && (root.previewSnapshot.stale_inputs || []).length > 0 ? qsTr("Some chosen materials have newer versions. Choose them explicitly if you want to update these cards.") : "")
+                color: root.templateDraftError.length || root.localError.length || root.controller.error.length ? Theme.danger : Theme.warning
+                textFormat: Text.PlainText
                 wrapMode: Text.WordWrap; font.pixelSize: 11
             }
         }
@@ -1640,7 +1804,12 @@ Page {
                 RowLayout {
                     Layout.fillWidth: true; spacing: 8
                     Label { Layout.fillWidth: true; text: qsTr("Card set name"); color: Theme.textSoft; font.pixelSize: Theme.fontSection }
-                    Label { text: qsTr("%1 cards · %2 copies").arg(root.cards.length).arg(root.totalCopies); color: Theme.muted; font.pixelSize: Theme.fontMeta }
+                    Label {
+                        text: root.cards.length === 1
+                            ? (root.totalCopies === 1 ? qsTr("1 card · 1 copy") : qsTr("1 card · %1 copies").arg(root.totalCopies))
+                            : qsTr("%1 cards · %2 copies").arg(root.cards.length).arg(root.totalCopies)
+                        color: Theme.muted; font.pixelSize: Theme.fontMeta
+                    }
                 }
                 ShapeTextField { objectName: "cardKitName"; Layout.fillWidth: true; text: root.composition.name || ""; placeholderText: qsTr("Name this card set"); Accessible.name: qsTr("Card set name"); onTextEdited: root.setField("name", text) }
             }
@@ -1723,7 +1892,10 @@ Page {
         generate: (cardId, prompt, reference) => root.flush() && root.selectedCardId === cardId
             && root.codexArtwork.start(cardId, prompt, reference)
         applyCandidate: () => {
-            if (!root.flush() || !root.codexArtwork.apply()) return false
+            if (!root.flush()) return false
+            const before = root.composition, cardId = root.selectedCardId
+            if (!root.codexArtwork.apply()) return false
+            if (before !== root.composition) history.remember(before, cardId)
             root.localError = ""; previewTimer.restart(); return true
         }
         onSettingsRequested: root.codexSettingsRequested()
@@ -1813,6 +1985,7 @@ Page {
                         Label {
                             Layout.fillWidth: true
                             text: [imageRow.modelData.current ? qsTr("Current artwork")
+                                : imageRow.modelData.uses === 1 ? qsTr("Used on 1 card")
                                 : imageRow.modelData.uses ? qsTr("Used on %1 cards").arg(imageRow.modelData.uses) : "",
                                 imageRow.modelData.version].filter(value => value.length).join(" · ")
                             visible: text.length > 0; color: Theme.muted; font.pixelSize: Theme.fontSection
@@ -1838,7 +2011,7 @@ Page {
         id: printDialog
         backend: root.backend; controller: root.cardPrint
         acceptDraft: target => root.adoptPrintDraft(target)
-        onEditCardRequested: cardId => { root.selectedCardId = cardId; root.showCardContent(); root.localError = "" }
+        onEditCardRequested: cardId => { if (root.revealCard(cardId)) { root.showCardContent(); root.localError = "" } }
         onFileExported: (path, source) => root.fileExported(path, "pdf", source)
     }
     CardImageIntakeDialog {

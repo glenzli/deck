@@ -5,6 +5,7 @@
 #include <QFutureWatcher>
 #include <QObject>
 #include <QSettings>
+#include <QThreadPool>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
@@ -20,6 +21,9 @@ class CardPrintController : public QObject {
     Q_PROPERTY(int pageIndex READ pageIndex NOTIFY previewChanged)
     Q_PROPERTY(QString pageSide READ pageSide NOTIFY previewChanged)
     Q_PROPERTY(int sheetIndex READ sheetIndex NOTIFY previewChanged)
+    Q_PROPERTY(int requestedPageIndex READ requestedPageIndex NOTIFY pageNavigationChanged)
+    Q_PROPERTY(bool loadingPage READ loadingPage NOTIFY pageNavigationChanged)
+    Q_PROPERTY(QString pagePreviewError READ pagePreviewError NOTIFY pageNavigationChanged)
     Q_PROPERTY(int version READ version NOTIFY documentChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY documentChanged)
     Q_PROPERTY(bool preparing READ preparing NOTIFY documentChanged)
@@ -55,6 +59,13 @@ class CardPrintController : public QObject {
                    ? document_->pages[page_index_].sheet_index
                    : -1;
     }
+    int requestedPageIndex() const {
+        return requested_page_index_;
+    }
+    bool loadingPage() const {
+        return loading_page_;
+    }
+    QString pagePreviewError() const;
     int version() const {
         return version_;
     }
@@ -76,6 +87,9 @@ class CardPrintController : public QObject {
     }
     QString problemCardId() const {
         return problem_card_id_;
+    }
+    Q_INVOKABLE bool layoutRejected() const {
+        return layout_rejected_;
     }
     bool prepare(
         const QVariantMap& source,
@@ -104,20 +118,24 @@ class CardPrintController : public QObject {
     Q_INVOKABLE bool openExportedPdf();
     void retranslate() {
         emit statusChanged();
+        emit pageNavigationChanged();
     }
   signals:
     void documentChanged();
     void previewChanged();
+    void pageNavigationChanged();
     void statusChanged();
     void preparationFinished(bool success);
+    void draftPreflightFinished(int version, bool success);
     void finished(bool success);
 
   private:
-    struct PlanRequest {
+    struct PreparationRequest {
         QString project_path;
         QJsonObject json;
         int previous_sheet = -1;
         QString previous_side;
+        bool draft_preflight = false;
     };
     struct PreparedSheet {
         std::shared_ptr<const card_print::Document> document;
@@ -125,19 +143,29 @@ class CardPrintController : public QObject {
         QString error;
         int page = 0;
     };
-    PlanRequest planRequest(
+    struct PageRequest {
+        std::shared_ptr<const card_print::Document> document;
+        int version;
+        int index;
+    };
+    struct RenderedPage {
+        QString source;
+        QString error;
+    };
+    PreparationRequest planRequest(
         const QVariantMap& source,
         const QVariantMap& options,
         const QVariantMap& imposition,
         bool keepPreviewPage
     ) const;
-    static PreparedSheet prepareSheet(const DeckCliClient& cli, const PlanRequest& request);
+    static PreparedSheet prepareRequest(const DeckCliClient& cli, const PreparationRequest& request);
     void startPreparation();
+    void startPageRendering();
     bool installPreparedSheet(const PreparedSheet& result);
     void setPreview(int index, const QString& source);
     void clear();
     bool fail(const char* message, const QString& detail);
-    bool reportPreparationError(const QString& detail);
+    bool reportPreparationError(const QString& detail, bool draftPreflight = false);
     DesktopBackend& backend_;
     const DeckCliClient& cli_;
     QSettings settings_;
@@ -147,12 +175,19 @@ class CardPrintController : public QObject {
     QCache<int, QString> preview_cache_{8 * 1024 * 1024};
     QString project_id_, project_path_, preview_, error_, problem_card_id_;
     QUrl exported_pdf_, pending_export_pdf_;
-    int page_index_ = 0, version_ = 0, exported_pages_ = 0;
+    int page_index_ = 0, requested_page_index_ = 0, version_ = 0, exported_pages_ = 0;
     int pending_export_version_ = -1;
     bool running_ = false;
     bool preparing_ = false;
-    int active_plan_version_ = -1;
-    std::optional<PlanRequest> queued_plan_;
+    bool loading_page_ = false;
+    bool page_preview_failed_ = false;
+    bool layout_rejected_ = false;
+    bool active_draft_preflight_ = false;
+    int active_preparation_version_ = -1;
+    std::optional<PreparationRequest> queued_preparation_;
+    std::optional<PageRequest> active_page_request_;
+    QThreadPool page_pool_;
     QFutureWatcher<PreparedSheet> plan_watcher_;
+    QFutureWatcher<RenderedPage> page_watcher_;
     QFutureWatcher<QString> watcher_;
 };

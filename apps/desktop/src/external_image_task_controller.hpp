@@ -22,6 +22,9 @@ class ExternalImageTaskController final : public QObject {
     Q_PROPERTY(QString previewSource READ previewSource NOTIFY changed)
     Q_PROPERTY(QVariantMap target READ target NOTIFY changed)
     Q_PROPERTY(bool targetCurrent READ targetCurrent NOTIFY changed)
+    Q_PROPERTY(bool targetProjectCurrent READ targetProjectCurrent NOTIFY changed)
+    Q_PROPERTY(bool canOpenTarget READ canOpenTarget NOTIFY changed)
+    Q_PROPERTY(QString requestId READ requestId NOTIFY changed)
     Q_PROPERTY(QString prompt READ prompt NOTIFY changed)
     Q_PROPERTY(QString projectPath READ projectPath NOTIFY changed)
   public:
@@ -40,9 +43,7 @@ class ExternalImageTaskController final : public QObject {
     bool resultReady() const {
         return ready_;
     }
-    QString error() const {
-        return tr(error_.toUtf8().constData());
-    }
+    QString error() const;
     QString status() const;
     QString previewSource() const {
         return preview_;
@@ -51,6 +52,11 @@ class ExternalImageTaskController final : public QObject {
         return request_["target"].toObject().toVariantMap();
     }
     bool targetCurrent() const;
+    bool targetProjectCurrent() const;
+    bool canOpenTarget() const;
+    QString requestId() const {
+        return request_["request_id"].toString();
+    }
     QString projectPath() const {
         return project_path_;
     }
@@ -59,6 +65,7 @@ class ExternalImageTaskController final : public QObject {
     }
     Q_INVOKABLE bool begin(const QString& prompt, int width, int height, const QString& cardId);
     Q_INVOKABLE QVariantMap importReturnedImage();
+    Q_INVOKABLE void dismissError();
     Q_INVOKABLE void stopWaiting();
     Q_INVOKABLE void consumed();
     void poll();
@@ -70,7 +77,10 @@ class ExternalImageTaskController final : public QObject {
     void ended(bool started);
     void remember();
     void restore();
-    bool fail(const QString&, const std::exception&);
+    void clearTask();
+    void setError(const char* message);
+    void setError(const char* message, const QString& path, const QString& id);
+    void finishWithError(const char* message);
     DesktopBackend& backend_;
     CardKitController& cards_;
     DeckDocumentController& documents_;
@@ -79,9 +89,10 @@ class ExternalImageTaskController final : public QObject {
     QTimer poll_;
     QFutureWatcher<QString> probe_;
     QJsonObject request_, imported_;
-    QString request_path_, result_path_, request_digest_, project_path_, executable_, error_,
-        preview_;
+    QString request_path_, result_path_, request_digest_, project_path_, executable_, preview_;
+    QString error_project_path_, error_project_id_;
+    const char* error_ = nullptr;
     qint64 pid_ = 0;
     quint64 generation_ = 0, probe_generation_ = 0;
-    bool probing_ = false, waiting_ = false, ready_ = false;
+    bool probing_ = false, probe_in_flight_ = false, waiting_ = false, ready_ = false;
 };

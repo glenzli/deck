@@ -16,6 +16,15 @@
 #include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
 #include <stdexcept>
+
+namespace {
+constexpr auto materialTaskSetting = "deck/material_task";
+
+QJsonObject savedTask(const QSettings& settings) {
+    return QJsonDocument::fromJson(settings.value(materialTaskSetting).toByteArray()).object();
+}
+} // namespace
+
 ExternalImageTaskController::ExternalImageTaskController(
     DesktopBackend& backend,
     CardKitController& cards,
@@ -34,6 +43,7 @@ ExternalImageTaskController::ExternalImageTaskController(
     connect(&backend_, &DesktopBackend::projectChanged, this, [this] { emit changed(); });
     connect(&cards_, &CardKitController::documentChanged, this, [this] { emit changed(); });
     connect(&probe_, &QFutureWatcher<QString>::finished, this, [this] {
+        probe_in_flight_ = false;
         probing_ = false;
         if (probe_generation_ != generation_) {
             emit changed();
@@ -41,22 +51,14 @@ ExternalImageTaskController::ExternalImageTaskController(
         }
         const auto result = probe_.result();
         if (!result.isEmpty()) {
-            error_ = QString::fromUtf8(QT_TR_NOOP(
+            finishWithError(QT_TR_NOOP(
                 "This Shape application does not support Deck image tasks. Choose an updated "
                 "Shape in Settings, then try again."
             ));
-            waiting_ = false;
-            remember();
-            emit changed();
             return;
         }
         if (!targetCurrent()) {
-            error_ = QString::fromUtf8(QT_TR_NOOP(
-                "The original card changed before Shape opened. Check the card and try again."
-            ));
-            waiting_ = false;
-            remember();
-            emit changed();
+            finishWithError(QT_TR_NOOP("Return to the original card and try again."));
             return;
         }
         launch();
@@ -66,38 +68,76 @@ ExternalImageTaskController::ExternalImageTaskController(
 ExternalImageTaskController::~ExternalImageTaskController() {
     probe_.waitForFinished();
 }
-bool ExternalImageTaskController::fail(const QString& message, const std::exception& error) {
-    qWarning().noquote() << "Deck image task:" << error.what();
+QString ExternalImageTaskController::error() const {
+    if (error_ && backend_.projectOpen() && error_project_id_ == backend_.projectId()
+        && error_project_path_ == backend_.bundlePath())
+        return tr(error_);
+    return {};
+}
+void ExternalImageTaskController::setError(const char* message) {
+    setError(message, backend_.bundlePath(), backend_.projectId());
+}
+void ExternalImageTaskController::setError(
+    const char* message,
+    const QString& path,
+    const QString& id
+) {
     error_ = message;
-    waiting_ = false;
-    probing_ = false;
-    ready_ = false;
-    preview_.clear();
-    remember();
+    error_project_path_ = path;
+    error_project_id_ = id;
     emit changed();
-    return false;
+}
+void ExternalImageTaskController::finishWithError(const char* message) {
+    const auto path = project_path_;
+    const auto id = request_["target"].toObject()["project_id"].toString();
+    clearTask();
+    setError(message, path, id);
+}
+void ExternalImageTaskController::dismissError() {
+    if (!error_)
+        return;
+    error_ = nullptr;
+    emit changed();
 }
 QString ExternalImageTaskController::status() const {
     if (probing_)
         return tr("Checking Shape…");
+    if (waiting_ && !targetProjectCurrent())
+        return tr("A Shape image task is running for another project.");
     if (waiting_)
         return tr(
             "Create and accept an image in Shape, then choose Return to Deck. Your original card "
             "stays unchanged."
         );
+    if (ready_ && targetCurrent())
+        return tr("Image returned. Review it, then choose Use this image.");
+    if (ready_ && targetProjectCurrent()
+        && request_["target"].toObject()["kit_id"].toString()
+               == cards_.draft().value("artifact_id").toString())
+        return tr(
+            "The original card changed. You can review the image or import its file explicitly."
+        );
     if (ready_)
-        return targetCurrent() ? tr("Image returned. Review it, then choose Use this image.")
-                               : tr("The image belongs to the original card. Reopen that card to "
-                                    "review it; changed cards cannot use this return.");
+        return tr("A Shape image is ready to review for its original card.");
     return {};
 }
+bool ExternalImageTaskController::targetProjectCurrent() const {
+    return backend_.projectOpen() && !project_path_.isEmpty()
+           && project_path_ == backend_.bundlePath()
+           && request_["target"].toObject()["project_id"].toString() == backend_.projectId();
+}
+bool ExternalImageTaskController::canOpenTarget() const {
+    const auto target = request_["target"].toObject();
+    return (running() || ready_) && !requestId().isEmpty() && !project_path_.isEmpty()
+           && !target["project_id"].toString().isEmpty() && !target["kit_id"].toString().isEmpty()
+           && !target["card_id"].toString().isEmpty();
+}
 bool ExternalImageTaskController::targetCurrent() const {
-    if (request_.isEmpty() || project_path_ != backend_.bundlePath())
+    if (!targetProjectCurrent())
         return false;
     const auto target = request_["target"].toObject();
     const auto draft = QJsonObject::fromVariantMap(cards_.draft());
-    if (target["project_id"].toString() != backend_.projectId()
-        || target["kit_id"] != draft["artifact_id"])
+    if (target["kit_id"] != draft["artifact_id"])
         return false;
     for (const auto& value : draft["composition"].toObject()["cards"].toArray()) {
         const auto card = value.toObject();
@@ -119,18 +159,14 @@ bool ExternalImageTaskController::begin(
     const QString& cardId
 ) {
     try {
-        if (probe_.isRunning()) {
-            error_ = QString::fromUtf8(
-                QT_TR_NOOP("The previous Shape check is finishing. Try again in a moment.")
-            );
-            emit changed();
+        if (probe_in_flight_) {
+            setError(QT_TR_NOOP("The previous Shape check is finishing. Try again in a moment."));
             return false;
         }
         if (running() || ready_) {
-            error_ = QString::fromUtf8(QT_TR_NOOP(
+            setError(QT_TR_NOOP(
                 "Finish or stop waiting for the current Shape task before starting another."
             ));
-            emit changed();
             return false;
         }
         const auto draft = QJsonObject::fromVariantMap(cards_.draft());
@@ -153,10 +189,9 @@ bool ExternalImageTaskController::begin(
             throw std::runtime_error("card no longer exists");
         executable_ = documents_.shapeExecutable();
         if (!QFileInfo(executable_).isExecutable()) {
-            error_ = QString::fromUtf8(
+            setError(
                 QT_TR_NOOP("Choose the Shape application in Settings before generating an image.")
             );
-            emit changed();
             return false;
         }
         ++generation_;
@@ -164,7 +199,7 @@ bool ExternalImageTaskController::begin(
         imported_ = {};
         ready_ = false;
         preview_.clear();
-        error_.clear();
+        error_ = nullptr;
         project_path_ = backend_.bundlePath();
         const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         const auto directory = QDir(task_root_).filePath("image-tasks/" + id);
@@ -190,10 +225,10 @@ bool ExternalImageTaskController::begin(
         DeckCliClient::publishJson(request_path_, request_);
         request_digest_ = documents_.cli().hashFile(request_path_)["blake3"].toString();
         probe_generation_ = generation_;
+        probe_in_flight_ = true;
         probing_ = true;
         waiting_ = false;
         remember();
-        emit changed();
         const auto executable = executable_;
         probe_.setFuture(QtConcurrent::run([executable] {
             QProcess process;
@@ -214,14 +249,13 @@ bool ExternalImageTaskController::begin(
                        ? QString{}
                        : QString("unsupported protocol");
         }));
+        emit changed();
         return true;
     } catch (const std::exception& error) {
-        return fail(
-            QString::fromUtf8(
-                QT_TR_NOOP("Could not prepare this image task. Save the card and try again.")
-            ),
-            error
-        );
+        qWarning().noquote() << "Deck image task:" << error.what();
+        clearTask();
+        setError(QT_TR_NOOP("Could not prepare this image task. Save the card and try again."));
+        return false;
     }
 }
 void ExternalImageTaskController::launch() {
@@ -266,12 +300,12 @@ void ExternalImageTaskController::launch() {
     waiting_ = true;
     remember();
     poll_.start();
-    emit changed();
     process->start(
         executable_,
         {"--deck-material-task", request_path_, "--result", result_path_},
         QIODevice::NotOpen
     );
+    emit changed();
 }
 void ExternalImageTaskController::ended(bool started) {
     if (!waiting_)
@@ -280,21 +314,13 @@ void ExternalImageTaskController::ended(bool started) {
         poll();
         return;
     }
-    poll_.stop();
-    waiting_ = false;
-    pid_ = 0;
-    remember();
-    error_ =
+    finishWithError(
         started
-            ? QString::fromUtf8(QT_TR_NOOP(
-                  "Shape closed without returning an image. Your card is unchanged. Reopen the "
-                  "task "
-                  "with an updated Shape and try again."
-              ))
-            : tr(
+            ? QT_TR_NOOP("Shape closed without returning an image. Start a new task to try again.")
+            : QT_TR_NOOP(
                   "Shape could not start. Choose the correct application in Settings and try again."
-              );
-    emit changed();
+              )
+    );
 }
 void ExternalImageTaskController::poll() {
     if (request_.isEmpty() || ready_)
@@ -322,17 +348,11 @@ void ExternalImageTaskController::poll() {
                 throw std::runtime_error("unknown material outcome");
             if (!result["output"].isNull())
                 throw std::runtime_error("cancelled return has an image");
-            error_ =
+            finishWithError(
                 result["outcome"] == "cancelled"
-                    ? QString::fromUtf8(
-                          QT_TR_NOOP("The Shape task was cancelled. Your card is unchanged.")
-                      )
-                    : QString::fromUtf8(
-                          QT_TR_NOOP("Shape could not complete this task. Your card is unchanged.")
-                      );
-            poll_.stop();
-            remember();
-            emit changed();
+                    ? QT_TR_NOOP("The Shape task was cancelled.")
+                    : QT_TR_NOOP("Shape could not complete this task. Try again.")
+            );
             return;
         }
         const auto output = result["output"].toObject();
@@ -349,70 +369,61 @@ void ExternalImageTaskController::poll() {
             throw std::runtime_error("returned PNG dimensions exceed the task bounds");
         ready_ = true;
         preview_ = QUrl::fromLocalFile(path).toString();
-        error_.clear();
+        error_ = nullptr;
         poll_.stop();
         remember();
         emit changed();
     } catch (const std::exception& error) {
-        poll_.stop();
-        fail(
-            QString::fromUtf8(QT_TR_NOOP(
-                "The returned image could not be verified. Keep your original card and start a new "
-                "Shape task."
-            )),
-            error
+        qWarning().noquote() << "Deck image task:" << error.what();
+        finishWithError(
+            QT_TR_NOOP("The returned image could not be verified. Start a new Shape task.")
         );
     }
 }
 QVariantMap ExternalImageTaskController::importReturnedImage() {
     try {
-        if (!ready_ || !targetCurrent()) {
-            error_ = tr(
-                "The card or its artwork changed. This image cannot be applied to the current card."
-            );
-            emit changed();
+        if (!ready_)
             return {};
+        if (!targetCurrent())
+            return {};
+        if (imported_.isEmpty()) {
+            QTemporaryFile request;
+            if (!request.open())
+                throw std::runtime_error("import request unavailable");
+            const QJsonObject object{
+                {"task_path", request_path_},
+                {"result_path", result_path_},
+                {"expected_request_blake3", request_digest_},
+                {"name", tr("Image from Shape")}
+            };
+            const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
+            if (request.write(bytes) != bytes.size() || !request.flush())
+                throw std::runtime_error("import request failed");
+            const auto result =
+                documents_.cli().run({"import-material-return", project_path_, request.fileName()});
+            const auto imported = result["source"].toObject();
+            if (imported["artifact_id"].toString().isEmpty()
+                || imported["revision_id"].toString().isEmpty())
+                throw std::runtime_error("imported image identity unavailable");
+            imported_ = imported;
+            remember();
         }
-        if (!imported_.isEmpty())
-            return imported_.toVariantMap();
-        QTemporaryFile request;
-        if (!request.open())
-            throw std::runtime_error("import request unavailable");
-        const QJsonObject object{
-            {"task_path", request_path_},
-            {"result_path", result_path_},
-            {"expected_request_blake3", request_digest_},
-            {"name", tr("Image from Shape")}
-        };
-        const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
-        if (request.write(bytes) != bytes.size() || !request.flush())
-            throw std::runtime_error("import request failed");
-        const auto result =
-            documents_.cli().run({"import-material-return", project_path_, request.fileName()});
-        imported_ = result["source"].toObject();
-        if (imported_["artifact_id"].toString().isEmpty()
-            || imported_["revision_id"].toString().isEmpty())
-            throw std::runtime_error("imported image identity unavailable");
-        remember();
         if (!backend_.openProject(QUrl::fromLocalFile(project_path_)))
             throw std::runtime_error("imported image refresh failed");
+        error_ = nullptr;
         emit changed();
         return imported_.toVariantMap();
     } catch (const std::exception& error) {
-        error_ = QString::fromUtf8(QT_TR_NOOP(
-            "This card changed or the returned image is invalid. The image was not bound to a "
-            "card. Start a new task, or import a valid image explicitly."
-        ));
         qWarning().noquote() << error.what();
-        emit changed();
+        setError(
+            QT_TR_NOOP("Could not use the returned image. Try again or import its file explicitly.")
+        );
         return {};
     }
 }
 void ExternalImageTaskController::remember() {
-    if (request_.isEmpty()) {
-        settings_.remove("deck/material_task");
+    if (request_.isEmpty())
         return;
-    }
     const QJsonObject record{
         {"request", request_path_},
         {"result", result_path_},
@@ -423,13 +434,12 @@ void ExternalImageTaskController::remember() {
         {"waiting", waiting_},
         {"imported", imported_}
     };
-    settings_.setValue("deck/material_task", QJsonDocument(record).toJson(QJsonDocument::Compact));
+    settings_.setValue(materialTaskSetting, QJsonDocument(record).toJson(QJsonDocument::Compact));
     settings_.sync();
 }
 void ExternalImageTaskController::restore() {
     try {
-        const auto record =
-            QJsonDocument::fromJson(settings_.value("deck/material_task").toByteArray()).object();
+        const auto record = savedTask(settings_);
         if (record.isEmpty())
             return;
         request_path_ = record["request"].toString();
@@ -439,42 +449,56 @@ void ExternalImageTaskController::restore() {
         executable_ = record["executable"].toString();
         imported_ = record["imported"].toObject();
         pid_ = record["pid"].toInteger();
+        waiting_ = record["waiting"].toBool() && externalProcessAlive(pid_, executable_);
+        const auto resultExists = QFileInfo::exists(result_path_);
+        if (!resultExists && !waiting_) {
+            clearTask();
+            return;
+        }
         request_ = DeckCliClient::readJson(request_path_, 65536);
         if (request_["schema"] != "deck.material-task/1"
             || documents_.cli().hashFile(request_path_)["blake3"].toString() != request_digest_)
             throw std::runtime_error("saved request changed");
-        waiting_ = record["waiting"].toBool() && externalProcessAlive(pid_, executable_);
-        if (QFileInfo::exists(result_path_))
+        if (!project_path_.isEmpty()) {
+            const auto canonical = QFileInfo(project_path_).canonicalFilePath();
+            if (!canonical.isEmpty())
+                project_path_ = canonical;
+        }
+        if (resultExists || QFileInfo::exists(result_path_))
             poll();
         else if (waiting_)
             poll_.start();
-        else {
-            error_ = QString::fromUtf8(QT_TR_NOOP(
-                "The previous Shape task ended without an image. Your card is unchanged; start "
-                "a new task to continue."
-            ));
-            remember();
-        }
     } catch (const std::exception& error) {
-        request_ = {};
-        settings_.remove("deck/material_task");
-        error_ = QString::fromUtf8(
-            QT_TR_NOOP("The previous image task could not be restored. Your card is unchanged.")
-        );
+        clearTask();
         qWarning().noquote() << error.what();
     }
 }
-void ExternalImageTaskController::stopWaiting() {
+void ExternalImageTaskController::clearTask() {
     ++generation_;
     poll_.stop();
+    if (!request_path_.isEmpty()) {
+        settings_.sync();
+        if (savedTask(settings_)["request"].toString() == request_path_) {
+            settings_.remove(materialTaskSetting);
+            settings_.sync();
+        }
+    }
     probing_ = false;
     waiting_ = false;
     ready_ = false;
     preview_.clear();
     request_ = {};
     imported_ = {};
-    error_.clear();
-    remember();
+    request_path_.clear();
+    result_path_.clear();
+    request_digest_.clear();
+    project_path_.clear();
+    executable_.clear();
+    pid_ = 0;
+}
+void ExternalImageTaskController::stopWaiting() {
+    clearTask();
+    error_ = nullptr;
     emit changed();
 }
 void ExternalImageTaskController::consumed() {

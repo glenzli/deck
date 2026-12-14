@@ -13,36 +13,32 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 ### 界面预览
 
-截图使用「形与引力」抽象艺术卡组：三张 AI 生成的卡面图片，导入 Deck 后编辑与拼版。
-[下载示例原图并查看提示词](docs/examples/abstract-cards/README.md)。
+**给提灯狐写一条观察笔记。** [口袋博物馆](docs/examples/pocket-museum/README.md)的六种奇妙生物共用一张 SVG 外框。
+选中左边的卡片，在右边改名字、编号、备注或配色，中间就能看到这张卡的变化。
 
-**制卡工作台 · Card editor**
+![Deck 中文工作台，左侧六张图鉴卡，中间是提灯狐，右侧可编辑双语名称和备注](docs/screenshots/pocket-museum-editor-zh.png)
 
-![浅色中文工作台：引力艺术卡与实时版式预览 · Light Chinese art-card editor](docs/screenshots/workbench-light-zh.jpg)
+**把整座博物馆印在一张纸上。** 每张卡各印一份，选择 A4 和 2 × 3 拼版。
+导出 PDF 后按实际尺寸打印，沿浅灰虚线裁开。
 
-<details>
-<summary>查看更多：版式预设与打印拼版 · More: layout presets and printing</summary>
+![Deck 中文深色拼版预览，提灯狐等六张图鉴卡排在一张 A4 纸上](docs/screenshots/pocket-museum-print-zh.png)
 
-**版式预设 · Layout presets**
-
-![共振艺术卡与十二种卡面预设 · Resonance art card and twelve layout presets](docs/screenshots/layout-presets-en.jpg)
-
-**打印拼版 · Print and arrange**
-
-![深色中文打印界面：艺术卡 A4 多卡混排、两列三行与裁切线 · Dark Chinese A4 art-card print layout](docs/screenshots/print-layout-dark-zh.jpg)
-
-</details>
+[复现这套卡片和 PDF](docs/examples/pocket-museum/README.md) · [另一套示例「形与引力」](docs/examples/abstract-cards/README.md)
 
 ### 从制作到打印
 
-1. **新建或打开 `.deck` 项目。** 首页可以从空白、图片、文字清单或 SVG 模板开始，也可以打开最近项目。草稿自动保存。
-2. **编辑“内容”和“版式”。** 左侧支持按名称和编号查找卡片，“检查卡片”会定位待处理项。中间查看卡面，右侧修改文字、图片、张数和布局。
+1. **新建或打开 `.deck` 项目。** 首页可以从空白、图片、文字清单或 SVG 模板开始，也可以打开最近项目。
+   打开前可取消项目检查。从最近项目中移除一条记录会保留磁盘上的文件。
+2. **编辑“内容”和“版式”。** 用 ⌘F 或 Ctrl+F 搜索卡片，按 Esc 清空搜索。“检查卡片”会在后台检查整组，定位待处理项。
+   中间查看卡面，右侧修改文字、图片、张数和布局。若预览暂时不可用，可在画布上重试。
    可以设置整组默认版式，也可以单独调整某张卡。移除卡片后，可在当前卡组撤销最近一次移除。
 3. **点击标题栏的打印图标。** Deck 先检查草稿能否按所选尺寸和份数拼版，以及立绘是否超出单次打印上限。
    调整到预检通过后采用该版本，预览并导出 PDF，再按 **100%／原始尺寸**打印。
 
 将鼠标停在图标上可查看操作提示。打印提示会区分“采用并打印…”和“打印…”。
-用顶栏的“保存”或系统保存快捷键写入整组版本。顶栏也提供撤销和重做，卡面文件导出位于“更多操作”菜单。
+草稿自动保存。模板字段超出字节上限时，输入会留在编辑器里，缩短后才能保存。
+用顶栏的“保存”或系统保存快捷键写入整组版本。撤销和重做支持整批添加的图片卡和已确认的 Codex 配图，
+撤销会保留已导入的项目素材。卡面文件导出位于“更多操作”菜单。
 在 macOS 上，可拖动 Deck 字样或标题栏空白处移动窗口。
 
 ### 卡面设计
@@ -54,6 +50,7 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
   项目图片选择器可按名称搜索，显示当前立绘、卡组中已使用的素材及重名图片的版本尾号。
 - 提供 **12 种可视预设**，包括重点卡、学习笔记、引语、图片、照片、说明、边框卡、
   图片位于文字上方或下方、左右图文并排，以及游戏卡。
+  在版式类型下方可直接选用前六种，展开“更多内置预设”查看其余六种。个人预设每页显示六种。
 - 卡面比例与实际打印尺寸独立设置。可调整图片填充和占比、字号、水平与垂直对齐、
   文字位置偏移，以及颜色、边框和留白。
 - 将当前版式保存为个人预设，在其他卡片或项目中复用；可批量套用到选中的卡片或整套。
@@ -75,7 +72,9 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 卡片紧贴排列，默认只留 **0.2 毫米线缝**，相邻卡片共用浅灰虚线裁切线。
 纸张边距可直接调整；“微调”可设置卡牌尺寸和线宽，线缝随线宽同步变化。
-拼版在后台准备，等待时仍可调整设置。预览和导出 PDF 使用相同排版。
+预检和拼版在后台进行。预检结束前可以修改设置或关闭窗口，只有当前设置通过后才会采用草稿。
+写入版本时，Deck 会暂时锁定拼版设置和返回按钮。连续翻页时，预览会跳到最后选中的页面。
+预览和导出 PDF 使用相同排版。
 导出后在 PDF 阅读器中打开打印设置，按 **100%／原始尺寸**打印。
 各卡组会在本机记住上次通过检查的拼版设置。首次打印时，若 SVG 外框声明了实际尺寸，Deck 会按该尺寸排版。
 导出时会建议不重名的文件名；导出成功后可点击“打开 PDF”。
@@ -160,17 +159,30 @@ how many copies you need, and arrange them on a printable sheet with crop marks.
 
 The project is under active development. The current macOS build targets macOS 26.
 
-[View screenshots: editor, layout presets and printing](#界面预览).
+### Inside Deck
 
-The pictured **FORM** set uses three AI-generated artworks imported as finished card images.
-[Download the example artwork and view the prompts](docs/examples/abstract-cards/README.md).
+**Give the Stitchlight Moth a field note.** The six creatures in
+[Pocket Museum](docs/examples/pocket-museum/README.md#english) share one SVG frame.
+Pick a card on the left, edit its names, number, note or palette on the right, and watch the face update.
+
+![Deck editor with the Stitchlight Moth selected, six thumbnails and editable fields](docs/screenshots/pocket-museum-editor-en.png)
+
+**Print the whole museum on one sheet.** Set one copy per card and choose the 2 × 3 grid on A4.
+Print the exported PDF at actual size and cut along the dashed guides.
+
+![Deck in dark mode with six illustrated cards arranged on a single A4 sheet](docs/screenshots/pocket-museum-print-en.png)
+
+[Recreate the set and PDF](docs/examples/pocket-museum/README.md#english) ·
+[Try the abstract FORM set](docs/examples/abstract-cards/README.md)
 
 ### From a card to a printed sheet
 
 1. **Create or open a `.deck` project.** The start page opens recent projects or starts a set from
-   a blank card, images, a text list or an SVG template. Drafts save automatically.
-2. **Edit Content and Layout.** Search by card name or number and use **Check cards** to find
-   cards that need attention. The card stays in the center. The inspector holds text, images,
+   a blank card, images, a text list or an SVG template. You can cancel the project check.
+   Removing an entry from Recent projects leaves its files on disk.
+2. **Edit Content and Layout.** Press ⌘F or Ctrl+F to search and Esc to clear the search.
+   **Check cards** scans the set in the background and locates cards that need attention.
+   You can retry an unavailable preview on the canvas. The inspector holds text, images,
    copies and layout. Set defaults for the whole set or override individual cards. Undo the most
    recent card removal from the same set.
 3. **Choose the printer icon in the title bar.** Deck checks whether the selected size, quantities
@@ -178,8 +190,10 @@ The pictured **FORM** set uses three AI-generated artworks imported as finished 
    preview and export the PDF. Print at **100% / actual size**.
 
 Hover over an icon to see its action. The print tooltip distinguishes **Accept & print…** from
-**Print…**. Use the toolbar **Save** action or the standard save shortcut to save a version of the set.
-The toolbar also provides undo and redo. Card-file export is in **More**. On macOS, drag the Deck
+**Print…**. Drafts save automatically. An oversized template field stays editable until you shorten it
+to fit the byte limit. Use **Save** or the standard save shortcut to save a version of the set.
+Undo and redo cover batches of image cards and artwork applied from Codex. Undo keeps imported
+materials in the project. Card-file export is in **More**. On macOS, drag the Deck
 label or empty title-bar space to move the window.
 
 ### Card design
@@ -191,6 +205,8 @@ label or empty title-bar space to move the window.
   stage or move. Search project images by name and see usage and version suffixes for duplicate names.
 - Twelve visual presets covering focus cards, study notes, quotes, pictures, photos, captions,
   framed cards, picture/text arrangements above, below or beside each other, and game cards.
+  Choose among six presets below the layout type or expand **More built-in presets** to see the
+  other six. The **Personal presets** tab shows six saved layouts per page.
 - Card proportions independent of the physical print size; image fit and share; text size,
   horizontal/vertical alignment, position offsets, colors, borders and spacing.
 - Save a personal layout preset for reuse across cards and projects. Apply it to selected cards
@@ -213,8 +229,10 @@ of each, or repeat one selected card to fill a sheet or reach a chosen copy coun
 
 Cards sit closely together with a **0.2 mm line gap** by default and share light gray dashed cut
 guides. Adjust the paper margin directly, or use fine adjustments for card size and line width;
-the gap follows the line width. Preview preparation runs in the background while settings remain
-editable. The preview and exported PDF use the same layout. Open the PDF
+the gap follows the line width. Change settings or close the dialog during preflight. Only a successful
+check of the current settings can start draft adoption. Deck briefly locks settings and navigation
+while it writes the version. When you flip through pages quickly, the preview goes to your most
+recent selection. The preview and exported PDF use the same layout. Open the PDF
 in a reader and use its print settings at **100% / actual size**. Deck remembers the last valid
 layout for each set on this Mac. The first print layout uses the physical size declared in an SVG frame when available.
 Exports suggest an unused filename, and **Open PDF** opens the successful export in your PDF reader.

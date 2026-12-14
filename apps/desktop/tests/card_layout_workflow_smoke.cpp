@@ -31,19 +31,28 @@ void settle(int milliseconds = 20) {
     QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
     loop.exec();
 }
-bool waitForPrint(CardPrintController& printing) {
+bool waitForPrint(CardPrintController& printing, const CardKitController& cards) {
     QElapsedTimer timer;
     timer.start();
-    while (printing.preparing() && timer.elapsed() < 6000)
+    while ((printing.preparing() || cards.reviewing() || cards.versionSaving()) && timer.elapsed() < 6000)
         settle();
     return printing.ready();
 }
-QVariant evaluate(QObject& owner, const QString& script) {
+bool waitForPage(CardPrintController& printing, int index) {
+    QElapsedTimer timer;
+    timer.start();
+    while (printing.loadingPage() && timer.elapsed() < 6000)
+        settle();
+    return !printing.loadingPage() && printing.pageIndex() == index
+           && printing.pagePreviewError().isEmpty();
+}
+QVariant evaluate(QObject& owner, const QString& script, bool processEvents = true) {
     QQmlExpression expression(QQmlEngine::contextForObject(&owner), &owner, script);
     const auto result = expression.evaluate();
     if (expression.hasError())
         throw std::runtime_error(expression.error().toString().toStdString());
-    QCoreApplication::processEvents();
+    if (processEvents)
+        QCoreApplication::processEvents();
     return result;
 }
 void write(const QString& path, const QJsonObject& value) {
@@ -197,7 +206,45 @@ QJsonObject card_layout_workflow_smoke::verify(
                    == "#414141",
         "whole-set back controls save through the same draft service"
     );
-    require(cards.review("a") && cards.accept(), "explicitly accept the edited shared back");
+    const auto oldSource = cards.source();
+    require(cards.review("a"), "check the edited shared back");
+    require(
+        evaluate(*workspace, "acceptAndPrint()", false).toBool() && printing.preparing()
+            && evaluate(*dialog, "closeLayout()").toBool(),
+        "close a draft print layout with a check still pending"
+    );
+    require(
+        evaluate(*workspace, "acceptAndPrint()", false).toBool() && printing.preparing()
+            && evaluate(*dialog, "setOption('card_width_mm', 300); !beginExport()").toBool(),
+        "supersede another draft check and fence its export before the new plan runs"
+    );
+    require(
+        !waitForPrint(printing, cards) && !printing.preparing() && printing.layoutRejected()
+            && !cards.currentAccepted() && cards.source() == oldSource,
+        "neither a closed nor a superseded draft check accepts the old request"
+    );
+    evaluate(*dialog, "closeLayout()");
+    bool writeLocked = false;
+    const auto acceptance = QObject::connect(
+        &cards, &CardKitController::versionSavingChanged, &cards, [&] {
+            if (cards.versionSaving()) {
+                auto* close = root.findChild<QObject*>("cardPrintClose");
+                auto* exportButton = root.findChild<QObject*>("cardPrintExport");
+                writeLocked = dialog->property("adoptingDraft").toBool() && close && exportButton
+                              && !close->property("enabled").toBool()
+                              && !exportButton->property("enabled").toBool();
+            }
+        }
+    );
+    const bool reopened = evaluate(*workspace, "acceptAndPrint()").toBool()
+                          && waitForPrint(printing, cards);
+    QObject::disconnect(acceptance);
+    require(
+        reopened && writeLocked && cards.currentAccepted() && cards.source() != oldSource
+            && dialog->property("gridColumns").toInt() == 3,
+        "reopen skips the rejected layout and binds the adopted source before printing"
+    );
+    evaluate(*dialog, "closeLayout()");
     const auto source = cards.source();
     require(cards.load(kit), "reopen authored shared back");
     require(
@@ -208,7 +255,7 @@ QJsonObject card_layout_workflow_smoke::verify(
     evaluate(*workspace, "selectedCardId = 'a'; synchronize(); acceptAndPrint()");
     evaluate(*dialog, "sideMode = 1; flipEdge = 0; gridColumns = 2; gridRows = 2; refresh()");
     require(
-        waitForPrint(printing) && printing.plan().value("total_copies").toInt() == 3
+        waitForPrint(printing, cards) && printing.plan().value("total_copies").toInt() == 3
             && printing.plan().value("total_placements").toInt() == 6
             && printing.plan().value("sheet_count").toInt() == 1
             && printing.plan().value("page_count").toInt() == 2,
@@ -305,14 +352,31 @@ QJsonObject card_layout_workflow_smoke::verify(
         "real Qt painter renders both sides"
     );
     require(
-        printing.showPage(1) && printing.pageSide() == "back" && printing.sheetIndex() == 0,
+        printing.showPage(1) && waitForPage(printing, 1) && printing.pageSide() == "back"
+            && printing.sheetIndex() == 0,
         "preview navigation identifies the actual back of sheet one"
     );
     evaluate(*dialog, "chooseGrid(1, 2); advanced = true");
     require(
-        waitForPrint(printing) && printing.plan().value("page_count").toInt() == 4 && printing.showPage(3)
-            && printing.sheetIndex() == 1 && printing.pageSide() == "back",
-        "calibration starts on the back of the second physical sheet"
+        waitForPrint(printing, cards) && printing.plan().value("page_count").toInt() == 4
+            && printing.pageIndex() == 1,
+        "the expanded print plan starts on the back of the first physical sheet"
+    );
+    auto* previewImage = root.findChild<QObject*>("cardPrintSheetPreview");
+    require(previewImage, "packaged sheet preview");
+    int displayedPages = 0;
+    const auto navigation = QObject::connect(
+        &printing, &CardPrintController::previewChanged, &printing, [&] { ++displayedPages; }
+    );
+    const bool superseded = printing.showPage(0) && printing.loadingPage() && printing.showPage(2)
+                            && printing.showPage(3) && printing.requestedPageIndex() == 3
+                            && printing.pageIndex() == 1 && !previewImage->property("visible").toBool()
+                            && displayedPages == 0;
+    const bool published = waitForPage(printing, 3) && displayedPages == 1;
+    QObject::disconnect(navigation);
+    require(
+        superseded && published && printing.sheetIndex() == 1 && printing.pageSide() == "back",
+        "rapid paging hides the stale preview and publishes the newest requested physical page"
     );
     auto preview = printing.previewSource();
     int unexpectedResets = 0;
@@ -320,12 +384,12 @@ QJsonObject card_layout_workflow_smoke::verify(
         const auto version = printing.version();
         evaluate(*dialog, QString::fromLatin1(change) + "; queueRefresh()");
         require(
-            waitForPrint(printing) && printing.version() != version,
+            waitForPrint(printing, cards) && printing.version() != version,
             "calibration prepares a new sheet"
         );
         if (printing.sheetIndex() != 1 || printing.pageSide() != "back") {
             ++unexpectedResets;
-            require(printing.showPage(3), "return to the back of the second sheet to continue");
+            require(printing.showPage(3) && waitForPage(printing, 3), "return to the back of the second sheet to continue");
         }
         require(
             printing.previewSource() != preview,
@@ -340,23 +404,24 @@ QJsonObject card_layout_workflow_smoke::verify(
     require(unexpectedResets == 0, "calibration keeps the current physical sheet and side");
     evaluate(*dialog, "sideMode = 2; queueRefresh()");
     require(
-        waitForPrint(printing) && printing.pageIndex() == 1 && printing.sheetIndex() == 1 && printing.pageSide() == "back",
+        waitForPrint(printing, cards) && printing.pageIndex() == 1 && printing.sheetIndex() == 1 && printing.pageSide() == "back",
         "switching to backs only preserves the same sheet and face"
     );
     evaluate(*dialog, "sideMode = 0; queueRefresh()");
     require(
-        waitForPrint(printing) && printing.pageIndex() == 1 && printing.sheetIndex() == 1 && printing.pageSide() == "front",
+        waitForPrint(printing, cards) && printing.pageIndex() == 1 && printing.sheetIndex() == 1 && printing.pageSide() == "front",
         "switching to fronts only keeps the sheet and selects its available face"
     );
     evaluate(*dialog, "sideMode = 1; queueRefresh()");
     require(
-        waitForPrint(printing) && printing.pageIndex() == 2 && printing.pageSide() == "front" && printing.showPage(3),
+        waitForPrint(printing, cards) && printing.pageIndex() == 2 && printing.pageSide() == "front"
+            && printing.showPage(3) && printing.loadingPage(),
         "returning to duplex preserves the second sheet's front"
     );
     evaluate(*dialog, "chooseGrid(2, 2)");
     require(
-        waitForPrint(printing) && printing.pageIndex() == 1 && printing.sheetIndex() == 0 && printing.pageSide() == "back",
-        "a smaller sheet count clamps to the last remaining back"
+        waitForPrint(printing, cards) && printing.pageIndex() == 1 && printing.sheetIndex() == 0 && printing.pageSide() == "back",
+        "a smaller sheet count clamps the pending page choice to the last remaining back"
     );
     evaluate(*dialog, "closeLayout()");
     evaluate(*workspace, "acceptAndPrint()");
@@ -367,13 +432,14 @@ QJsonObject card_layout_workflow_smoke::verify(
         "duplex mode, binding edge and calibration survive returning to cards"
     );
     require(
-        waitForPrint(printing) && printing.pageIndex() == 0 && printing.sheetIndex() == 0
+        waitForPrint(printing, cards) && printing.pageIndex() == 0 && printing.sheetIndex() == 0
             && printing.pageSide() == "front",
         "opening the dialog starts at the first PDF page"
     );
     const auto pdf = QDir(directory).filePath("duplex-native.pdf");
     require(
-        waitForPrint(printing) && printing.showPage(1) && printing.exportPdf(QUrl::fromLocalFile(pdf), printing.version()),
+        printing.showPage(1) && waitForPage(printing, 1)
+            && printing.exportPdf(QUrl::fromLocalFile(pdf), printing.version()),
         "start the full duplex PDF export while viewing a back"
     );
     QElapsedTimer elapsed;
@@ -395,7 +461,11 @@ QJsonObject card_layout_workflow_smoke::verify(
         {"back_persistence", true},
         {"back_calibration", true},
         {"preview_keeps_sheet_and_side", true},
+        {"rapid_preview_navigation", true},
         {"duplex_session_choices", true},
+        {"stale_print_preflight_fenced", true},
+        {"rejected_print_layout_reopens", true},
+        {"print_adoption_locks_controls", true},
         {"saved_preset_ui", true},
         {"batch_content_preserved", true},
         {"batch_atomic_undo", true},

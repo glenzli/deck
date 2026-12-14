@@ -34,10 +34,12 @@ fn fail(code: &'static str, message: impl Into<String>) -> Box<dyn Error> {
 
 fn main() -> ExitCode {
     let (report, exit) = match run() {
-        Ok(result) => (
-            json!({"schema":"deck.cli.result/1","status":"ok","result":result}),
-            ExitCode::SUCCESS,
-        ),
+        Ok(result) => {
+            // json! would serialize a nested Value into another owned copy.
+            let mut report = json!({"schema":"deck.cli.result/1","status":"ok"});
+            report["result"] = result;
+            (report, ExitCode::SUCCESS)
+        }
         Err(error) => {
             let code = error
                 .downcast_ref::<Failure>()

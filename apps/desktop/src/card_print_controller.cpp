@@ -83,18 +83,52 @@ CardPrintController::CardPrintController(
     QObject* parent
 )
     : QObject(parent), backend_(backend), cli_(cli), settings_(settingsFile, QSettings::IniFormat) {
+    // Keep page rendering on a single worker separate from other desktop jobs.
+    page_pool_.setMaxThreadCount(1);
     connect(&backend_, &DesktopBackend::projectChanged, this, [this] {
         if (project_id_ != backend_.projectId() || project_path_ != backend_.bundlePath())
             clear();
     });
     connect(&plan_watcher_, &QFutureWatcher<PreparedSheet>::finished, this, [this] {
         const auto result = plan_watcher_.future().takeResult();
-        const bool current = active_plan_version_ == version_ && preparing_;
-        active_plan_version_ = -1;
-        // Discard resource-heavy results for a layout the user already changed or closed.
-        if (current)
-            emit preparationFinished(installPreparedSheet(result));
+        const auto version = active_preparation_version_;
+        const bool draftPreflight = active_draft_preflight_;
+        active_preparation_version_ = -1;
+        // A result has no effect after a different request, project or dialog lifetime takes over.
+        if (version == version_ && preparing_ && project_id_ == backend_.projectId()
+            && project_path_ == backend_.bundlePath()) {
+            if (draftPreflight) {
+                preparing_ = false;
+                const bool success = result.error.isEmpty();
+                if (!success)
+                    reportPreparationError(result.error, true);
+                emit documentChanged();
+                if (version == version_)
+                    emit draftPreflightFinished(version, success);
+            } else {
+                const bool success = installPreparedSheet(result);
+                if (version == version_)
+                    emit preparationFinished(success);
+            }
+        }
         startPreparation();
+    });
+    connect(&page_watcher_, &QFutureWatcher<RenderedPage>::finished, this, [this] {
+        const auto result = page_watcher_.future().takeResult();
+        const auto request = std::move(*active_page_request_);
+        active_page_request_.reset();
+        if (loading_page_ && request.index == requested_page_index_ && request.version == version_
+            && document_ == request.document && project_id_ == backend_.projectId()
+            && project_path_ == backend_.bundlePath()) {
+            loading_page_ = false;
+            page_preview_failed_ = !result.error.isEmpty();
+            if (page_preview_failed_)
+                qWarning().noquote() << "card print:" << result.error;
+            else
+                setPreview(request.index, result.source);
+            emit pageNavigationChanged();
+        }
+        startPageRendering();
     });
     connect(&watcher_, &QFutureWatcher<QString>::finished, this, [this] {
         const auto result = watcher_.result();
@@ -125,31 +159,42 @@ CardPrintController::CardPrintController(
 }
 CardPrintController::~CardPrintController() {
     plan_watcher_.waitForFinished();
+    page_watcher_.waitForFinished();
     watcher_.waitForFinished();
 }
 QString CardPrintController::status() const {
     if (running_)
         return tr("Exporting print PDF…");
+    if (exported_pages_ == 1)
+        return tr("Exported 1 page. Print at 100% or Actual size.");
     return exported_pages_
                ? tr("Exported %1 pages. Print at 100% or Actual size.").arg(exported_pages_)
                : QString{};
 }
+QString CardPrintController::pagePreviewError() const {
+    return page_preview_failed_ ? tr("Could not show this print page. Try again.") : QString{};
+}
 void CardPrintController::clear() {
     ++version_;
     preparing_ = false;
-    queued_plan_.reset();
+    queued_preparation_.reset();
     document_.reset();
     preview_cache_.clear();
     preview_.clear();
     error_.clear();
     problem_card_id_.clear();
+    layout_rejected_ = false;
     page_index_ = 0;
+    requested_page_index_ = 0;
+    loading_page_ = false;
+    page_preview_failed_ = false;
     exported_pages_ = 0;
     exported_pdf_.clear();
     pending_export_pdf_.clear();
     pending_export_version_ = -1;
     emit documentChanged();
     emit previewChanged();
+    emit pageNavigationChanged();
     emit statusChanged();
 }
 void CardPrintController::closePreview() {
@@ -161,13 +206,17 @@ void CardPrintController::invalidatePreparation() {
         return;
     ++version_;
     preparing_ = true;
-    queued_plan_.reset();
+    queued_preparation_.reset();
+    loading_page_ = false;
+    page_preview_failed_ = false;
     error_.clear();
     problem_card_id_.clear();
+    layout_rejected_ = false;
     exported_pages_ = 0;
     exported_pdf_.clear();
     emit statusChanged();
     emit documentChanged();
+    emit pageNavigationChanged();
 }
 bool CardPrintController::fail(const char* message, const QString& detail) {
     qWarning().noquote() << "card print:" << detail;
@@ -199,28 +248,20 @@ bool CardPrintController::preflightDraft(
     clear();
     project_id_ = backend_.projectId();
     project_path_ = backend_.bundlePath();
-    const auto artifact = draft.value("artifact_id").toString();
-    const auto digest = draft.value("draft_digest").toString();
-    try {
-        if (project_id_.isEmpty() || artifact.isEmpty() || digest.isEmpty())
-            throw std::runtime_error("saved draft required");
-        QTemporaryFile input;
-        writePrintRequest(
-            input,
-            {{"action", "print_preflight"},
-             {"artifact_id", artifact},
-             {"draft_digest", digest},
-             {"options", QJsonObject::fromVariantMap(options)},
-             {"imposition", QJsonObject::fromVariantMap(imposition)}}
-        );
-        const auto check =
-            cli_.run({"card-kit", project_path_, input.fileName()})["print_preflight"].toObject();
-        if (check["artifact_id"] != artifact || check["draft_digest"] != digest)
-            throw std::runtime_error("print draft mismatch");
-        return true;
-    } catch (const std::exception& e) {
-        return reportPreparationError(QString::fromUtf8(e.what()));
-    }
+    queued_preparation_ = PreparationRequest{
+        .project_path = project_path_,
+        .json = {{"action", "print_preflight"},
+                 {"artifact_id", draft.value("artifact_id").toString()},
+                 {"draft_digest", draft.value("draft_digest").toString()},
+                 {"options", QJsonObject::fromVariantMap(options)},
+                 {"imposition", QJsonObject::fromVariantMap(imposition)}},
+        .previous_side = {},
+        .draft_preflight = true
+    };
+    preparing_ = true;
+    startPreparation();
+    emit documentChanged();
+    return true;
 }
 bool CardPrintController::prepare(
     const QVariantMap& source,
@@ -234,7 +275,7 @@ bool CardPrintController::prepare(
     invalidatePreparation();
     project_id_ = backend_.projectId();
     project_path_ = request.project_path;
-    return installPreparedSheet(prepareSheet(cli_, request));
+    return installPreparedSheet(prepareRequest(cli_, request));
 }
 bool CardPrintController::prepareAsync(
     const QVariantMap& source,
@@ -248,11 +289,11 @@ bool CardPrintController::prepareAsync(
     invalidatePreparation();
     project_id_ = backend_.projectId();
     project_path_ = request.project_path;
-    queued_plan_ = std::move(request);
+    queued_preparation_ = std::move(request);
     startPreparation();
     return true;
 }
-CardPrintController::PlanRequest CardPrintController::planRequest(
+CardPrintController::PreparationRequest CardPrintController::planRequest(
     const QVariantMap& source,
     const QVariantMap& options,
     const QVariantMap& imposition,
@@ -262,6 +303,7 @@ CardPrintController::PlanRequest CardPrintController::planRequest(
     const bool sameSource =
         keepPreviewPage && document_ && document_->summary["source"] == sourcePin
         && project_id_ == backend_.projectId() && project_path_ == backend_.bundlePath();
+    const auto* previousPage = sameSource ? &document_->pages.at(requested_page_index_) : nullptr;
     QJsonObject request{
         {"action", "print_plan"},
         {"source", sourcePin},
@@ -272,19 +314,31 @@ CardPrintController::PlanRequest CardPrintController::planRequest(
     return {
         backend_.bundlePath(),
         std::move(request),
-        sameSource ? sheetIndex() : -1,
-        sameSource ? pageSide() : QString{}
+        previousPage ? previousPage->sheet_index : -1,
+        previousPage ? previousPage->side : QString{}
     };
 }
 CardPrintController::PreparedSheet
-CardPrintController::prepareSheet(const DeckCliClient& cli, const PlanRequest& request) {
+CardPrintController::prepareRequest(const DeckCliClient& cli, const PreparationRequest& request) {
     PreparedSheet result;
     try {
+        QTemporaryFile input;
+        if (request.draft_preflight) {
+            const auto artifact = request.json["artifact_id"].toString();
+            const auto digest = request.json["draft_digest"].toString();
+            if (request.project_path.isEmpty() || artifact.isEmpty() || digest.isEmpty())
+                throw std::runtime_error("saved draft required");
+            writePrintRequest(input, request.json);
+            const auto check = cli.run({"card-kit", request.project_path, input.fileName()})
+                                   ["print_preflight"].toObject();
+            if (check["artifact_id"].toString() != artifact || check["draft_digest"].toString() != digest)
+                throw std::runtime_error("print draft mismatch");
+            return result;
+        }
         const auto sourcePin = request.json["source"].toObject();
         if (request.project_path.isEmpty() || sourcePin["artifact_id"].toString().isEmpty()
             || sourcePin["revision_id"].toString().isEmpty())
             throw std::runtime_error("accepted kit required");
-        QTemporaryFile input;
         writePrintRequest(input, request.json);
         {
             const auto plan = cli.printPlan(request.project_path, input.fileName());
@@ -312,24 +366,33 @@ CardPrintController::prepareSheet(const DeckCliClient& cli, const PlanRequest& r
     return result;
 }
 void CardPrintController::startPreparation() {
-    if (active_plan_version_ >= 0 || !queued_plan_)
+    if (active_preparation_version_ >= 0 || !queued_preparation_)
         return;
-    active_plan_version_ = version_;
-    plan_watcher_.setFuture(QtConcurrent::run(prepareSheet, cli_, std::move(*queued_plan_)));
-    queued_plan_.reset();
+    active_preparation_version_ = version_;
+    active_draft_preflight_ = queued_preparation_->draft_preflight;
+    auto request = std::move(*queued_preparation_);
+    queued_preparation_.reset();
+    plan_watcher_.setFuture(QtConcurrent::run(prepareRequest, cli_, std::move(request)));
 }
 bool CardPrintController::installPreparedSheet(const PreparedSheet& result) {
     preparing_ = false;
     document_ = result.document;
     preview_cache_.clear();
+    requested_page_index_ = result.page;
     setPreview(result.page, result.preview);
+    emit pageNavigationChanged();
     emit documentChanged();
     if (!result.error.isEmpty())
         return reportPreparationError(result.error);
     return bool(document_);
 }
-bool CardPrintController::reportPreparationError(const QString& detail) {
-    const auto problem = QRegularExpression("card_print.text_overflow: card ([^ ]+)").match(detail);
+bool CardPrintController::reportPreparationError(const QString& detail, bool draftPreflight) {
+    layout_rejected_ = detail.startsWith("deck.print.") || detail.startsWith("card_print.")
+                       || detail.startsWith("card_render.cover_limit:");
+    static const QRegularExpression cardError(
+        R"((?:card_print\.text_overflow|card_render\.cover_limit): card ([A-Za-z0-9_-]{1,64}) )"
+    );
+    const auto problem = cardError.match(detail);
     if (problem.hasMatch())
         problem_card_id_ = problem.captured(1);
     if (detail.contains("deck.print.grid") || detail.contains("deck.print.card"))
@@ -429,6 +492,11 @@ bool CardPrintController::reportPreparationError(const QString& detail) {
             ),
             detail
         );
+    if (draftPreflight)
+        return fail(
+            QT_TR_NOOP("Could not check this draft for printing. Return to the card set and check the saved draft."),
+            detail
+        );
     return fail(
         QT_TR_NOOP(
             "Could not prepare this print layout. Reopen the accepted card version and check "
@@ -440,25 +508,36 @@ bool CardPrintController::reportPreparationError(const QString& detail) {
 bool CardPrintController::showPage(int index) {
     if (!ready() || index < 0 || index >= document_->pages.size())
         return false;
-    if (index == page_index_ && !preview_.isEmpty())
+    if (index == requested_page_index_ && (loading_page_ || (index == page_index_ && !page_preview_failed_)))
         return true;
-    try {
+    requested_page_index_ = index;
+    page_preview_failed_ = false;
+    loading_page_ = false;
+    if (index != page_index_) {
         if (const auto* cached = preview_cache_.object(index)) {
             preview_ = *cached;
             page_index_ = index;
             emit previewChanged();
         } else {
-            setPreview(index, renderPrintPage(*document_, index));
+            loading_page_ = true;
+            startPageRendering();
         }
-        return true;
-    } catch (const std::exception& e) {
-        preview_.clear();
-        emit previewChanged();
-        return fail(
-            QT_TR_NOOP("Could not show this print page. Reopen the print layout and try again."),
-            QString::fromUtf8(e.what())
-        );
     }
+    emit pageNavigationChanged();
+    return true;
+}
+void CardPrintController::startPageRendering() {
+    // The latest requested index is the only waiting slot. It never owns a second render result.
+    if (active_page_request_ || !loading_page_)
+        return;
+    active_page_request_ = PageRequest{document_, version_, requested_page_index_};
+    page_watcher_.setFuture(QtConcurrent::run(&page_pool_, [request = *active_page_request_] {
+        try {
+            return RenderedPage{renderPrintPage(*request.document, request.index), {}};
+        } catch (const std::exception& error) {
+            return RenderedPage{{}, QString::fromUtf8(error.what())};
+        }
+    }));
 }
 void CardPrintController::setPreview(int index, const QString& source) {
     preview_ = source;

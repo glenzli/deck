@@ -15,6 +15,7 @@ class CardPreviewController final : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Created by the Deck host")
+    Q_PROPERTY(QString kitId READ kitId NOTIFY draftChanged)
     Q_PROPERTY(QString draftDigest READ draftDigest NOTIFY draftChanged)
     Q_PROPERTY(QVariantMap thumbnails READ thumbnails NOTIFY thumbnailsChanged)
     Q_PROPERTY(QVariantMap face READ face NOTIFY faceChanged)
@@ -25,6 +26,7 @@ class CardPreviewController final : public QObject {
     CardPreviewController(DesktopBackend&, const DeckCliClient&, QObject* parent = nullptr);
     ~CardPreviewController() override;
 
+    QString kitId() const { return kit_id_; }
     QString draftDigest() const { return draft_digest_; }
     QVariantMap thumbnails() const { return thumbnails_; }
     QVariantMap face() const { return face_.model; }
@@ -32,6 +34,7 @@ class CardPreviewController final : public QObject {
     QString unavailableCardId() const;
     Q_INVOKABLE void configure(const QString& kitId, const QString& digest, const QVariantMap& composition);
     Q_INVOKABLE void showCard(const QString& cardId, const QStringList& nearbyIds);
+    Q_INVOKABLE bool retryCard(const QString& cardId, const QString& digest);
     Q_INVOKABLE void showRows(const QStringList& cardIds);
 
   signals:

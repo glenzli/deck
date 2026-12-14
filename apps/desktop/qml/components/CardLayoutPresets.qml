@@ -9,6 +9,10 @@ ColumnLayout {
     property var configuration: ({})
     property var savedPresets: []
     property CardLayoutPresetStore presetStore: null
+    property bool disclosed: true
+    property bool showingPersonal: false
+    property bool moreBuiltIn: false
+    property int personalPage: 0
     property string deleteId: ""
     property string deleteName: ""
     property string deleteError: ""
@@ -28,15 +32,19 @@ ColumnLayout {
         {key: "photo-caption", name: qsTr("Photo & caption"), mode: "image_text", position: "background", share: 65, align: "left", scale: 100, padding: 4, border: false, fit: "cover"},
         {key: "game", position: "top", share: 56, name: qsTr("Game card"), mode: "classic", align: "left", scale: 100, padding: 4, border: true, fit: "contain"}
     ]
-    readonly property var allPresets: presets.concat(savedPresets.map(item => {
+    readonly property int pageSize: 6
+    readonly property int personalPages: Math.max(1, Math.ceil(savedPresets.length / pageSize))
+    readonly property bool showingPresets: visible && disclosed
+    spacing: 7
+    onPersonalPagesChanged: personalPage = Math.min(personalPage, personalPages - 1)
+    function personalTile(item) {
         const value = item.configuration
         return {key: "user-" + item.id, id: item.id, name: item.name, configuration: value, mode: value.mode,
             align: value.text_align, vertical: value.text_vertical_align, scale: value.text_scale_percent,
             padding: value.padding_percent, border: value.border, fit: value.image_fit,
             position: value.image_position, share: value.image_share_percent,
             background: value.background_color, textColor: value.text_color, blocks: value.blocks || []}
-    }))
-    spacing: 7
+    }
     function settings(preset) {
         if (preset.configuration) return JSON.parse(JSON.stringify(preset.configuration))
         return {mode: preset.mode, image_fit: preset.fit, text_align: preset.align,
@@ -80,12 +88,96 @@ ColumnLayout {
         const target = settings(preset)
         return Object.keys(target).every(key => root.configuration && JSON.stringify(root.configuration[key]) === JSON.stringify(target[key]))
     }
-    Label { text: qsTr("Layout presets"); color: Theme.text; font.weight: Font.DemiBold }
-    GridLayout {
+    ShapeDisclosure {
+        objectName: "cardLayoutPresetsDisclosure"
         Layout.fillWidth: true
-        columns: 3; rowSpacing: 5; columnSpacing: 5
+        text: qsTr("Layout presets")
+        disclosed: root.disclosed
+        onClicked: root.disclosed = !root.disclosed
+    }
+    RowLayout {
+        visible: root.showingPresets
+        Layout.fillWidth: true
+        uniformCellSizes: true
+        spacing: Theme.spaceXs
+        ShapeButton {
+            objectName: "cardLayoutBuiltInPresets"
+            text: qsTr("Built-in presets")
+            compact: true; expanded: true; quiet: true; selected: !root.showingPersonal
+            Accessible.checkable: true; Accessible.checked: selected
+            onClicked: root.showingPersonal = false
+        }
+        ShapeButton {
+            objectName: "cardLayoutPersonalPresets"
+            text: qsTr("Personal presets")
+            compact: true; expanded: true; quiet: true; selected: root.showingPersonal
+            Accessible.checkable: true; Accessible.checked: selected
+            onClicked: root.showingPersonal = true
+        }
+    }
+    PresetGrid {
+        entries: {
+            if (!root.showingPresets) return []
+            if (!root.showingPersonal) return root.presets.slice(0, root.pageSize)
+            const start = root.personalPage * root.pageSize
+            return root.savedPresets.slice(start, start + root.pageSize).map(root.personalTile)
+        }
+    }
+    ShapeDisclosure {
+        objectName: "cardLayoutMoreBuiltInPresets"
+        visible: root.showingPresets && !root.showingPersonal
+        Layout.fillWidth: true
+        text: qsTr("More built-in presets")
+        disclosed: root.moreBuiltIn
+        onClicked: root.moreBuiltIn = !root.moreBuiltIn
+    }
+    PresetGrid { entries: root.showingPresets && !root.showingPersonal && root.moreBuiltIn ? root.presets.slice(root.pageSize) : [] }
+    Label {
+        visible: root.showingPresets && root.showingPersonal && root.savedPresets.length === 0
+        Layout.fillWidth: true
+        text: qsTr("No personal presets")
+        color: Theme.muted; wrapMode: Text.WordWrap
+    }
+    RowLayout {
+        visible: root.showingPresets && root.showingPersonal && root.personalPages > 1
+        Layout.alignment: Qt.AlignHCenter
+        spacing: Theme.spaceSm
+        ShapeIconButton {
+            id: previousPage
+            objectName: "cardLayoutPreviousPresetPage"
+            enabled: root.personalPage > 0
+            buttonSize: Theme.compactControlHeight; iconSize: 15; iconRotation: 90
+            source: "../../icons/chevron-down.svg"
+            toolTipText: qsTr("Previous preset page")
+            onClicked: {
+                const moveFocus = visualFocus && root.personalPage === 1
+                --root.personalPage
+                if (moveFocus) nextPage.forceActiveFocus(Qt.TabFocusReason)
+            }
+        }
+        Label { text: qsTr("Page %1 of %2").arg(root.personalPage + 1).arg(root.personalPages); color: Theme.muted }
+        ShapeIconButton {
+            id: nextPage
+            objectName: "cardLayoutNextPresetPage"
+            enabled: root.personalPage + 1 < root.personalPages
+            buttonSize: Theme.compactControlHeight; iconSize: 15; iconRotation: -90
+            source: "../../icons/chevron-down.svg"
+            toolTipText: qsTr("Next preset page")
+            onClicked: {
+                const moveFocus = visualFocus && root.personalPage + 2 === root.personalPages
+                ++root.personalPage
+                if (moveFocus) previousPage.forceActiveFocus(Qt.TabFocusReason)
+            }
+        }
+    }
+    component PresetGrid: GridLayout {
+        id: grid
+        required property var entries
+        visible: entries.length > 0
+        Layout.fillWidth: true
+        columns: 3; uniformCellWidths: true; rowSpacing: 5; columnSpacing: 5
         Repeater {
-            model: root.allPresets
+            model: grid.entries
             delegate: Button {
                 id: tile
                 required property var modelData
@@ -93,14 +185,18 @@ ColumnLayout {
                 Layout.fillWidth: true; Layout.preferredWidth: 70
                 implicitHeight: 84
                 padding: 5
+                focusPolicy: Qt.StrongFocus
+                hoverEnabled: true
+                readonly property bool selected: root.matches(modelData)
                 Accessible.name: modelData.name
                 onClicked: root.selectPreset(modelData)
-                ToolTip.visible: hovered
+                ToolTip.visible: (hovered || visualFocus) && !down
+                ToolTip.delay: 450
                 ToolTip.text: modelData.name
                 background: Rectangle {
                     radius: 7
-                    color: root.matches(tile.modelData) ? Theme.accentSoft : tile.hovered ? Theme.buttonHoverSurface : Theme.controlQuiet
-                    border.color: root.matches(tile.modelData) ? Theme.accentBorder : "transparent"
+                    color: tile.selected ? Theme.accentSoft : tile.hovered ? Theme.buttonHoverSurface : Theme.controlQuiet
+                    border.color: tile.visualFocus ? Theme.focusRing : tile.selected ? Theme.accentBorder : "transparent"
                 }
                 contentItem: Column {
                     spacing: 4

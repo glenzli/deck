@@ -4,7 +4,8 @@ use crate::{Result, fail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use shape_core::{
-    CardPrintFlipEdge, CardPrintRequestOptions, CardPrintSides, CardPrintSidesOptions, ShapeProject,
+    CardPrintFlipEdge, CardPrintPlan, CardPrintRequestOptions, CardPrintSides,
+    CardPrintSidesOptions, ShapeProject,
 };
 use shape_domain::{ArtifactId, CardKitRequest, WorkingInput};
 use std::collections::BTreeMap;
@@ -65,7 +66,11 @@ pub fn action(project: &ShapeProject, text: &str) -> Result<Value> {
             source,
             options,
             imposition,
-        } => Ok(json!({"print_plan": plan(project, source, options, imposition)?})),
+        } => {
+            let mut result = json!({});
+            result["print_plan"] = plan(project, source, options, imposition)?;
+            Ok(result)
+        }
         Request::PrintPreflight {
             artifact_id,
             draft_digest,
@@ -204,9 +209,7 @@ fn plan(
     imposition: Option<Imposition>,
 ) -> Result<Value> {
     let Some(imposition) = imposition else {
-        return Ok(serde_json::to_value(
-            project.plan_card_print_request(source, &options)?,
-        )?);
+        return plan_value(project.plan_card_print_request(source, &options)?);
     };
     let composition = project.read_card_kit(source)?;
     let job = imposed_job(&composition, options, &imposition)?;
@@ -217,9 +220,27 @@ fn plan(
         job.dimensions,
         &job.sides,
     )?;
-    let mut plan = serde_json::to_value(plan)?;
+    let mut plan = plan_value(plan)?;
     plan["imposition"] = json!(imposition);
     Ok(plan)
+}
+
+fn plan_value(mut plan: CardPrintPlan) -> Result<Value> {
+    // Serde owns the plan's wire shape. Move the large SVG strings into its projection.
+    let faces: Vec<_> = plan
+        .cards
+        .iter_mut()
+        .map(|card| std::mem::take(&mut card.svg))
+        .collect();
+    let mut value = serde_json::to_value(plan)?;
+    let cards = value["cards"]
+        .as_array_mut()
+        .filter(|cards| cards.len() == faces.len())
+        .ok_or_else(|| fail("operation_failed", "invalid card resources in print plan"))?;
+    for (card, svg) in cards.iter_mut().zip(faces) {
+        card["svg"] = Value::String(svg);
+    }
+    Ok(value)
 }
 
 #[cfg(test)]

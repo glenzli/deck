@@ -50,6 +50,23 @@ shape::desktop::ProjectSnapshotWire inspectedCatalog(const QJsonObject& inspecti
     return catalog;
 }
 } // namespace
+
+struct DeckDocumentController::ProjectInspection {
+    QUrl requestedPath;
+    QUrl canonicalPath;
+    QJsonObject report;
+    QString error;
+};
+
+struct DeckDocumentController::ProjectOpen : QFutureWatcher<ProjectInspection> {
+    using QFutureWatcher<ProjectInspection>::QFutureWatcher;
+    QString originPath;
+    QString originId;
+    QString expectedProjectId;
+    bool originChanged = false;
+    bool cancelled = false;
+};
+
 DeckDocumentController::DeckDocumentController(
     DesktopBackend& backend,
     const DeckCliClient& cli,
@@ -57,6 +74,12 @@ DeckDocumentController::DeckDocumentController(
     QObject* parent
 )
     : QObject(parent), backend_(backend), cli_(cli), settings_(settingsPath, QSettings::IniFormat) {
+    connect(&backend_, &DesktopBackend::projectChanged, this, [this] {
+        if (project_open_
+            && (project_open_->originPath != backend_.bundlePath()
+                || project_open_->originId != backend_.projectId()))
+            project_open_->originChanged = true;
+    });
 }
 bool DeckDocumentController::fail(const QString& message, const std::exception& error) {
     qWarning().noquote() << "Deck document:" << error.what();
@@ -66,6 +89,16 @@ bool DeckDocumentController::fail(const QString& message, const std::exception& 
 }
 QStringList DeckDocumentController::recentProjects() const {
     return settings_.value("deck/recent_projects").toStringList();
+}
+void DeckDocumentController::removeRecentProject(const QString& path) {
+    auto projects = recentProjects();
+    if (!projects.removeAll(path))
+        return;
+    settings_.setValue("deck/recent_projects", projects);
+    settings_.sync();
+    if (failed_project_path_ == path)
+        clearError();
+    emit recentProjectsChanged();
 }
 QUrl DeckDocumentController::defaultProjectFolder() const {
     const auto home = QDir::home();
@@ -103,8 +136,9 @@ QString DeckDocumentController::newProjectPath(const QUrl& parent, const QString
     return path;
 }
 bool DeckDocumentController::createProject(const QUrl& parent, const QString& name) {
-    if (importing_template_)
+    if (importing_template_ || openingProject())
         return false;
+    clearError();
     const auto path = newProjectPath(parent, name);
     if (path.isEmpty())
         return false;
@@ -136,7 +170,7 @@ bool DeckDocumentController::importTemplate(
     const QUrl& parent,
     const QString& name
 ) {
-    if (importing_template_)
+    if (importing_template_ || openingProject())
         return false;
     clearError();
     if (!source.isLocalFile())
@@ -239,14 +273,41 @@ bool DeckDocumentController::templateDraftCommand(
         return fail(QString::fromUtf8(failure), error);
     }
 }
-bool DeckDocumentController::openProject(const QUrl& path) {
-    if (importing_template_)
-        return false;
+DeckDocumentController::ProjectInspection
+DeckDocumentController::inspectProject(const DeckCliClient& cli, const QUrl& path) {
+    ProjectInspection inspection;
+    inspection.requestedPath = path;
     try {
         if (!path.isLocalFile())
             throw std::runtime_error("local project required");
-        const auto inspected = cli_.run({"status", path.toLocalFile()});
-        const auto guard = inspected["open_guard"].toObject();
+        const auto canonical = QFileInfo(path.toLocalFile()).canonicalFilePath();
+        if (canonical.isEmpty())
+            throw std::runtime_error("project folder unavailable");
+        inspection.canonicalPath = QUrl::fromLocalFile(canonical);
+        inspection.report = cli.run({"status", canonical});
+    } catch (const std::exception& error) {
+        inspection.error = QString::fromUtf8(error.what());
+    }
+    return inspection;
+}
+bool DeckDocumentController::openInspectedProject(
+    const ProjectInspection& inspection,
+    const QString& expectedProjectId
+) {
+    failed_project_path_ = inspection.requestedPath.toLocalFile();
+    try {
+        if (!inspection.error.isEmpty())
+            throw std::runtime_error(inspection.error.toStdString());
+        if (!expectedProjectId.isEmpty()
+            && inspection.report["project"].toObject()["id"].toString() != expectedProjectId) {
+            error_ = QString::fromUtf8(QT_TR_NOOP(
+                "The Shape task belongs to a different project. Find the original project to open "
+                "its card."
+            ));
+            emit statusChanged();
+            return false;
+        }
+        const auto guard = inspection.report["open_guard"].toObject();
         if (!guard["allowed"].toBool()) {
             error_ = QString::fromUtf8(QT_TR_NOOP(
                 "This project contains other Shape workflows. Open it in Shape and choose "
@@ -255,9 +316,10 @@ bool DeckDocumentController::openProject(const QUrl& path) {
             emit statusChanged();
             return false;
         }
-        if (!backend_.openProject(path, inspectedCatalog(inspected)))
+        if (!backend_.openProject(inspection.canonicalPath, inspectedCatalog(inspection.report)))
             throw std::runtime_error("project session failed");
         error_.clear();
+        failed_project_path_.clear();
         remember();
         emit statusChanged();
         return true;
@@ -269,6 +331,77 @@ bool DeckDocumentController::openProject(const QUrl& path) {
             error
         );
     }
+}
+bool DeckDocumentController::openProject(const QUrl& path) {
+    if (importing_template_ || openingProject())
+        return false;
+    clearError();
+    return openInspectedProject(inspectProject(cli_, path), {});
+}
+bool DeckDocumentController::openingProject() const {
+    return project_open_ && !project_open_->cancelled;
+}
+bool DeckDocumentController::checkOpenProject(const QUrl& path, const QString& expectedProjectId) {
+    if (importing_template_ || openingProject())
+        return false;
+    if (project_open_) {
+        error_ = QString::fromUtf8(
+            QT_TR_NOOP("The previous project check is finishing. Try again in a moment.")
+        );
+        emit statusChanged();
+        return false;
+    }
+    auto* pending = new ProjectOpen(this);
+    pending->originPath = backend_.bundlePath();
+    pending->originId = backend_.projectId();
+    pending->expectedProjectId = expectedProjectId;
+    project_open_ = pending;
+    error_.clear();
+    failed_project_path_.clear();
+    template_error_detail_.clear();
+    connect(pending, &QFutureWatcherBase::finished, this, [this, pending] {
+        if (project_open_ != pending)
+            return;
+        if (pending->cancelled)
+            releaseProjectOpen();
+        else
+            emit projectInspectionReady();
+    });
+    pending->setFuture(QtConcurrent::run([cli = cli_, path] { return inspectProject(cli, path); }));
+    emit statusChanged();
+    return true;
+}
+bool DeckDocumentController::finishOpenProject() {
+    auto* pending = project_open_;
+    if (!openingProject() || !pending->isFinished())
+        return false;
+    bool opened = false;
+    if (pending->originChanged) {
+        error_ = QString::fromUtf8(
+            QT_TR_NOOP("The current project changed. Open the project again to continue.")
+        );
+    } else {
+        opened = openInspectedProject(pending->result(), pending->expectedProjectId);
+    }
+    if (project_open_ == pending)
+        releaseProjectOpen();
+    return opened;
+}
+void DeckDocumentController::cancelOpenProject() {
+    if (!openingProject())
+        return;
+    if (project_open_->isFinished()) {
+        releaseProjectOpen();
+        return;
+    }
+    // The bounded read can finish in the background. Keep its slot until it returns.
+    project_open_->cancelled = true;
+    emit statusChanged();
+}
+void DeckDocumentController::releaseProjectOpen() {
+    project_open_->deleteLater();
+    project_open_ = nullptr;
+    emit statusChanged();
 }
 QString DeckDocumentController::shapeExecutable() const {
     const auto configured = settings_.value("deck/shape_executable").toString();
@@ -283,6 +416,7 @@ QString DeckDocumentController::shapeExecutable() const {
     return resolved.isEmpty() ? executable : resolved;
 }
 bool DeckDocumentController::setShapeExecutable(const QUrl& url) {
+    clearError();
     auto path = url.toLocalFile();
 #ifdef Q_OS_MACOS
     if (path.endsWith(".app", Qt::CaseInsensitive))
@@ -301,6 +435,7 @@ bool DeckDocumentController::setShapeExecutable(const QUrl& url) {
     return true;
 }
 bool DeckDocumentController::openShape() {
+    clearError();
     const auto path = shapeExecutable();
     if (path.isEmpty() || !QProcess::startDetached(path, {})) {
         error_ = QString::fromUtf8(QT_TR_NOOP("Choose Shape in Settings before opening it."));

@@ -29,6 +29,7 @@ ShapeDialog {
     readonly property int addedCount: entries.filter(item => item.state === "added").length
     readonly property int failedCount: entries.filter(item => item.state === "failed").length
     readonly property int waitingCount: entries.length - addedCount - failedCount
+    readonly property int remainingCount: entries.filter(item => item.state !== "added" && item.retryable).length
 
     parent: Overlay.overlay; anchors.centerIn: parent
     width: parent ? Math.min(790, parent.width - 60) : 790
@@ -54,7 +55,10 @@ ShapeDialog {
                 state: "waiting", message: "", source: null, width: 0, height: 0, retryable: true})
         }
         entries = next; error = ""; stopped = false; useImageShape = canUseImageShape
-        if (entries.length > capacity) error = qsTr("There is room for %1 more cards. Choose fewer images or start a new set.").arg(capacity)
+        if (entries.length > capacity) {
+            error = capacity === 1 ? qsTr("There is room for 1 more card. Choose one image or start a new set.")
+                : qsTr("There is room for %1 more cards. Choose fewer images or start a new set.").arg(capacity)
+        }
         if (!entries.length) return false
         open(); return !error.length
     }
@@ -164,7 +168,9 @@ ShapeDialog {
             Item { Layout.fillWidth: true }
             ShapeButton {
                 objectName: "cardImagesApply"
-                text: root.failedCount ? qsTr("Retry remaining images") : root.stopped ? qsTr("Continue adding") : qsTr("Add %1 cards").arg(root.entries.length)
+                text: root.failedCount ? (root.remainingCount === 1 ? qsTr("Retry image") : qsTr("Retry remaining images"))
+                    : root.stopped ? qsTr("Continue adding")
+                    : root.entries.length === 1 ? qsTr("Add 1 card") : qsTr("Add %1 cards").arg(root.entries.length)
                 primary: true; enabled: !root.running && !root.error.length && root.targetCurrent && root.entries.some(item => item.state !== "added" && item.retryable)
                 onClicked: root.beginAdding()
             }
