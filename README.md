@@ -13,17 +13,25 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 ### 界面预览
 
-**给提灯狐写一条观察笔记。** [口袋博物馆](docs/examples/pocket-museum/README.md)的六张卡共用一个外框。
-选中左边的卡片，在右边改名字、编号、备注或配色，中间就能看到这张卡的变化。
+**在卡面旁边用 Codex。** 右栏的 **Codex** 与「内容」「版式」并列。可以贴一段笔记
+起草卡片，也可以选定当前卡、已选卡或整套，接着修改文案、配色或版式。
 
-![Deck 中文工作台，左侧六张图鉴卡，中间是提灯狐，右侧可编辑双语名称和备注](docs/screenshots/pocket-museum-editor-zh.png)
+打开[口袋博物馆](docs/examples/pocket-museum/README.md)，选中提灯狐，发消息请 Codex
+把插画重绘成深蓝暮色的树林，并保留金色提灯。Deck 用卡上现有的插图作参考，把候选卡面送回聊天。
 
-**把整座博物馆印在一张纸上。** 每张卡各印一份，选择 A4 和 2 × 3 拼版。
-导出 PDF 后按实际尺寸打印，沿浅灰虚线裁开。
+![Deck 工作台，中间保留提灯狐原来的卡面，右侧 Codex 聊天显示重绘的候选卡面及采用按钮](docs/screenshots/pocket-museum-codex-zh.png)
 
-![Deck 中文深色拼版预览，提灯狐等六张图鉴卡排在一张 A4 纸上](docs/screenshots/pocket-museum-print-zh.png)
+**放大核对，再采用。** 双击候选图或点放大镜，弹窗中可以看完整插画，并切换到实际尺寸。
+返回聊天后，点「采用插图」更新该卡的草稿。用工作台的撤销可以恢复原图。
 
-[复现这套卡片和 PDF](docs/examples/pocket-museum/README.md) · [另一套示例「形与引力」](docs/examples/abstract-cards/README.md)
+![Deck 的插图预览弹窗放大显示蓝色树林里的提灯狐，提供适应窗口、实际尺寸和返回聊天](docs/screenshots/pocket-museum-codex-preview-zh.png)
+
+**把六张卡排到一张 A4 上。** 将聊天范围切到「整套」，请 Codex 预检 A4、2 列 × 3 行、仅正面的排版。
+通过后点「采纳并预览」查看整页，再导出带裁切线的 PDF，按实际尺寸打印。
+
+![Deck 的 A4 拼版预览，重绘后的提灯狐和其余五张图鉴卡排成两列三行](docs/screenshots/pocket-museum-codex-print-zh.png)
+
+[打开原始卡组与离线复现](docs/examples/pocket-museum/README.md)
 
 ### 从制作到打印
 
@@ -96,7 +104,10 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 建议不会覆盖已有卡片或自动采用版本；目标项目或草稿变化后需要重新生成。
 基础制卡和打印不依赖 AI。
 
-在“**内容 → 用 Codex 生成…**”里，可编辑单卡的立绘描述并附参考图。生成后对照当前卡面与卡框里的候选图，确认后用于本卡草稿。Deck 通过本机 Codex App Server 连接已登录的账号，生成可能使用图片额度。[Codex 立绘流程](docs/AI.md#codex-artwork-in-deck)
+**Codex 对话**通过本机 App Server 使用已有的 Codex 登录。模型和推理强度可在输入框旁选择，
+目录支持时默认使用 GPT-6.2 Sol High。回车默认发送，Shift+回车换行，快捷键可在偏好设置里调整。
+聊天和生图可能使用相应额度。也可以从「内容 → 用 Codex 生成…」单独编辑一张卡的插图描述和参考图。
+[Codex 对话使用说明](docs/AI.md#edit-cards-in-codex-chat) · [单卡插图对话框](docs/AI.md#codex-artwork-in-deck)
 
 ### 可选应用协作
 
@@ -160,19 +171,29 @@ The project is under active development. The current macOS build targets macOS 2
 
 ### Inside Deck
 
-**Give the Stitchlight Moth a field note.** The six cards in
-[Pocket Museum](docs/examples/pocket-museum/README.md#english) share one frame.
-Pick a card on the left, edit its names, number, note or palette on the right, and watch the face update.
+**Work with Codex alongside the canvas.** The **Codex** tab sits beside **Content** and **Layout**
+in the right inspector. Paste notes to draft a card set, or choose the current card, a selection,
+or the whole set to edit text, palettes, or layout.
 
-![Deck editor with the Stitchlight Moth selected, six thumbnails and editable fields](docs/screenshots/pocket-museum-editor-en.png)
+Open [Pocket Museum](docs/examples/pocket-museum/README.md#english), select the Lantern Fox, and ask
+Codex to redraw it in a deep blue woodland at dusk while keeping its golden lantern. Deck uses the
+card's existing illustration as a reference and returns a candidate card face in chat.
 
-**Print the whole museum on one sheet.** Set one copy per card and choose the 2 × 3 grid on A4.
-Print the exported PDF at actual size and cut along the dashed guides.
+![Deck keeps the original Lantern Fox on the canvas while the Codex sidebar shows the redrawn candidate and the Use artwork button](docs/screenshots/pocket-museum-codex-en.png)
 
-![Deck in dark mode with six illustrated cards arranged on a single A4 sheet](docs/screenshots/pocket-museum-print-en.png)
+**Inspect the image before using it.** Double-click the candidate or choose the magnifying glass to
+view the whole illustration. The preview also has an actual-size mode. Back in chat, choose
+**Use artwork** to update the card's draft. Use Undo to restore the previous illustration.
 
-[Recreate the set and PDF](docs/examples/pocket-museum/README.md#english) ·
-[Try the abstract FORM set](docs/examples/abstract-cards/README.md)
+![Deck's enlarged artwork preview shows the Lantern Fox in a blue woodland with fit-to-window, actual-size, and Back to chat controls](docs/screenshots/pocket-museum-codex-preview-en.png)
+
+**Arrange all six cards on one A4 sheet.** Switch the chat scope to **All** and ask Codex to check
+an A4 sheet with two columns, three rows, and fronts only. Choose **Adopt and preview** after
+preflight to see the sheet. Export the PDF with cut guides and print at actual size.
+
+![Deck's A4 preview shows the redrawn Lantern Fox and the other five Pocket Museum cards in a two-column, three-row grid](docs/screenshots/pocket-museum-codex-print-en.png)
+
+[Open the original set and reproduce the PDF offline](docs/examples/pocket-museum/README.md#english)
 
 ### From a card to a printed sheet
 
@@ -256,10 +277,12 @@ text generation, no cloud fallback and a zero-cost ceiling. Review the results a
 add them to the current draft. Suggestions do not replace cards or accept a version; changes to
 the target project or draft require a new generation. Basic editing and printing work without AI.
 
-Choose **Content → Codex…** to generate a card illustration from an editable prompt and optional
-reference. Compare the candidate inside the frame before using it in the draft. Deck connects
-through the installed Codex App Server. Generation uses the existing Codex sign-in and may use
-image quota. [Codex artwork workflow](docs/AI.md#codex-artwork-in-deck)
+**Codex chat** connects through the installed App Server and uses your existing Codex sign-in.
+Choose the model and reasoning effort beside the message box. Deck defaults to GPT-6.2 Sol High
+when the catalog supports it. Return sends by default, Shift+Return adds a line break, and the
+shortcut can be changed in preferences. Chat and image generation may use their respective quotas.
+For a separate illustration prompt and reference picker, choose **Content → Codex…**.
+[Codex chat guide](docs/AI.md#edit-cards-in-codex-chat) · [Illustration dialog](docs/AI.md#codex-artwork-in-deck)
 
 ### Optional application connections
 
