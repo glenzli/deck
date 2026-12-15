@@ -51,7 +51,7 @@ int main(int argc, char* argv[]) {
     app.setWindowIcon(QIcon(QStringLiteral(":/branding/app-icon.png")));
     QCoreApplication::setOrganizationName("Glenzli");
     QCoreApplication::setApplicationName("Deck");
-    QCoreApplication::setApplicationVersion("0.1.0");
+    QCoreApplication::setApplicationVersion(QStringLiteral(DECK_APP_VERSION));
     QQuickStyle::setStyle("Basic");
     QCommandLineParser parser;
     parser.setApplicationDescription("Deck card authoring and physical print layout");

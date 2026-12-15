@@ -9,7 +9,7 @@
 Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观察卡、照片说明、游戏卡，
 也可以自由组合文字与图片。编辑卡面、设置张数，再将多张卡片排到同一张纸上，导出带裁切线的 PDF。
 
-项目仍在积极开发中，当前 macOS 构建以 macOS 26 为目标。
+项目仍在积极开发中。下载包适用于运行 macOS 26 或更高版本的 Apple Silicon Mac。[下载 Deck](https://github.com/glenzli/deck/releases/latest)
 
 ### 界面预览
 
@@ -167,7 +167,7 @@ Deck is a desktop workspace for making and printing cards: flashcards, observati
 photo captions, game cards, or your own mix of words and pictures. Edit the card face, choose
 how many copies you need, and arrange them on a printable sheet with crop marks.
 
-The project is under active development. The current macOS build targets macOS 26.
+Deck is under active development. The download supports Apple silicon Macs running macOS 26 or later. [Download Deck](https://github.com/glenzli/deck/releases/latest)
 
 ### Inside Deck
 

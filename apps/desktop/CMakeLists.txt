@@ -132,6 +132,7 @@ endif()
 qt_add_translations(deck-desktop TS_FILES translations/shape_zh_CN.ts RESOURCE_PREFIX "/translations"
     LUPDATE_OPTIONS -no-obsolete -locations none LRELEASE_OPTIONS -nounfinished)
 target_compile_features(deck-desktop PRIVATE cxx_std_20)
+target_compile_definitions(deck-desktop PRIVATE DECK_APP_VERSION="${PROJECT_VERSION}")
 target_include_directories(deck-desktop PRIVATE src tests "${deck_shape_adapter}" "${upstream}/src" "${bridge_include}")
 target_link_libraries(deck-desktop PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Concurrent Qt6::Multimedia Qt6::Svg deck-rust-bridge Threads::Threads ${CMAKE_DL_LIBS})
 add_dependencies(deck-desktop deck-rust-bridge-build deck-cli-build)
@@ -141,7 +142,9 @@ else()
     target_compile_options(deck-desktop PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 set_target_properties(deck-desktop PROPERTIES MACOSX_BUNDLE TRUE WIN32_EXECUTABLE TRUE
-    MACOSX_BUNDLE_BUNDLE_NAME "Deck" MACOSX_BUNDLE_GUI_IDENTIFIER "dev.glenzli.deck")
+    MACOSX_BUNDLE_BUNDLE_NAME "Deck" MACOSX_BUNDLE_GUI_IDENTIFIER "dev.glenzli.deck"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
 add_custom_target(deck-package-cli ALL COMMAND "${CMAKE_COMMAND}" -E copy_if_different
     "${cli_binary}" "$<TARGET_FILE_DIR:deck-desktop>/deck-cli${CMAKE_EXECUTABLE_SUFFIX}"
     DEPENDS deck-desktop deck-cli-build "${cli_binary}" VERBATIM)

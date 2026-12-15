@@ -46,6 +46,23 @@ scripts/run_debug.sh
 exact application and packaged CLI hashes against passed native evidence, copies an immutable
 release, then atomically advances `current-debug`. It does not rebuild a supplied validated app.
 
+## macOS release build
+
+Build and test the Apple silicon release on an arm64 Mac with Qt installed.
+
+```sh
+cmake --preset desktop-release
+cmake --build --preset desktop-release --parallel 2
+ctest --preset desktop-release
+```
+
+The bundle is `../.deck-local-build/desktop-release/apps/desktop/deck-desktop.app`.
+CMake supplies both the bundle version and the desktop executable's `--version` from the project
+version. Keep the packaged `deck-cli` beside `deck-desktop` in `Contents/MacOS`.
+For distribution, deploy the Qt frameworks and QML plugins into a staged copy of the bundle,
+including the offscreen platform plugin used by headless PDF export. Run `--smoke-native` from
+the app extracted from the final archive before uploading it.
+
 ## Application entry points
 
 - `--project <bundle> --kit <id>` opens a specific Deck card set after read-only content admission.
