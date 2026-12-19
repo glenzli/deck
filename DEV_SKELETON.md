@@ -52,7 +52,7 @@ own implementation facts. This initial repository is under active development.
   the existing CardKit renderer at the captured draft digest. Deck imports the chosen PNG
   through its normal material intake and uses CardKit's saved-draft check for the change
   to the card.
-- The workspace switches the right inspector between Content, Layout and Codex while
+- The workspace switches the right inspector between Content, Layout and Chat while
   keeping the canvas geometry independent of the conversation. The Codex chat panel owns
   the message view, composer, chat selection and attachment choices. The card
   under the pointer, the card on the canvas and the cards selected for editing can differ.
@@ -64,8 +64,17 @@ own implementation facts. This initial repository is under active development.
   and history path as one change. A restored draft can have the same digest as an earlier
   draft, so an outstanding turn also depends on the editing generation.
   Chat preflight must never enter the print dialog's automatic draft adoption path.
+- `CodexConversationStore` owns bounded, atomic local chat records beside Deck settings,
+  keyed by project identity, canonical bundle path and card set. CardChatActions attaches
+  the saved transcript, recovery context and actual execution receipts to that identity.
+  The inspector restores the last valid target selection against the current card IDs.
+  Temporary artwork candidates, attachment paths and ready-to-execute print actions belong
+  to the live workbench. On reopening the current draft establishes mutation authority.
 - `CodexChatController` owns App Server discovery, the model and effort choices, request
-  transport and cancellation. Chat and artwork share the installed CLI selection. A chat
+  transport, verified thread continuity and cancellation. Native threads stay isolated and
+  follow the matching logical conversation, predecessor and scope. A fresh verified
+  thread can use a bounded transcript supplied by Deck after reopening. Chat and artwork
+  share the installed CLI selection. A chat
   response carries data for Deck to validate. Only Deck can save a card, start artwork
   generation, adopt a version or export a file. Keep file selection and attachment decoding
   separate from model-proposed operations.
@@ -81,9 +90,16 @@ own implementation facts. This initial repository is under active development.
   valid layout in local settings. Draft preflight uses the same copy selection, geometry and
   artwork budget as accepted print jobs. The core planner fits a chosen grid and supplies shared dashed cut guides for
   tightly packed sheets, alongside compatible corner marks. It owns duplex slot reflection, empty
-  slot preservation, back calibration and front/back page order. Authored shared backs belong to
+  slot preservation, back calibration, back bleed and front/back page order. The preflight and
+  accepted print plan admit the same reflected ink geometry. Shared-cut backs meet at occupied
+  trim edges and extend into available waste. Back artwork uses a proportional render rectangle
+  clipped to the admitted ink rectangle. Authored shared backs belong to
   the CardKit domain and accepted material lifecycle; they are separate from sheet choices.
-  Qt validates the plan and paints its coordinates without a second layout calculation. Card
+  Qt validates the plan and paints its coordinates without a second layout calculation. For positive
+  bleed, the native consumer normalizes the shared back's full-canvas SVG clipping and image background
+  at the accepted raster's resolution. A bounded underpaint within adjacent admitted back ink prevents
+  antialiasing seams in vector PDF viewers. It draws back cut guides in previews and omits them from
+  PDFs when back bleed is enabled. Card
   rendering, readable text checks and the single preview/PDF painter stay reused.
   The print controller serializes draft preflight and sheet preparation on a worker with one
   pending replacement. The dialog admits only the current options and exact source. Closing it
@@ -102,10 +118,10 @@ own implementation facts. This initial repository is under active development.
 
 Flexible text, image and field-bound block cards; quantities; image/table intake; card-size settings;
 home-print sheets with shared cut guides; personal presets and batch layouts; shared image or
-solid card backs; single-sided or duplex PDF; independent open/save; selected-material integration;
+solid card backs with adjustable back bleed; single-sided or duplex PDF; independent open/save; selected-material integration;
 machine-readable actions and output verification.
 
-Bleed, mixed-size packing, per-card backs, a game engine, a general plugin SDK and a professional
+Front bleed, mixed-size packing, per-card backs, a game engine, a general plugin SDK and a professional
 desktop publishing engine are separate future decisions. Back offsets aid physical calibration;
 the PDF workflow does not operate printers or guarantee their mechanical alignment.
 

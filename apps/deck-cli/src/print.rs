@@ -35,9 +35,28 @@ pub struct Imposition {
     pub back_offset_x_mm: f64,
     #[serde(skip_serializing_if = "is_zero")]
     pub back_offset_y_mm: f64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_back_bleed"
+    )]
+    pub back_bleed_mm: Option<f64>,
 }
 fn is_zero(value: &f64) -> bool {
     *value == 0.0
+}
+
+fn deserialize_back_bleed<'de, D>(deserializer: D) -> std::result::Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    f64::deserialize(deserializer)
+        .map(Some)
+        .map_err(|_| {
+            serde::de::Error::custom(
+                "card_print.back_bleed: back bleed needs a finite 0 to 3 mm value with 0.001 mm precision",
+            )
+        })
 }
 
 #[derive(Deserialize)]
@@ -198,6 +217,9 @@ fn imposed_job(
             flip_edge: imposition.flip_edge,
             back_offset_x_mm: imposition.back_offset_x_mm,
             back_offset_y_mm: imposition.back_offset_y_mm,
+            back_bleed_mm: imposition
+                .back_bleed_mm
+                .unwrap_or(CardPrintSidesOptions::default().back_bleed_mm),
         },
     })
 }
@@ -208,7 +230,7 @@ fn plan(
     options: CardPrintRequestOptions,
     imposition: Option<Imposition>,
 ) -> Result<Value> {
-    let Some(imposition) = imposition else {
+    let Some(mut imposition) = imposition else {
         return plan_value(project.plan_card_print_request(source, &options)?);
     };
     let composition = project.read_card_kit(source)?;
@@ -221,6 +243,9 @@ fn plan(
         &job.sides,
     )?;
     let mut plan = plan_value(plan)?;
+    if !imposition.sides.is_fronts() || imposition.back_bleed_mm.is_some() {
+        imposition.back_bleed_mm = Some(job.sides.resolved_back_bleed_mm()?);
+    }
     plan["imposition"] = json!(imposition);
     Ok(plan)
 }

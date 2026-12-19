@@ -8,6 +8,7 @@
 #include "deck_cli_client.hpp"
 #include "deck_document_controller.hpp"
 #include "desktop_backend.hpp"
+#include <QColor>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -15,10 +16,12 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPainter>
 #include <QQmlEngine>
 #include <QQmlExpression>
 #include <QQuickWindow>
 #include <QTimer>
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 namespace {
@@ -64,6 +67,41 @@ void write(const QString& path, const QJsonObject& value) {
 QString literal(const QString& value) {
     const auto json = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
     return QString::fromUtf8(json.mid(1, json.size() - 2));
+}
+double previewScale(const card_print::Document& document) {
+    return 1200. / std::max(document.sheet_mm.width(), document.sheet_mm.height());
+}
+QImage backInk(const card_print::Document& document) {
+    auto artworkOnly = document;
+    artworkOnly.pages[1].crop_marks.clear();
+    return card_print::preview(artworkOnly, 1);
+}
+QColor sample(const QImage& image, const card_print::Document& document, QPointF millimetres) {
+    const auto point = millimetres * previewScale(document);
+    return image.pixelColor(int(std::floor(point.x())), int(std::floor(point.y())));
+}
+void verifySolidSeams(const card_print::Document& document, const QImage& image) {
+    const auto& placements = document.pages[1].placements;
+    const auto& upperRight = placements[0].rect_mm;
+    const auto& upperLeft = placements[1].rect_mm;
+    const auto& lowerRight = placements[2].rect_mm;
+    const auto scale = previewScale(document);
+    const int seamX = qRound((upperLeft.right() + upperRight.left()) / 2 * scale);
+    const int seamY = qRound((upperRight.bottom() + lowerRight.top()) / 2 * scale);
+    const int centerX = qRound(upperRight.center().x() * scale);
+    const int centerY = qRound(upperRight.center().y() * scale);
+    const QColor expected("#414141");
+    for (int offset = -2; offset <= 2; ++offset) {
+        const auto vertical = image.pixelColor(seamX + offset, centerY);
+        const auto horizontal = image.pixelColor(centerX, seamY + offset);
+        if (vertical != expected || horizontal != expected)
+            throw std::runtime_error(
+                QString("back seam at %1 mm: expected %2, vertical %3, horizontal %4")
+                    .arg(document.back_bleed_mm)
+                    .arg(expected.name(), vertical.name(), horizontal.name())
+                    .toStdString()
+            );
+    }
 }
 } // namespace
 QJsonObject card_layout_workflow_smoke::verify(
@@ -254,6 +292,7 @@ QJsonObject card_layout_workflow_smoke::verify(
     );
     evaluate(*workspace, "selectedCardId = 'a'; synchronize(); acceptAndPrint()");
     evaluate(*dialog, "sideMode = 1; flipEdge = 0; gridColumns = 2; gridRows = 2; refresh()");
+    auto* bleedControl = root.findChild<QObject*>("cardPrintBackBleed");
     require(
         waitForPrint(printing, cards) && printing.plan().value("total_copies").toInt() == 3
             && printing.plan().value("total_placements").toInt() == 6
@@ -261,19 +300,50 @@ QJsonObject card_layout_workflow_smoke::verify(
             && printing.plan().value("page_count").toInt() == 2,
         "duplex separates physical cards, placements, sheets and PDF pages"
     );
-    const auto requestPath = QDir(directory).filePath("duplex-request.json");
-    write(
-        requestPath,
-        {{"action", "print_plan"},
-         {"source", QJsonObject::fromVariantMap(source)},
-         {"options", QJsonObject::fromVariantMap(printing.plan().value("options").toMap())},
-         {"imposition", QJsonObject::fromVariantMap(printing.plan().value("imposition").toMap())}}
+    require(
+        bleedControl && bleedControl->property("visible").toBool()
+            && bleedControl->property("value").toInt() == 1000
+            && bleedControl->property("from").toInt() == 0
+            && bleedControl->property("to").toInt() == 3000
+            && printing.plan().value("imposition").toMap().value("back_bleed_mm").toDouble() == 1,
+        "duplex exposes a 1 mm rear bleed control directly, with a 0–3 mm range"
     );
-    const auto plan = documents.cli()
-                          .run({"card-kit", backend.bundlePath(), requestPath})["print_plan"]
-                          .toObject();
-    write(QDir(directory).filePath("duplex-plan.json"), plan);
+    const QJsonObject request{
+        {"action", "print_plan"},
+        {"source", QJsonObject::fromVariantMap(source)},
+        {"options", QJsonObject::fromVariantMap(printing.plan().value("options").toMap())},
+        {"imposition", QJsonObject::fromVariantMap(printing.plan().value("imposition").toMap())}
+    };
+    const auto planFrom = [&](const QJsonObject& input, const QString& name) {
+        const auto path = QDir(directory).filePath(name + "-request.json");
+        write(path, input);
+        const auto output =
+            documents.cli().run({"card-kit", backend.bundlePath(), path})["print_plan"].toObject();
+        write(QDir(directory).filePath(name + "-plan.json"), output);
+        return output;
+    };
+    const auto withBleed = [&](double amount) {
+        auto updated = request;
+        auto imposition = updated["imposition"].toObject();
+        imposition["back_bleed_mm"] = amount;
+        updated["imposition"] = imposition;
+        return updated;
+    };
+    const auto shortOffset = [](QJsonObject input, double amount) {
+        auto imposition = input["imposition"].toObject();
+        imposition["flip_edge"] = "short";
+        imposition["back_offset_x_mm"] = 0.2;
+        imposition["back_offset_y_mm"] = -0.3;
+        imposition["back_bleed_mm"] = amount;
+        input["imposition"] = imposition;
+        return input;
+    };
+    const auto plan = planFrom(request, "duplex");
     const auto document = card_print::prepare(plan);
+    const auto zeroPlan = planFrom(withBleed(0), "duplex-bleed-zero");
+    const auto zeroDocument = card_print::prepare(zeroPlan);
+    const auto minimumDocument =
+        card_print::prepare(planFrom(withBleed(0.001), "duplex-bleed-minimum"));
     auto rejects = [](const QJsonObject& input) {
         try {
             card_print::prepare(input);
@@ -296,6 +366,79 @@ QJsonObject card_layout_workflow_smoke::verify(
     wrongPages[1] = wrongBack;
     wrongFace["pages"] = wrongPages;
     require(rejects(wrongFace), "consumer cannot draw a front SVG as a shared card back");
+    const auto replaceSlot = [&](int pageIndex, int slotIndex, const QJsonObject& slot) {
+        auto replaced = plan;
+        auto pages = replaced["pages"].toArray();
+        auto page = pages[pageIndex].toObject();
+        auto slotValues = page["slots"].toArray();
+        slotValues[slotIndex] = slot;
+        page["slots"] = slotValues;
+        pages[pageIndex] = page;
+        replaced["pages"] = pages;
+        return replaced;
+    };
+    const auto backSlots = plan["pages"].toArray()[1].toObject()["slots"].toArray();
+    const auto backSlot = backSlots[0].toObject();
+    auto malformedSlot = backSlot;
+    malformedSlot.remove("back_render_rect_mm");
+    require(
+        rejects(replaceSlot(1, 0, malformedSlot)),
+        "positive back bleed requires render and ink rectangles"
+    );
+    malformedSlot = plan["pages"].toArray()[0].toObject()["slots"].toArray()[0].toObject();
+    malformedSlot["back_ink_rect_mm"] = backSlot["back_ink_rect_mm"];
+    malformedSlot["back_render_rect_mm"] = backSlot["back_render_rect_mm"];
+    require(
+        rejects(replaceSlot(0, 0, malformedSlot)),
+        "front placement cannot borrow back bleed geometry"
+    );
+    malformedSlot = backSlot;
+    auto malformedRect = backSlot["back_ink_rect_mm"].toObject();
+    malformedRect["x"] = -0.01;
+    malformedSlot["back_ink_rect_mm"] = malformedRect;
+    require(rejects(replaceSlot(1, 0, malformedSlot)), "back ink must stay on the paper");
+    malformedSlot["back_ink_rect_mm"] = backSlot["rect_mm"];
+    require(
+        rejects(replaceSlot(1, 0, malformedSlot)),
+        "back ink cannot omit the shared dashed trim"
+    );
+    malformedRect = backSlot["back_ink_rect_mm"].toObject();
+    malformedRect["width"] = malformedRect["width"].toDouble() - 0.5;
+    malformedSlot["back_ink_rect_mm"] = malformedRect;
+    require(rejects(replaceSlot(1, 0, malformedSlot)), "back ink includes the full exposed bleed");
+    malformedSlot = backSlots[1].toObject();
+    malformedRect = malformedSlot["back_ink_rect_mm"].toObject();
+    malformedRect["width"] = malformedRect["width"].toDouble() + 0.5;
+    malformedSlot["back_ink_rect_mm"] = malformedRect;
+    require(
+        rejects(replaceSlot(1, 1, malformedSlot)),
+        "back ink cannot intrude into another card's trim"
+    );
+    malformedSlot = backSlot;
+    malformedRect = backSlot["back_render_rect_mm"].toObject();
+    malformedRect["width"] = 1e100;
+    malformedSlot["back_render_rect_mm"] = malformedRect;
+    require(
+        rejects(replaceSlot(1, 0, malformedSlot)),
+        "back render must be a bounded proportional cover"
+    );
+    auto invalidBleed = plan;
+    auto invalidImposition = plan["imposition"].toObject();
+    invalidImposition["back_bleed_mm"] = 3.001;
+    invalidBleed["imposition"] = invalidImposition;
+    require(rejects(invalidBleed), "consumer rejects an out-of-range back bleed");
+    invalidImposition["back_bleed_mm"] = 0;
+    invalidBleed["imposition"] = invalidImposition;
+    require(rejects(invalidBleed), "zero bleed cannot silently paint positive back rectangles");
+    auto legacyDuplex = zeroPlan;
+    auto legacyImposition = legacyDuplex["imposition"].toObject();
+    legacyImposition.remove("back_bleed_mm");
+    legacyDuplex["imposition"] = legacyImposition;
+    require(
+        card_print::preview(*card_print::prepare(legacyDuplex), 1)
+            == card_print::preview(*zeroDocument, 1),
+        "legacy duplex plans keep the exact zero-bleed painter"
+    );
     auto legacy = plan;
     auto legacyPage = plan["pages"].toArray()[0].toObject();
     legacyPage.remove("side");
@@ -346,11 +489,78 @@ QJsonObject card_layout_workflow_smoke::verify(
             "long-edge backs preserve copy identity and mirror the physical slot, including holes"
         );
     }
+    const auto frontPreview = card_print::preview(*document, 0);
+    const auto backPreview = card_print::preview(*document, 1);
+    const auto inkPreview = backInk(*document);
+    const auto zeroPreview = card_print::preview(*zeroDocument, 1);
+    const auto minInkPreview = backInk(*minimumDocument);
     require(
-        card_print::preview(*document, 0).save(QDir(directory).filePath("front.png"))
-            && card_print::preview(*document, 1).save(QDir(directory).filePath("back.png")),
-        "real Qt painter renders both sides"
+        frontPreview.save(QDir(directory).filePath("front.png"))
+            && backPreview.save(QDir(directory).filePath("back.png"))
+            && inkPreview.save(QDir(directory).filePath("back-ink.png"))
+            && zeroPreview.save(QDir(directory).filePath("back-zero.png"))
+            && minInkPreview.save(QDir(directory).filePath("back-minimum-ink.png")),
+        "save real preview evidence at positive, zero and subpixel bleed widths"
     );
+    verifySolidSeams(*document, inkPreview);
+    verifySolidSeams(*minimumDocument, minInkPreview);
+    const auto& lowerRight = back.placements[2];
+    const QPointF vacant(back.placements[1].rect_mm.center().x(), lowerRight.rect_mm.center().y());
+    const QPointF exposedBleed(
+        lowerRight.back_ink_rect_mm.left() + 0.5,
+        lowerRight.rect_mm.center().y()
+    );
+    require(
+        sample(inkPreview, *document, vacant) == Qt::white
+            && sample(inkPreview, *document, exposedBleed) == QColor("#414141")
+            && sample(zeroPreview, *zeroDocument, exposedBleed) == Qt::white,
+        "a partial sheet retains its hole and prints the exposed rear bleed into its margin"
+    );
+    require(
+        backPreview != inkPreview && frontPreview == card_print::preview(*zeroDocument, 0),
+        "positive bleed preview retains reflected guides and preserves the front painter"
+    );
+    const auto onePdf = QDir(directory).filePath("duplex-bleed-1mm.pdf");
+    const auto zeroPdf = QDir(directory).filePath("duplex-bleed-zero.pdf");
+    card_print::exportPdf(*document, onePdf, backend.bundlePath());
+    card_print::exportPdf(*zeroDocument, zeroPdf, backend.bundlePath());
+    const auto shortPlan =
+        card_print::prepare(planFrom(shortOffset(request, 2), "duplex-bleed-short-offset"));
+    const auto shortMinimum = card_print::prepare(
+        planFrom(shortOffset(request, 0.001), "duplex-bleed-short-offset-minimum")
+    );
+    const auto shortPdf = QDir(directory).filePath("duplex-bleed-short-offset.pdf");
+    const auto shortMinimumPdf = QDir(directory).filePath("duplex-bleed-short-offset-minimum.pdf");
+    card_print::exportPdf(*shortPlan, shortPdf, backend.bundlePath());
+    card_print::exportPdf(*shortMinimum, shortMinimumPdf, backend.bundlePath());
+    require(
+        card_print::preview(*shortPlan, 0) == frontPreview
+            && card_print::preview(*shortMinimum, 0) == frontPreview,
+        "short flip, signed calibration and subpixel back bleed leave the front unchanged"
+    );
+    const auto draftAtPrint = cards.draft();
+    const auto layoutProfile = dialog->property("layoutIdentity").toString();
+    evaluate(*dialog, "backBleed = 0; queueRefresh()");
+    require(
+        waitForPrint(printing, cards)
+            && printing.plan().value("imposition").toMap().contains("back_bleed_mm")
+            && printing.plan().value("imposition").toMap().value("back_bleed_mm").toDouble() == 0
+            && printing.savedLayout(layoutProfile).contains("backBleed")
+            && printing.savedLayout(layoutProfile).value("backBleed").toDouble() == 0
+            && cards.draft() == draftAtPrint && cards.source() == source,
+        "zero bleed is persisted only as a print setting, leaving the draft and accepted source "
+        "intact"
+    );
+    evaluate(*dialog, "closeLayout(); sessionLayouts = []");
+    evaluate(*workspace, "acceptAndPrint()");
+    require(
+        waitForPrint(printing, cards) && dialog->property("backBleed").toDouble() == 0
+            && bleedControl->property("value").toInt() == 0
+            && printing.plan().value("imposition").toMap().value("back_bleed_mm").toDouble() == 0,
+        "explicit zero survives a print dialog reopen from durable settings"
+    );
+    evaluate(*dialog, "backBleed = 1; queueRefresh()");
+    require(waitForPrint(printing, cards), "restore the default bleed for preview navigation");
     require(
         printing.showPage(1) && waitForPage(printing, 1) && printing.pageSide() == "back"
             && printing.sheetIndex() == 0,
@@ -380,7 +590,8 @@ QJsonObject card_layout_workflow_smoke::verify(
     );
     auto preview = printing.previewSource();
     int unexpectedResets = 0;
-    for (const auto* change : {"flipEdge = 1", "backOffsetX = 0.5", "backOffsetY = -0.5"}) {
+    for (const auto* change :
+         {"flipEdge = 1", "backOffsetX = 0.5", "backOffsetY = -0.5", "backBleed = 2.345"}) {
         const auto version = printing.version();
         evaluate(*dialog, QString::fromLatin1(change) + "; queueRefresh()");
         require(
@@ -399,7 +610,7 @@ QJsonObject card_layout_workflow_smoke::verify(
     }
     write(
         QDir(directory).filePath("duplex-navigation.json"),
-        {{"calibration_edits", 3}, {"unexpected_page_resets", unexpectedResets}}
+        {{"calibration_edits", 4}, {"unexpected_page_resets", unexpectedResets}}
     );
     require(unexpectedResets == 0, "calibration keeps the current physical sheet and side");
     evaluate(*dialog, "sideMode = 2; queueRefresh()");
@@ -411,6 +622,10 @@ QJsonObject card_layout_workflow_smoke::verify(
     require(
         waitForPrint(printing, cards) && printing.pageIndex() == 1 && printing.sheetIndex() == 1 && printing.pageSide() == "front",
         "switching to fronts only keeps the sheet and selects its available face"
+    );
+    require(
+        !bleedControl->property("visible").toBool(),
+        "fronts-only printing hides the rear bleed control"
     );
     evaluate(*dialog, "sideMode = 1; queueRefresh()");
     require(
@@ -428,8 +643,9 @@ QJsonObject card_layout_workflow_smoke::verify(
     require(
         dialog->property("sideMode").toInt() == 1 && dialog->property("flipEdge").toInt() == 1
             && dialog->property("backOffsetX").toDouble() == 0.5
-            && dialog->property("backOffsetY").toDouble() == -0.5,
-        "duplex mode, binding edge and calibration survive returning to cards"
+            && dialog->property("backOffsetY").toDouble() == -0.5
+            && dialog->property("backBleed").toDouble() == 2.345,
+        "duplex mode, binding edge, calibration and fractional bleed survive returning to cards"
     );
     require(
         waitForPrint(printing, cards) && printing.pageIndex() == 0 && printing.sheetIndex() == 0
@@ -451,11 +667,179 @@ QJsonObject card_layout_workflow_smoke::verify(
         "duplex PDF export completes through the same painter"
     );
     evaluate(*dialog, "closeLayout()");
+    const auto invalidRequest = withBleed(3.001);
+    require(
+        !printing.prepare(
+            source,
+            invalidRequest["options"].toObject().toVariantMap(),
+            invalidRequest["imposition"].toObject().toVariantMap(),
+            false
+        ) && printing.layoutRejected()
+            && printing.error().contains("0 and 3 mm"),
+        "invalid bleed produces an actionable print-setting error"
+    );
+    printing.closePreview();
+
+    // Import a real accepted shared-back image through the normal material service.
+    QImage artwork(150, 210, QImage::Format_RGB32);
+    const QColor leftColor("#20856f"), rightColor("#bd6255");
+    artwork.fill(leftColor);
+    {
+        QPainter painter(&artwork);
+        painter.fillRect(75, 0, 75, 210, rightColor);
+    }
+    const auto imagePath = QDir(directory).filePath("bleed-artwork.png");
+    require(
+        artwork.save(imagePath) && backend.importRaster(QUrl::fromLocalFile(imagePath)),
+        "import shared back image for bleed"
+    );
+    QJsonObject artworkPin;
+    for (const auto& value : backend.artifacts()) {
+        const auto item = value.toMap();
+        if (item.value("kindKey") == "image_raster")
+            artworkPin = {
+                {"artifact_id", item.value("id").toString()},
+                {"revision_id", item.value("acceptedRevisionId").toString()}
+            };
+    }
+    require(!artworkPin["revision_id"].toString().isEmpty(), "accepted shared back image pin");
+    auto imageComposition = QJsonObject::fromVariantMap(cards.draft().value("composition").toMap());
+    imageComposition["back"] = QJsonObject{
+        {"mode", "image"},
+        {"image_fit", "cover"},
+        {"artwork", artworkPin},
+        {"background_color", "#ffffff"}
+    };
+    require(
+        cards.save(imageComposition.toVariantMap()) && cards.review("a") && cards.accept(),
+        "accept the authored image back before printing"
+    );
+    auto imageRequest = request;
+    imageRequest["source"] = QJsonObject::fromVariantMap(cards.source());
+    const auto imageDocument = card_print::prepare(planFrom(imageRequest, "duplex-bleed-image"));
+    const auto inkWithImage = backInk(*imageDocument);
+    const auto& imageSlot = imageDocument->pages[1].placements[2];
+    const auto imageBleedLeft =
+        QPointF(imageSlot.back_ink_rect_mm.left() + 0.5, imageSlot.rect_mm.center().y());
+    const auto imageBleedRight =
+        QPointF(imageSlot.back_ink_rect_mm.right() - 0.5, imageSlot.rect_mm.center().y());
+    require(
+        sample(inkWithImage, *imageDocument, imageBleedLeft) == leftColor
+            && sample(inkWithImage, *imageDocument, imageBleedRight) == rightColor
+            && sample(inkWithImage, *imageDocument, vacant) == Qt::white,
+        "accepted image artwork extends into both exposed bleed edges without filling the empty "
+        "slot"
+    );
+    const auto imagePdf = QDir(directory).filePath("duplex-bleed-image.pdf");
+    card_print::exportPdf(*imageDocument, imagePdf, backend.bundlePath());
+    const auto shortImage = card_print::prepare(
+        planFrom(shortOffset(imageRequest, 2), "duplex-bleed-image-short-offset")
+    );
+    const auto shortImageMinimum = card_print::prepare(
+        planFrom(shortOffset(imageRequest, 0.001), "duplex-bleed-image-short-offset-minimum")
+    );
+    const auto shortImagePdf = QDir(directory).filePath("duplex-bleed-image-short-offset.pdf");
+    const auto shortImageMinimumPdf =
+        QDir(directory).filePath("duplex-bleed-image-short-offset-minimum.pdf");
+    card_print::exportPdf(*shortImage, shortImagePdf, backend.bundlePath());
+    card_print::exportPdf(*shortImageMinimum, shortImageMinimumPdf, backend.bundlePath());
+    for (const auto& calibrated : {shortImage, shortImageMinimum}) {
+        const auto pixels = backInk(*calibrated);
+        const auto& first = calibrated->pages[1].placements[0];
+        const auto& second = calibrated->pages[1].placements[1];
+        const auto seam = (first.back_ink_rect_mm.right() + second.back_ink_rect_mm.left()) / 2;
+        const auto inset = 1.5 / previewScale(*calibrated);
+        const auto y = first.rect_mm.center().y();
+        require(
+            sample(pixels, *calibrated, {seam - inset, y}) == rightColor
+                && sample(pixels, *calibrated, {seam + inset, y}) == leftColor,
+            "short-edge signed-offset image transitions at the admitted shared seam"
+        );
+    }
+    require(
+        inkWithImage.save(QDir(directory).filePath("back-image-ink.png")),
+        "save image bleed painter evidence"
+    );
+
+    // A transparent, wide contain image exercises the letterbox and alpha composite
+    // through the same accepted material path and signed-offset PDF geometry.
+    QImage alphaArt(240, 120, QImage::Format_ARGB32);
+    alphaArt.fill(qRgb(179, 70, 65));
+    for (int y = 0; y < alphaArt.height(); ++y) {
+        auto* row = reinterpret_cast<QRgb*>(alphaArt.scanLine(y));
+        for (int x = 120; x < alphaArt.width(); ++x)
+            row[x] = qRgba(40, 149, 118, 128);
+    }
+    const auto alphaPath = QDir(directory).filePath("bleed-alpha-artwork.png");
+    require(
+        alphaArt.save(alphaPath) && backend.importRaster(QUrl::fromLocalFile(alphaPath)),
+        "import accepted transparent back image"
+    );
+    QJsonObject alphaPin;
+    for (const auto& value : backend.artifacts()) {
+        const auto item = value.toMap();
+        if (item.value("kindKey") == "image_raster"
+            && item.value("id").toString() != artworkPin["artifact_id"].toString())
+            alphaPin = {
+                {"artifact_id", item.value("id").toString()},
+                {"revision_id", item.value("acceptedRevisionId").toString()}
+            };
+    }
+    require(!alphaPin["revision_id"].toString().isEmpty(), "accepted transparent image pin");
+    imageComposition["back"] = QJsonObject{
+        {"mode", "image"},
+        {"image_fit", "contain"},
+        {"artwork", alphaPin},
+        {"background_color", "#203040"}
+    };
+    require(
+        cards.save(imageComposition.toVariantMap()) && cards.review("a") && cards.accept(),
+        "accept the transparent contain back"
+    );
+    auto alphaRequest = shortOffset(imageRequest, 2);
+    alphaRequest["source"] = QJsonObject::fromVariantMap(cards.source());
+    const auto alphaDocument =
+        card_print::prepare(planFrom(alphaRequest, "duplex-bleed-alpha-contain"));
+    const auto alphaPixels = backInk(*alphaDocument);
+    const auto& alphaLeft = alphaDocument->pages[1].placements[0];
+    const auto& alphaRight = alphaDocument->pages[1].placements[1];
+    const double seam =
+        (alphaLeft.back_ink_rect_mm.right() + alphaRight.back_ink_rect_mm.left()) / 2;
+    const double inset = 1.5 / previewScale(*alphaDocument);
+    const double photoY = alphaLeft.rect_mm.center().y();
+    const double boxY = alphaLeft.rect_mm.top() + 4;
+    require(
+        sample(alphaPixels, *alphaDocument, {seam - inset, photoY}) == QColor(36, 99, 91)
+            && sample(alphaPixels, *alphaDocument, {seam + inset, photoY}) == QColor(179, 70, 65)
+            && sample(alphaPixels, *alphaDocument, {seam - inset, boxY}) == QColor("#203040")
+            && sample(alphaPixels, *alphaDocument, {seam + inset, boxY}) == QColor("#203040"),
+        "transparent contain art composites onto its back color and preserves both image and "
+        "letterbox seams"
+    );
+    const auto alphaPdf = QDir(directory).filePath("duplex-bleed-alpha-contain.pdf");
+    card_print::exportPdf(*alphaDocument, alphaPdf, backend.bundlePath());
+    require(
+        alphaPixels.save(QDir(directory).filePath("back-alpha-contain-ink.png")),
+        "save transparent contain bleed evidence"
+    );
     const QJsonObject report{
         {"status", "passed"},
         {"project", backend.bundlePath()},
         {"kit_id", kit},
         {"duplex_pdf", pdf},
+        {"solid_bleed_pdf", onePdf},
+        {"zero_bleed_pdf", zeroPdf},
+        {"image_bleed_pdf", imagePdf},
+        {"short_offset_bleed_pdf", shortPdf},
+        {"short_offset_minimum_bleed_pdf", shortMinimumPdf},
+        {"short_offset_image_bleed_pdf", shortImagePdf},
+        {"short_offset_image_minimum_bleed_pdf", shortImageMinimumPdf},
+        {"alpha_contain_bleed_pdf", alphaPdf},
+        {"back_bleed_seams", true},
+        {"back_bleed_legacy", true},
+        {"back_bleed_plan_validation", true},
+        {"back_bleed_image", true},
+        {"back_bleed_zero_persistence", true},
         {"duplex_physical_identity", true},
         {"duplex_partial_sheet", true},
         {"back_persistence", true},

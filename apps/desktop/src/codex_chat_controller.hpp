@@ -25,6 +25,7 @@ class CodexChatController final : public QObject {
     Q_PROPERTY(QString effort READ effort NOTIFY changed)
     Q_PROPERTY(bool canResetEffort READ canResetEffort NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY changed)
+    Q_PROPERTY(QString sessionState READ sessionState NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QVariantList models READ models NOTIFY changed)
     Q_PROPERTY(QStringList efforts READ efforts NOTIFY changed)
@@ -47,6 +48,9 @@ class CodexChatController final : public QObject {
     }
     bool canResetEffort() const;
     QString status() const;
+    QString sessionState() const {
+        return sessionState_;
+    }
     QString error() const {
         return error_;
     }
@@ -118,7 +122,19 @@ class CodexChatController final : public QObject {
         QVector<deck_codex::ChatAttachment> attachments;
         bool acceptsImages = false;
         ArtworkAttachment artwork;
+        QString conversationId;
+        QString conversationScope;
+        bool retainConversation = false;
         std::chrono::steady_clock::time_point startedAt = std::chrono::steady_clock::now();
+    };
+    struct LiveConversation {
+        QString id;
+        QString scope;
+        QString lastRequestId;
+        QString model;
+        QString effort;
+        QString instructions;
+        QString executable;
     };
 
     void readAttachments();
@@ -126,6 +142,9 @@ class CodexChatController final : public QObject {
     void beginOperation(const QString& program);
     void launchServer();
     void stopServer();
+    void clearTurn();
+    void invalidateConversation();
+    void startTurn();
     void setPhase(Phase phase, int timeout);
     void call(Rpc request, const QString& method, const QJsonObject& params);
     void writeFrame(const QJsonObject& message);
@@ -145,6 +164,7 @@ class CodexChatController final : public QObject {
     QString requestError() const;
     bool reject(const QString& error);
     void fail(const QString& error);
+    void transportFailure(const QString& error);
     void finish(Phase phase, const QString& error, const QVariantMap* result = nullptr);
 
     QSettings settings_;
@@ -153,6 +173,7 @@ class CodexChatController final : public QObject {
     QFutureWatcher<deck_codex::ChatAttachments>* attachmentJob_ = nullptr;
     quint64 generation_ = 0;
     std::optional<Request> request_;
+    std::optional<LiveConversation> live_;
     ArtworkAttachment completedArtwork_;
     QByteArray buffer_;
     Phase phase_ = Phase::Idle;
@@ -162,7 +183,7 @@ class CodexChatController final : public QObject {
     QString program_, profile_, catalogProgram_, thread_, turn_;
     QStringList disabledServers_, instructionSandbox_;
     std::optional<QString> finalAnswer_;
-    QString unphasedAnswer_, model_, effort_, error_;
+    QString unphasedAnswer_, model_, effort_, sessionState_, error_;
     QVariantList models_, pendingModels_;
-    QSet<QString> cursors_, pendingModelIds_;
+    QSet<QString> cursors_, pendingModelIds_, completedTurns_;
 };

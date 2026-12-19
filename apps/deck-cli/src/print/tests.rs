@@ -432,6 +432,135 @@ fn output(fixture: &Fixture, options: CardPrintRequestOptions, imposition: Value
 }
 
 #[test]
+fn back_bleed_defaults_and_explicit_zero_preserve_wire_geometry_and_fronts() {
+    let f = back_fixture();
+    let options = tight_options(5.0);
+    let mut imposition = json!({"columns":3,"rows":3,"sides":"duplex"});
+    let default = output(&f, options, imposition.clone()).unwrap();
+    assert_eq!(n(&default["imposition"], "back_bleed_mm"), 1.0);
+    imposition["back_bleed_mm"] = json!(1.0);
+    assert_eq!(default, output(&f, options, imposition.clone()).unwrap());
+    imposition["back_bleed_mm"] = json!(0.0);
+    let zero = output(&f, options, imposition).unwrap();
+    assert_eq!(n(&zero["imposition"], "back_bleed_mm"), 0.0);
+
+    let mut stripped = default;
+    for page in stripped["pages"].as_array_mut().unwrap() {
+        let back = page["side"] == "back";
+        for slot in page["slots"].as_array_mut().unwrap() {
+            let object = slot.as_object_mut().unwrap();
+            assert_eq!(object.remove("back_ink_rect_mm").is_some(), back);
+            assert_eq!(object.remove("back_render_rect_mm").is_some(), back);
+        }
+    }
+    stripped["imposition"]["back_bleed_mm"] = json!(0.0);
+    assert_eq!(
+        stripped, zero,
+        "zero retains every previous coordinate, crop mark and resource"
+    );
+
+    let backs = output(&f, options, json!({"sides":"backs"})).unwrap();
+    assert_eq!(n(&backs["imposition"], "back_bleed_mm"), 1.0);
+    assert!(
+        backs["pages"][0]["slots"][0]
+            .get("back_ink_rect_mm")
+            .is_some()
+    );
+    let backs_zero = output(&f, options, json!({"sides":"backs","back_bleed_mm":0})).unwrap();
+    assert_eq!(n(&backs_zero["imposition"], "back_bleed_mm"), 0.0);
+    assert!(
+        backs_zero["pages"][0]["slots"][0]
+            .get("back_ink_rect_mm")
+            .is_none()
+    );
+
+    let front = output(&f, options, json!({"columns":3,"rows":3})).unwrap();
+    assert!(front["imposition"].get("back_bleed_mm").is_none());
+    let mut explicit_front = output(
+        &f,
+        options,
+        json!({"columns":3,"rows":3,"sides":"fronts","back_bleed_mm":3}),
+    )
+    .unwrap();
+    assert_eq!(n(&explicit_front["imposition"], "back_bleed_mm"), 3.0);
+    explicit_front["imposition"]
+        .as_object_mut()
+        .unwrap()
+        .remove("back_bleed_mm");
+    assert_eq!(front, explicit_front);
+}
+
+#[test]
+fn exact_draft_preflight_and_accepted_plan_admit_the_same_back_bleed_and_offsets() {
+    let mut f = back_fixture();
+    let draft = f.project.open_card_kit_draft(f.source.artifact_id).unwrap();
+    let mut pending = draft.composition;
+    pending.cards[0].title = "Pending edit".into();
+    let saved = f
+        .project
+        .save_card_kit_draft(draft.artifact_id, &draft.draft_digest, &pending)
+        .unwrap();
+    let cases = [
+        (0.0, json!(0), 0.0, None),
+        (0.0, json!(0.001), 0.0, None),
+        (5.0, json!(3), 0.0, None),
+        (1.0, json!(0.5), 0.5, None),
+        (0.0, json!(1), 0.0, Some("card_print.back_bleed")),
+        (1.0, json!(1), 0.2, Some("card_print.back_bleed")),
+        (1.0, json!(0), 1.2, Some("card_print.back_offset")),
+        (5.0, json!(-0.001), 0.0, Some("card_print.back_bleed")),
+        (5.0, json!(3.001), 0.0, Some("card_print.back_bleed")),
+        (5.0, json!(0.0001), 0.0, Some("card_print.back_bleed")),
+        (5.0, json!(null), 0.0, Some("card_print.back_bleed")),
+        (5.0, json!("1"), 0.0, Some("card_print.back_bleed")),
+    ];
+    for (sides, edge) in [("duplex", "long"), ("backs", "short")] {
+        for (margin, bleed, offset, error) in &cases {
+            let options = json!({
+                "cut_line_style":"dashed_grid","gap_mm":0.2,"margin_mm":margin
+            });
+            let imposition = json!({
+                "columns":3,"rows":3,"sides":sides,"flip_edge":edge,
+                "back_bleed_mm":bleed,"back_offset_x_mm":offset
+            });
+            let preflight = action(
+                &f.project,
+                &json!({"action":"print_preflight","artifact_id":saved.artifact_id,
+                       "draft_digest":saved.draft_digest,"options":options,
+                       "imposition":imposition})
+                .to_string(),
+            );
+            let planned = action(
+                &f.project,
+                &json!({"action":"print_plan","source":f.source,
+                        "options":options,"imposition":imposition})
+                .to_string(),
+            );
+            if let Some(code) = error {
+                for result in [preflight, planned] {
+                    assert!(
+                        result.unwrap_err().to_string().contains(*code),
+                        "expected {code}: {imposition}, margin {margin}"
+                    );
+                }
+            } else {
+                assert_eq!(
+                    preflight.unwrap()["print_preflight"]["draft_digest"],
+                    saved.draft_digest
+                );
+                assert_eq!(planned.unwrap()["print_plan"]["source"], json!(f.source));
+            }
+        }
+    }
+    let current = f
+        .project
+        .checked_card_kit_draft(saved.artifact_id, &saved.draft_digest)
+        .unwrap();
+    assert_eq!(current.expected_head, Some(f.source.revision_id));
+    assert_eq!(current.composition, pending);
+}
+
+#[test]
 fn duplex_reflects_exact_slots_and_cut_lines_without_reordering_partial_sheets() {
     let f = back_fixture();
     let mut back_svgs = Vec::new();
@@ -607,7 +736,7 @@ fn back_only_ignores_unprinted_front_readability_and_fronts_ignore_unused_back()
         .to_string()
         .contains("text_overflow")
     );
-    let incomplete = Fixture::with_composition(
+    let mut incomplete = Fixture::with_composition(
         json!({"name":"Missing back image","layout":{"mode":"text"},"cards":[{"id":"a","title":"A"}],"back":{"mode":"image","artwork":null}}),
     );
     output(
@@ -622,6 +751,22 @@ fn back_only_ignores_unprinted_front_readability_and_fronts_ignore_unused_back()
             .to_string()
             .contains("card_print.back_incomplete")
     );
+    let draft = incomplete
+        .project
+        .open_card_kit_draft(incomplete.source.artifact_id)
+        .unwrap();
+    let mut preflight = json!({"action":"print_preflight","artifact_id":draft.artifact_id,
+        "draft_digest":draft.draft_digest,"options":tight_options(5.0)});
+    assert!(action(&incomplete.project, &preflight.to_string()).is_ok());
+    for sides in ["duplex", "backs"] {
+        preflight["imposition"] = json!({"sides":sides});
+        assert!(
+            action(&incomplete.project, &preflight.to_string())
+                .unwrap_err()
+                .to_string()
+                .contains("card_print.back_incomplete")
+        );
+    }
     let absent = Fixture::new();
     assert!(
         output(&absent, tight_options(5.0), json!({"sides":"duplex"}))

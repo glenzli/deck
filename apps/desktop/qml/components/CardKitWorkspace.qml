@@ -15,6 +15,7 @@ Page {
     required property CardPreviewController previews
     required property CodexArtworkController codexArtwork
     required property CodexChatController codexChat
+    required property CodexConversationStore conversationStore
     property bool chatReturnSends: true
     required property ExternalImageTaskController imageTask
     required property MaterialEditController materialEdit
@@ -160,6 +161,8 @@ Page {
     readonly property var listPreview: CardListImport.parse(listText.text, composition, listFirstHeader)
     signal shapeRequested(string instruction)
     signal projectsRequested()
+    signal newChatProjectRequested()
+    signal openChatProjectRequested()
     signal copyProjectPathRequested()
     signal fileExported(string path, string kind, var source)
     signal opened()
@@ -968,8 +971,33 @@ Page {
     }
     function focusCodexChat() {
         if (!chatAvailable || chatPresentationBusy || largePreview.visible) return
+        if (chatPanel.restoredDraftNeedsTarget) {
+            chatPanel.restoredDraftNeedsTarget = false
+            restoreChatTarget(chatPanel.restoredDraftTarget)
+        }
         imageMenu.close()
         chatPanel.show()
+    }
+    function beginChatProject(identity, brief) {
+        if (identity !== menuIdentity(false) || !chatAvailable || chatPresentationBusy) return false
+        focusCodexChat()
+        return chatPanel.startWithBrief(brief)
+    }
+    function restoreChatTarget(target) {
+        if (!target) {
+            chatPanel.requireNewTarget()
+            return
+        }
+        const available = cards.map(card => card.id)
+        const ids = target.ids || []
+        const scope = target.scope
+        const valid = available.includes(target.referenceId) && ids.length > 0
+            && new Set(ids).size === ids.length
+            && ids.every(id => available.includes(id))
+            && (scope === "current" ? ids.length === 1 && ids[0] === target.referenceId
+                : scope === "selected" || (scope === "all" && ids.length === available.length))
+        if (valid && revealCard(target.referenceId)) chatPanel.restoreScope(scope, ids)
+        else chatPanel.requireNewTarget()
     }
     function toggleCodexChat() {
         if (largePreview.visible) return
@@ -1142,8 +1170,18 @@ Page {
         objectName: "deckCardChatActions"
         workspace: root
         chat: root.codexChat
+        conversationStore: root.conversationStore
         draftHistory: history
         selectionIdentity: chatPanel.selectionIdentity
+        onRestoredConversationChanged: {
+            if (!restoredConversation) return
+            Qt.callLater(function() {
+                if (chatActions.restoredConversation && root.chatAvailable && !root.chatPresentationBusy) {
+                    if (!chatPanel.hasRestoredUnsentDraft) root.restoreChatTarget(chatActions.restoredTarget)
+                    root.focusCodexChat()
+                }
+            })
+        }
     }
     Shortcut {
         objectName: "deckFindCardsShortcut"
@@ -1863,6 +1901,8 @@ Page {
                         currentCardName: root.currentCard ? root.cardName(root.currentCard) : ""
                         onArtworkPreviewRequested: (reply, focusItem) => root.openChatArtworkPreview(reply, focusItem)
                         onSettingsRequested: root.codexSettingsRequested()
+                        onNewProjectRequested: root.newChatProjectRequested()
+                        onOpenProjectRequested: root.openChatProjectRequested()
                         onFocusReturned: cardList.forceActiveFocus(Qt.OtherFocusReason)
                     }
                 }

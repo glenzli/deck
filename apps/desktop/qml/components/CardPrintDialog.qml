@@ -40,6 +40,7 @@ ShapeDialog {
     property int flipEdge: 0
     property real backOffsetX: 0
     property real backOffsetY: 0
+    property real backBleed: 1
     property bool advanced: false
     readonly property bool adoptingDraft: draftAcceptance !== null
     readonly property bool busy: adoptingDraft || controller.running
@@ -79,6 +80,7 @@ ShapeDialog {
             imposition.flip_edge = flipEdge === 1 ? "short" : "long"
             imposition.back_offset_x_mm = backOffsetX
             imposition.back_offset_y_mm = backOffsetY
+            imposition.back_bleed_mm = backBleed
         }
         if (gridColumns > 0) { imposition.columns = gridColumns; imposition.rows = gridRows }
         if (contentMode === 2) {
@@ -105,7 +107,8 @@ ShapeDialog {
         const settings = {options: request, sizeAnchor: sizeAnchor, keepProportions: keepProportions,
             gridColumns: gridColumns, gridRows: gridRows, contentMode: contentMode, fillSheet: fillSheet,
             repeatCopies: repeatCopies, selectedCardId: selectedCardId, advanced: advanced,
-            sideMode: sideMode, flipEdge: flipEdge, backOffsetX: backOffsetX, backOffsetY: backOffsetY}
+            sideMode: sideMode, flipEdge: flipEdge, backOffsetX: backOffsetX, backOffsetY: backOffsetY,
+            backBleed: backBleed}
         const next = sessionLayouts.filter(item => item.key !== layoutIdentity)
         next.unshift({key: layoutIdentity, settings: settings})
         sessionLayouts = next.slice(0, 24)
@@ -128,6 +131,7 @@ ShapeDialog {
         flipEdge = settings ? settings.flipEdge || 0 : 0
         backOffsetX = settings ? settings.backOffsetX || 0 : 0
         backOffsetY = settings ? settings.backOffsetY || 0 : 0
+        backBleed = settings && Number.isFinite(settings.backBleed) ? settings.backBleed : 1
         const preferred = settings ? settings.selectedCardId : selectedId
         selectedCardId = cardChoices.some(c => c.id === preferred) ? preferred
             : cardChoices.some(c => c.id === selectedId) ? selectedId : cardChoices.length ? cardChoices[0].id : ""
@@ -162,7 +166,8 @@ ShapeDialog {
                 selectedCardId: imposition.card_id || selectedId, advanced: false,
                 sideMode: ["fronts", "duplex", "backs"].indexOf(imposition.sides),
                 flipEdge: imposition.flip_edge === "short" ? 1 : 0,
-                backOffsetX: imposition.back_offset_x_mm, backOffsetY: imposition.back_offset_y_mm}, selectedId)
+                backOffsetX: imposition.back_offset_x_mm, backOffsetY: imposition.back_offset_y_mm,
+                backBleed: imposition.back_bleed_mm}, selectedId)
         } else {
             const saved = sessionLayouts.find(item => item.key === layoutIdentity)
             const stored = saved ? saved.settings : controller.savedLayout(layoutIdentity)
@@ -357,6 +362,24 @@ ShapeDialog {
                         }
                     }
                     Label { Layout.fillWidth: true; visible: root.sideMode === 1; text: qsTr("Use the same flip edge when printing both sides of the PDF."); color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap }
+                    RowLayout {
+                        visible: root.sideMode > 0; Layout.fillWidth: true; spacing: 8
+                        Label { Layout.fillWidth: true; text: qsTr("Back bleed (mm)"); color: Theme.textSoft; font.pixelSize: 11; wrapMode: Text.WordWrap }
+                        ShapeSpinBox {
+                            objectName: "cardPrintBackBleed"
+                            from: 0; to: 3000; stepSize: 100
+                            value: Math.round(root.backBleed * 1000)
+                            validator: DoubleValidator { bottom: 0; top: 3; decimals: 3; notation: DoubleValidator.StandardNotation }
+                            textFromValue: (value, locale) => Number(value / 1000).toLocaleString(locale, 'f', 3)
+                            valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * 1000)
+                            onValueModified: { root.backBleed = value / 1000; root.queueRefresh() }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true; visible: root.sideMode > 0
+                        text: qsTr("Bleed extends artwork beyond the trim. Set to 0 to disable. With bleed, cut along the front guides. Back guides appear only in the preview.")
+                        color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap
+                    }
                     Label { text: qsTr("Cards on the sheet"); color: Theme.text; font.weight: Font.DemiBold; Layout.topMargin: 4 }
                     ShapeComboBox {
                         objectName: "cardPrintContent"; Layout.fillWidth: true

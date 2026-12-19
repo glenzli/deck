@@ -75,12 +75,14 @@ qt_add_executable(deck-desktop
     src/codex_cli_settings.cpp src/codex_cli_settings.hpp
     src/codex_chat_controller.cpp src/codex_chat_controller.hpp
     src/codex_chat_input.cpp src/codex_chat_input.hpp
+    src/codex_conversation_store.cpp src/codex_conversation_store.hpp
     tests/deck_native_smoke.cpp tests/deck_native_smoke.hpp
     tests/card_draft_assistant_smoke.cpp tests/card_draft_assistant_smoke.hpp
     tests/card_layout_preset_store_smoke.cpp tests/card_layout_preset_store_smoke.hpp
     tests/card_layout_workflow_smoke.cpp tests/card_layout_workflow_smoke.hpp
     tests/card_block_workflow_smoke.cpp tests/card_block_workflow_smoke.hpp
     tests/codex_chat_smoke.cpp tests/codex_chat_smoke.hpp
+    tests/codex_conversation_store_smoke.cpp tests/codex_conversation_store_smoke.hpp
     tests/card_chat_workflow_smoke.cpp tests/card_chat_workflow_smoke.hpp
     ${adapter_sources}
     src/card_print_controller.cpp src/card_print_controller.hpp

@@ -15,6 +15,8 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 
 **在卡面旁边用 Codex。** 右栏的 **会话** 与「内容」「版式」并列。可以贴一段笔记
 起草卡片，也可以选定当前卡、已选卡或整套，接着修改文案、配色或版式。
+从欢迎页选「通过会话创建…」，填入创作描述，再在新建项目的会话内发送。重新打开同一项目和卡组时，
+Deck 会恢复本机会话记录，并在卡片仍存在时恢复上次的编辑范围。
 
 打开[口袋博物馆](docs/examples/pocket-museum/README.md)，选中提灯狐，发消息请 Codex
 把插画重绘成深蓝暮色的树林，并保留金色提灯。Deck 用卡上现有的插图作参考，把候选卡面送回聊天。
@@ -88,8 +90,10 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 在“整套”版式设置中，可选择**统一卡背**：纯色，或项目中的已采用图片。
 采用版本后，可导出仅正面、仅背面或**双面 PDF**。双面页按“第 1 张纸正面、背面，
 第 2 张纸正面、背面……”排列；可选长边／短边翻转，最后一张纸的空位仍与正面对应。
-背面水平和垂直偏移可用于对齐校准。实际打印时选择与 Deck 相同的翻转方向，先试印一张。
-当前不支持逐卡独立卡背、出血和混合尺寸装箱。
+**卡背出血**默认每边 1 毫米，可在 0–3 毫米之间调节。紧贴拼版的卡背在共用裁切线处连续衔接，
+外缘向外延伸，以减少两面稍有错位时裁切露白的机会。启用出血时沿正面裁切线裁切，背面参考线仅在预览中显示。
+纯色或四边相近的无框图案适合这种拼版方式。背面水平和垂直偏移可用于对齐校准，
+实际打印时选择与 Deck 相同的翻转方向，先试印一张。逐卡独立卡背、正面出血和混合尺寸装箱有待扩展。
 打印缩放会改变卡牌的实际尺寸，请关闭“适应页面”。
 
 ### 语言、外观与 AI
@@ -107,6 +111,8 @@ Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观
 **会话**通过本机 App Server 使用已有的 Codex 登录。模型和推理强度可在输入框旁选择，
 目录支持时默认使用 GPT-6.2 Sol High。回车默认发送，Shift+回车换行，快捷键可在偏好设置里调整。
 聊天和生图可能使用相应额度。也可以从「内容 → 用 Codex 生成…」单独编辑一张卡的插图描述和参考图。
+选择「全部卡片」后，可在会话中设置统一纯色卡背，并要求双面拼版预检，例如「A4，2 列 3 行，卡背每边出血 1.5 毫米」。
+预检通过后可从会话打开实际拼版，继续调整出血量或对齐偏移再导出。
 [Codex 对话使用说明](docs/AI.md#edit-cards-in-codex-chat) · [单卡插图对话框](docs/AI.md#codex-artwork-in-deck)
 
 ### 可选应用协作
@@ -174,6 +180,9 @@ Deck is under active development. The download supports Apple silicon Macs runni
 **Work with Codex alongside the canvas.** The **Chat** tab sits beside **Content** and **Layout**
 in the right inspector. Paste notes to draft a card set, or choose the current card, a selection,
 or the whole set to edit text, palettes, or layout.
+Choose **Create with chat…** on the welcome screen to carry a creative brief into a new project.
+Reopening the same project and card set restores its locally saved conversation and the previous
+scope when the target cards are still present.
 
 Open [Pocket Museum](docs/examples/pocket-museum/README.md#english), select the Lantern Fox, and ask
 Codex to redraw it in a deep blue woodland at dusk while keeping its golden lantern. Deck uses the
@@ -258,9 +267,13 @@ Exports suggest an unused filename, and **Open PDF** opens the successful export
 Choose a **shared card back** in the whole-set layout settings: a solid color or an accepted image
 from the project. After accepting the version, export fronts, backs, or a **duplex PDF**. Duplex
 pages alternate front and back for each physical sheet. Long-edge and short-edge flipping preserve
-the corresponding slots, including empty positions on the last sheet. Horizontal and vertical back
-offsets support alignment calibration. Use the same flip edge in your PDF reader and try one sheet
-first. Per-card backs, bleed and mixed-size packing are not supported.
+the corresponding slots, including empty positions on the last sheet. **Back bleed** defaults to
+1 mm per edge and can be adjusted from 0 to 3 mm. Closely packed backs meet at shared trim lines
+and extend beyond the occupied perimeter. With bleed enabled, cut along the front guides. Back
+guides appear only in the preview. Solid colors and borderless patterns with similar edge colors
+work well. Horizontal and vertical offsets support alignment calibration. Use the same flip edge
+in your PDF reader and try one sheet first. Per-card backs, front bleed and mixed-size packing are
+future extensions.
 Printer scaling changes physical card dimensions,
 so disable “fit to page” when printing the PDF.
 
@@ -282,6 +295,9 @@ Choose the model and reasoning effort beside the message box. Deck defaults to G
 when the catalog supports it. Return sends by default, Shift+Return adds a line break, and the
 shortcut can be changed in preferences. Chat and image generation may use their respective quotas.
 For a separate illustration prompt and reference picker, choose **Content → Codex…**.
+Select **All cards** to set a shared solid back in Chat, then request a duplex preflight such as
+“A4, two columns by three rows, with 1.5 mm of back bleed per edge.” Open the checked print layout
+from the response and adjust bleed or alignment before exporting.
 [Codex chat guide](docs/AI.md#edit-cards-in-codex-chat) · [Illustration dialog](docs/AI.md#codex-artwork-in-deck)
 
 ### Optional application connections

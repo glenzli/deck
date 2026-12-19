@@ -10,8 +10,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonDocument>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPointer>
+#include <QProcess>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -61,7 +64,10 @@ assert not features["shell_tool"] and not features["unified_exec"]
 assert not features["plugins"] and not features["hooks"] and not features["image_generation"]
 cwd = pathlib.Path.cwd()
 assert cwd.name.startswith("deck-chat-") and not any(cwd.iterdir())
-thread_id, turn_id = cwd.name + "-thread", cwd.name + "-turn"
+thread_id = cwd.name + "-thread"
+turn_id = ""
+turn_number = 0
+thread_started = False
 
 def frame(message):
     print(json.dumps(message), flush=True)
@@ -79,8 +85,8 @@ def item(text, phase="final_answer"):
 def finish(status="completed"):
     event("turn/completed", threadId=thread_id, turn={"id": turn_id, "status": status})
 
-def reroute(turn=turn_id, thread=thread_id):
-    event("model/rerouted", threadId=thread, turnId=turn, fromModel=thread_model,
+def reroute(turn=None, thread=thread_id):
+    event("model/rerouted", threadId=thread, turnId=turn_id if turn is None else turn, fromModel=thread_model,
           toModel="other-fixture", reason="highRiskCyberActivity")
 
 def model(model_id, display, efforts, default, hidden=False, images=False, is_default=False):
@@ -130,10 +136,13 @@ for line in sys.stdin:
         assert isolated and params["refreshToken"] is False
         result(message, {"requiresOpenaiAuth": True, "account": {"type": "apiKey"}})
     elif method == "thread/start":
+        assert not thread_started
+        thread_started = True
         assert isolated and params["ephemeral"] and params["permissions"] == profile
         assert params["dynamicTools"] == params["environments"] == params["runtimeWorkspaceRoots"] == []
         assert params["approvalPolicy"] == "never" and pathlib.Path(params["cwd"]) == cwd
-        assert params["developerInstructions"] == "Review the proposed layout."
+        thread_instructions = params["developerInstructions"]
+        assert thread_instructions in ("Review the proposed layout.", "Review the latest layout.")
         assert params["allowProviderModelFallback"] is False
         thread_model = params["model"]
         thread_effort = params["config"]["model_reasoning_effort"]
@@ -145,22 +154,28 @@ for line in sys.stdin:
                          "instructionSources": [str(cwd / "unrelated.md")] if (root / "foreign-instruction").exists() else [],
                          "sandbox": {"type": "readOnly", "networkAccess": (root / "deny-profile").exists()}})
     elif method == "turn/start":
+        assert thread_started
+        previous_turn_id = turn_id
+        turn_number += 1
+        turn_id = f"{cwd.name}-turn-{turn_number}"
         for marker in ("deny-profile", "change-model", "change-effort", "foreign-instruction"):
             assert not (root / marker).exists(), "inference must not start: " + marker
         assert params["threadId"] == thread_id and params["approvalPolicy"] == "never"
         assert params["model"] == thread_model and params["effort"] == thread_effort
         assert "sandboxPolicy" not in params
-        assert params["outputSchema"] == {"type": "object", "required": ["reply"],
-                                          "properties": {"reply": {"type": "string"}},
-                                          "additionalProperties": False}
         request_id = params["clientUserMessageId"]
+        native = request_id.startswith("native-")
+        reply_schema = {"type": "string", "const": request_id} if native else {"type": "string"}
+        assert params["outputSchema"] == {"type": "object", "required": ["reply"],
+                                          "properties": {"reply": reply_schema},
+                                          "additionalProperties": False}
         request = json.loads(params["input"][0]["text"])
         expected_model, expected_effort = {
             "first": ("gpt-6.2-sol", "max"),
             "cancel-known": ("deck-text-v1", "high"),
             "stale-project": ("deck-text-v1", "high"),
             "fresh-project": ("deck-text-v1", "high")
-        }.get(request_id, ("deck-text-v1", "high"))
+        }.get(request_id, ("gpt-6.2-sol", "max") if native else ("deck-text-v1", "high"))
         assert params["model"] == expected_model and params["effort"] == expected_effort
         if request_id == "first":
             assert request == {"request": "Draft a tiny moss exhibit.", "context": {"scope": "moss"}}
@@ -176,7 +191,35 @@ for line in sys.stdin:
         elif request_id == "fresh-project":
             assert request == {"request": "Draft a bell exhibit.", "context": {"scope": "bell"}}
             assert len(params["input"]) == 1 and "moss" not in line
-        if request_id == "disconnect":
+        if native:
+            context = request["context"]
+            previous_request = context["previous_turn_id"]
+            assert request["request"] == "Native fixture request " + request_id
+            assert context["latest_content"] == "fresh-" + request_id
+            assert context["previous_execution"] == {"request_id": previous_request, "status": "applied"}
+            if "recovery_history" in context:
+                assert context["recovery_history"] == ([{"request_id": previous_request,
+                    "question": "Prior fixture question.", "outcome": "A saved Deck change.", "status": "applied"}]
+                    if previous_request and request_id != "native-after-attachment" else [])
+            assert len(params["input"]) == (2 if request_id == "native-attachment" else 1)
+            if request_id == "native-attachment":
+                assert params["input"][1]["text"] == "Text attachment 1:\nAn original test fixture."
+            (root / (request_id + ".json")).write_text(json.dumps({
+                "thread": thread_id, "turn": turn_id, "ordinal": turn_number, "cwd": str(cwd),
+                "history": "recovery_history" in context, "instructions": thread_instructions,
+                "rpc": message["id"], "attachments": len(params["input"]) - 1
+            }), encoding="utf-8")
+            if previous_turn_id:
+                # These notifications arrive before the response to the next turn/start call.
+                # None may bind the new request to any earlier turn of the retained thread.
+                for stale_id in {previous_turn_id, f"{cwd.name}-turn-1"}:
+                    event("turn/started", threadId=thread_id, turn={"id": stale_id})
+                    reroute(turn=stale_id)
+                    event("item/completed", threadId=thread_id, turnId=stale_id,
+                          item={"type": "agentMessage", "phase": "final_answer", "text": "old response"})
+                    event("turn/completed", threadId=thread_id,
+                          turn={"id": stale_id, "status": "completed"})
+        if request_id in ("disconnect", "native-disconnect"):
             sys.exit(6)
         if request_id == "reroute-before-start":
             reroute()
@@ -189,7 +232,7 @@ for line in sys.stdin:
                               "effort": "other-effort" if request_id == "changed-effort" else thread_effort})
         event("item/agentMessage/delta", threadId=thread_id, turnId=turn_id, itemId="fixture",
               delta='{"reply":"partial')
-        if request_id in ("cancel-known", "stale-project"):
+        if request_id in ("cancel-known", "stale-project", "native-cancel"):
             continue
         if request_id == "first":
             for _ in range(500):
@@ -212,6 +255,12 @@ for line in sys.stdin:
             item(json.dumps({"reply": request_id}))
         finish()
         finish()
+        if request_id == "native-idle-death":
+            for _ in range(500):
+                if (root / "release-native-idle-death").exists():
+                    sys.exit(0)
+                time.sleep(0.01)
+            sys.exit(7)
     elif method == "turn/interrupt":
         assert params == {"threadId": thread_id, "turnId": turn_id}
         (root / "interrupt").write_text("matched", encoding="utf-8")
@@ -526,6 +575,243 @@ void verifyPicker(CodexChatController& chat, const QDir& folder, const QSettings
     refresh();
     require(chat.effort() == "high", "restore the High default when it becomes available");
 }
+
+void verifyNativeContinuity(
+    const QDir& folder,
+    const QString& executable,
+    const QString& textPath
+) {
+    const auto settingsPath = folder.filePath("native-chat.conf");
+    QSettings settings(settingsPath, QSettings::IniFormat);
+    settings.setValue("integrations/codexExecutable", executable);
+    settings.sync();
+    CodexChatController chat(settingsPath);
+    QStringList completed, failed;
+    QObject::connect(
+        &chat,
+        &CodexChatController::completed,
+        &chat,
+        [&](const QString& id, const QVariantMap& result) {
+            completed.append(
+                result.value("reply").toString() == id ? id : QStringLiteral("wrong answer")
+            );
+        }
+    );
+    QObject::connect(
+        &chat,
+        &CodexChatController::failed,
+        &chat,
+        [&](const QString& id, const QString&) { failed.append(id); }
+    );
+    chat.refreshModels();
+    require(waitFor([&] { return !chat.loadingModels(); }), "load native continuity catalog");
+    chat.selectModel("gpt-6.2-sol");
+    chat.selectEffort("max");
+    require(
+        chat.model() == "gpt-6.2-sol" && chat.effort() == "max",
+        "use Sol Max for native continuity"
+    );
+
+    QString conversationId = "e844d813-cfc0-4a2d-8dc2-4a2c5bf2d112";
+    QString conversationScope = R"json(["current",["card-a"],"card-a"])json";
+    QString instructions = "Review the proposed layout.";
+    const auto send = [&](const QString& id,
+                          const QString& previous,
+                          const QVariantList& files = {}) {
+        QVariantList recovery;
+        if (!previous.isEmpty() && id != "native-after-attachment")
+            recovery.append(
+                QVariantMap{
+                    {"request_id", previous},
+                    {"question", "Prior fixture question."},
+                    {"outcome", "A saved Deck change."},
+                    {"status", "applied"}
+                }
+            );
+        const QVariantMap context{
+            {"scope", "current"},
+            {"conversation_id", conversationId},
+            {"previous_turn_id", previous},
+            {"conversation_scope", conversationScope},
+            {"recovery_history", recovery},
+            {"previous_execution", QVariantMap{{"request_id", previous}, {"status", "applied"}}},
+            {"latest_content", "fresh-" + id}
+        };
+        const QVariantMap schema{
+            {"type", "object"},
+            {"required", QStringList{"reply"}},
+            {"properties", QVariantMap{{"reply", QVariantMap{{"type", "string"}, {"const", id}}}}},
+            {"additionalProperties", false}
+        };
+        return chat.send(id, "Native fixture request " + id, context, schema, instructions, files);
+    };
+    const auto receipt = [&](const QString& id) {
+        QFile file(folder.filePath(id + ".json"));
+        require(file.open(QIODevice::ReadOnly), "read native App Server receipt");
+        const auto document = QJsonDocument::fromJson(file.readAll());
+        require(document.isObject(), "decode the native App Server receipt");
+        return document.object();
+    };
+    const auto complete = [&](const QString& id,
+                              const QString& previous,
+                              const QString& state,
+                              const QVariantList& files = {}) {
+        const auto count = completed.size();
+        require(
+            send(id, previous, files) && chat.sessionState() == state,
+            "admit the expected native session"
+        );
+        if (!waitFor([&] { return !chat.busy(); }) || completed.size() != count + 1
+            || completed.last() != id || !chat.error().isEmpty() || chat.sessionState() != state) {
+            throw std::runtime_error(
+                QString("Native turn %1 failed: %2").arg(id, chat.error()).toStdString()
+            );
+        }
+        return receipt(id);
+    };
+    const auto reused = [](const QJsonObject& before, const QJsonObject& after) {
+        return before.value("thread") == after.value("thread")
+               && before.value("cwd") == after.value("cwd")
+               && before.value("turn") != after.value("turn")
+               && after.value("rpc").toInt() > before.value("rpc").toInt()
+               && after.value("ordinal").toInt() == before.value("ordinal").toInt() + 1
+               && !after.value("history").toBool();
+    };
+    const auto restored = [](const QJsonObject& before, const QJsonObject& after) {
+        return before.value("thread") != after.value("thread")
+               && before.value("cwd") != after.value("cwd") && after.value("ordinal").toInt() == 1
+               && after.value("history").toBool();
+    };
+
+    const auto first = complete("native-start", "", "started");
+    const auto second = complete("native-next", "native-start", "continued");
+    const auto third = complete("native-third", "native-next", "continued");
+    require(
+        first.value("ordinal").toInt() == 1 && first.value("history").toBool()
+            && reused(first, second) && reused(second, third),
+        "reuse one verified process and thread, filter prior turn events, and send fresh context "
+        "and schema"
+    );
+
+    const auto fork = complete("native-fork", "native-next", "restored");
+    require(restored(third, fork), "a mismatched predecessor restores into a fresh thread");
+    conversationScope = R"json(["current",["card-a"],"card-b"])json";
+    const auto scoped = complete("native-scope", "native-fork", "restored");
+    require(restored(fork, scoped), "changing the reference inside a scope retires the thread");
+    conversationId = "78ed5023-4dd1-4be8-870f-c64615da9ca4";
+    const auto switched = complete("native-project", "native-scope", "restored");
+    require(
+        restored(scoped, switched),
+        "changing the logical project conversation retires the thread"
+    );
+    instructions = "Review the latest layout.";
+    const auto changedInstructions = complete("native-instructions", "native-project", "restored");
+    require(
+        restored(switched, changedInstructions)
+            && changedInstructions.value("instructions").toString() == instructions,
+        "verify a new thread after changing developer instructions"
+    );
+
+    const auto attachment = complete(
+        "native-attachment",
+        "native-instructions",
+        "restored",
+        {QUrl::fromLocalFile(textPath)}
+    );
+    const auto afterAttachment =
+        complete("native-after-attachment", "native-attachment", "restored");
+    require(
+        restored(changedInstructions, attachment) && restored(attachment, afterAttachment)
+            && attachment.value("attachments").toInt() == 1
+            && afterAttachment.value("attachments").toInt() == 0,
+        "retire attachment threads on both sides of the attachment request"
+    );
+
+    chat.selectModel("deck-text-v1");
+    chat.selectModel("gpt-6.2-sol");
+    chat.selectEffort("high");
+    chat.selectEffort("max");
+    const auto afterSelection = complete("native-selection", "native-after-attachment", "restored");
+    require(
+        restored(afterAttachment, afterSelection),
+        "retire a thread after model or effort changes"
+    );
+    chat.refreshModels();
+    require(
+        waitFor([&] { return !chat.loadingModels(); }) && chat.sessionState().isEmpty(),
+        "refresh the catalog and retire the native session"
+    );
+    const auto afterRefresh = complete("native-refresh", "native-selection", "restored");
+    require(restored(afterSelection, afterRefresh), "restore history after model discovery");
+
+    const auto previousCount = completed.size();
+    require(
+        send("native-cancel", "native-refresh") && chat.sessionState() == "continued"
+            && waitFor([&] { return chat.status() == "Receiving the response…"; }),
+        "start another cancellable turn of the live thread"
+    );
+    chat.cancel();
+    require(
+        waitFor([&] { return !chat.busy(); }) && failed == QStringList{"native-cancel"}
+            && completed.size() == previousCount,
+        "cancel one native turn and retire its thread"
+    );
+    const auto afterCancel = complete("native-after-cancel", "native-cancel", "restored");
+    require(
+        restored(receipt("native-cancel"), afterCancel),
+        "restore after a cancelled native turn"
+    );
+
+    const auto release = folder.filePath("release-native-idle-death");
+    QFile::remove(release);
+    const auto idleDeath = complete("native-idle-death", "native-after-cancel", "continued");
+    require(
+        reused(afterCancel, idleDeath),
+        "keep the verified process idle after a completed turn"
+    );
+    QPointer<QProcess> idleProcess;
+    const auto cwd = idleDeath.value("cwd").toString();
+    for (auto* process : chat.findChildren<QProcess*>())
+        if (process->workingDirectory() == cwd)
+            idleProcess = process;
+    require(
+        idleProcess && idleProcess->state() == QProcess::Running,
+        "observe the retained idle process"
+    );
+    write(release, "ready");
+    require(
+        waitFor([&] { return !idleProcess || idleProcess->state() == QProcess::NotRunning; })
+            && chat.error().isEmpty() && failed == QStringList{"native-cancel"},
+        "retire an idle process exit without failing an already completed turn"
+    );
+    const auto afterIdleDeath =
+        complete("native-after-idle-death", "native-idle-death", "restored");
+    require(
+        restored(idleDeath, afterIdleDeath),
+        "restore history after the idle native process exits"
+    );
+
+    require(
+        send("native-disconnect", "native-after-idle-death") && chat.sessionState() == "continued"
+            && waitFor([&] { return !chat.busy(); })
+            && failed == QStringList{"native-cancel", "native-disconnect"},
+        "retire an active native transport failure"
+    );
+    const auto afterDisconnect =
+        complete("native-after-disconnect", "native-disconnect", "restored");
+    require(
+        restored(receipt("native-disconnect"), afterDisconnect),
+        "restore after an active process exit"
+    );
+
+    chat.reset();
+    require(chat.sessionState().isEmpty(), "reset the native conversation state");
+    const auto afterReset = complete("native-after-reset", "native-after-disconnect", "restored");
+    require(
+        restored(afterDisconnect, afterReset),
+        "restore a portable conversation after resetting the project"
+    );
+}
 } // namespace
 
 QJsonObject codex_chat_smoke::verify(const QString& directory) {
@@ -739,6 +1025,7 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
             && reopened.effort() == "high",
         "restore model and effort from the isolated settings"
     );
+    verifyNativeContinuity(folder, executable, textPath);
     return {
         {"cli_selection", true},
         {"paginated_catalog", true},
@@ -746,6 +1033,9 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
         {"turn_elapsed_time", true},
         {"per_model_effort", true},
         {"verified_model_and_effort", true},
+        {"native_continuity", true},
+        {"native_recovery", true},
+        {"native_attachment_isolation", true},
         {"scoped_stdio", true},
         {"card_face_raster", true},
         {"artwork_attachment_snapshot", true},

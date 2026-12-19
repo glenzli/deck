@@ -421,6 +421,14 @@ bool CardPrintController::reportPreparationError(const QString& detail, bool dra
             ),
             detail
         );
+    if (detail.contains("card_print.back_bleed"))
+        return fail(
+            QT_TR_NOOP(
+                "Back bleed must be between 0 and 3 mm and stay on the paper. Reduce bleed or "
+                "offsets, or increase the margin."
+            ),
+            detail
+        );
     if (detail.contains("card_render.cover_limit:"))
         return fail(
             QT_TR_NOOP(

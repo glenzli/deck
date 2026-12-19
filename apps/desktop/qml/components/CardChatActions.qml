@@ -8,6 +8,7 @@ QtObject {
     required property var workspace
     required property var chat
     required property var draftHistory
+    required property var conversationStore
     required property string selectionIdentity
     property var messages: []
     property var activeRequest: null
@@ -16,15 +17,34 @@ QtObject {
     property var recentActions: []
     property var recentQuestions: []
     property var insertedCardIds: []
+    property var recovery: []
+    property string conversationId: ""
+    property string lastTurnId: ""
+    property string boundDocument: ""
+    property string conversationRevision: ""
+    property var boundStore: null
+    property bool storeWritable: false
+    property bool storeRevisionKnown: false
+    property string conversationError: ""
+    property bool restoredConversation: false
+    property var restoredTarget: null
+    property bool initialized: false
+    property bool decidingArtwork: false
+    property bool reloadingDocument: false
     property int requestSequence: 0
     property int focusGeneration: 0
     property int selectionGeneration: 0
     readonly property bool working: activeRequest !== null || pendingCheck !== null
     readonly property string documentIdentity: workspace ? workspace.menuIdentity(false) : ""
+    readonly property string readyDocumentIdentity: workspace && workspace.currentSession
+        && workspace.backend.projectOpen && !!workspace.draftSnapshot.artifact_id && !workspace.loadingKit
+        ? documentIdentity : ""
+    readonly property bool conversationReady: !!conversationId && !!boundDocument
+        && boundDocument === readyDocumentIdentity
     readonly property bool workspaceReady: !!workspace && workspace.visible && workspace.currentSession
         && !!workspace.draftSnapshot.artifact_id && !workspace.versionSaving && !workspace.controller.reviewing
         && !workspace.cardPrint.running && !workspace.cardPrint.preparing && !workspace.chatPresentationBusy
-    readonly property bool canSend: workspaceReady && !working
+    readonly property bool canSend: conversationReady && workspaceReady && !working
     readonly property bool printPreviewNeedsAdoption: !!workspace && !workspace.controller.currentAccepted
     readonly property var artworkController: workspace ? workspace.codexArtwork : null
     readonly property string artworkRequestId: pendingArtwork && artworkController
@@ -43,35 +63,221 @@ QtObject {
     readonly property url artworkCardSource: artworkReady ? artworkController.cardSource : ""
 
     onSelectionIdentityChanged: ++selectionGeneration
-    onDocumentIdentityChanged: {
-        if (messages.length || working || pendingArtwork) clear()
+    onDocumentIdentityChanged: reconcileDocument()
+    onReadyDocumentIdentityChanged: reconcileDocument()
+    onConversationStoreChanged: reconcileDocument()
+    Component.onCompleted: {
+        initialized = true
+        reconcileDocument()
     }
-    function clear() {
-        activeRequest = null
-        cancelCheck()
-        const artworkId = artworkRequestId
-        pendingArtwork = null
-        if (artworkId) artworkController.discard()
+    function reconcileDocument() {
+        if (!initialized) return
+        if (boundDocument && (boundDocument !== documentIdentity || !workspace.currentSession || !workspace.backend.projectOpen
+            || !workspace.draftSnapshot.artifact_id || boundStore !== conversationStore)) retireDocument()
+        else if (boundDocument && workspace.loadingKit) reloadingDocument = true
+        else if (boundDocument && reloadingDocument && readyDocumentIdentity) {
+            reloadingDocument = false
+            if (!storeWritable) retireDocument()
+        }
+        if (readyDocumentIdentity && readyDocumentIdentity !== boundDocument) Qt.callLater(bindDocument)
+    }
+    function newIdentity(prefix) {
+        return prefix + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2)
+            + "-" + (++requestSequence).toString(36)
+    }
+    function resetHistory() {
         messages = []
         recentActions = []
         recentQuestions = []
         insertedCardIds = []
+        recovery = []
+        lastTurnId = ""
+        conversationId = newIdentity("deck-conversation")
+        restoredConversation = false
+        restoredTarget = null
+    }
+    function stopWork() {
+        activeRequest = null
+        cancelCheck(false)
+        const artworkId = artworkRequestId
+        pendingArtwork = null
+        if (artworkId) artworkController.discard()
         if (chat) chat.reset()
     }
-    function cancelCheck() {
+    function retireDocument() {
+        // Signals may already describe the incoming project. The durable record still belongs
+        // to boundDocument and the pending callbacks must lose their admission immediately.
+        stopWork()
+        interruptOutstanding()
+        boundDocument = ""
+        boundStore = null
+        storeWritable = false
+        storeRevisionKnown = false
+        reloadingDocument = false
+        conversationRevision = ""
+        conversationError = ""
+        resetHistory()
+    }
+    function loadConversation() {
+        conversationError = ""
+        storeWritable = false
+        storeRevisionKnown = false
+        conversationRevision = ""
+        if (!boundStore) {
+            conversationError = qsTr("Conversation history is unavailable. You can still chat in this window.")
+            return null
+        }
+        const result = boundStore.load(boundDocument)
+        if (!result.ok) {
+            conversationError = result.error
+            return null
+        }
+        const state = Plan.copy(result.state)
+        if (result.revision) {
+            let valid = false
+            try { valid = Plan.validHistory(state) } catch (error) { }
+            if (!valid) {
+                conversationError = qsTr("The saved conversation has invalid history. You can still chat in this window.")
+                return null
+            }
+        }
+        conversationRevision = result.revision
+        storeRevisionKnown = true
+        storeWritable = true
+        return result.revision ? state : null
+    }
+    function bindDocument() {
+        if (!readyDocumentIdentity || boundDocument) return
+        boundDocument = readyDocumentIdentity
+        boundStore = conversationStore
+        resetHistory()
+        const saved = loadConversation()
+        if (!saved) return
+        conversationId = saved.conversation_id
+        lastTurnId = saved.last_turn_id
+        messages = saved.messages
+        recovery = saved.recovery
+        recentActions = saved.recent_actions
+        recentQuestions = saved.recent_questions
+        insertedCardIds = saved.inserted_ids
+        restoredTarget = restoredTurnTarget()
+        restoredConversation = messages.length > 0
+        // Opening a saved transcript is a read-only action. Another window may still have
+        // the pending request. Mark it locally without advancing the persisted revision.
+        interruptOutstanding(false)
+    }
+    function restoredTurnTarget() {
+        if (!recovery.length) return null
+        const turn = recovery[recovery.length - 1]
+        const target = Plan.turnTarget(turn)
+        if (!target || target.scope !== "current" || !["applied", "unchanged"].includes(turn.status)) return target
+        const action = recentActions.find(item => item.requestId === turn.id)
+        if (action && action.ids.includes(action.focus) && workspace.cards.some(card => card.id === action.focus)
+            && action.operations.some(operation => ["add_cards", "focus_card"].includes(operation))) {
+            target.ids = [action.focus]
+            target.referenceId = action.focus
+        }
+        return target
+    }
+    function clear() {
+        if (!conversationReady) return false
+        stopWork()
+        // An explicit reset may retry a failed save at this window's known revision. Loading
+        // another window's successor here would make New conversation silently overwrite it.
+        storeWritable = storeRevisionKnown
+        resetHistory()
+        saveConversation()
+        return true
+    }
+    function storedMessage(message) {
+        let text = message.text
+        const user = messages.find(item => item.role === "user" && item.requestId === message.requestId)
+        // References are live input only. Remove any attached local URL echoed in the visible text.
+        for (const file of (user && user.attachments || [])) {
+            const url = String(file)
+            if (!url.startsWith("file:///")) continue
+            text = text.split(url).join("…")
+            try { text = text.split(decodeURIComponent(url.slice(7))).join("…") } catch (error) { }
+        }
+        if (message.artworkNote) text += "\n" + message.artworkNote
+        const stored = {role: message.role, text: Plan.byteExcerpt(text, 64 * 1024), requestId: message.requestId || ""}
+        if (message.role === "user") {
+            stored.scope = message.scope
+            stored.selectedIds = (message.selectedIds || []).slice(0, 64)
+            stored.targetNames = (message.targetNames || []).slice(0, 64).map(name => Plan.excerpt(name, 256))
+            stored.hadAttachments = !!message.hadAttachments || !!(message.attachments || []).length
+        }
+        return stored
+    }
+    function saveConversation() {
+        if (!boundDocument || !boundStore || !storeRevisionKnown) return false
+        const state = {conversation_id: conversationId, last_turn_id: lastTurnId,
+            messages: messages.map(storedMessage), recovery: recovery.slice(), recent_actions: recentActions.slice(),
+            recent_questions: recentQuestions, inserted_ids: insertedCardIds}
+        // Account for the native JSON envelope, including escaped text. Keep the latest visible
+        // history within the store's one MiB limit even when individual messages are large.
+        let bytes = CardListImport.utf8Length(JSON.stringify(state))
+        while (bytes > 960 * 1024 && state.messages.length > 1) {
+            bytes -= CardListImport.utf8Length(JSON.stringify(state.messages.shift())) + 1
+        }
+        while (bytes > 960 * 1024 && state.recent_actions.length > 1) {
+            bytes -= CardListImport.utf8Length(JSON.stringify(state.recent_actions.shift())) + 1
+        }
+        while (bytes > 960 * 1024 && state.recovery.length > 1) {
+            const index = state.recovery.findIndex(turn => turn.id !== lastTurnId
+                && !["pending", "artwork_pending", "artwork_review"].includes(turn.status))
+            if (index < 0) break
+            bytes -= CardListImport.utf8Length(JSON.stringify(state.recovery.splice(index, 1)[0])) + 1
+        }
+        const result = boundStore.save(boundDocument, conversationRevision, Plan.copy(state))
+        if (!result.ok) {
+            storeWritable = false
+            conversationError = result.error
+            return false
+        }
+        conversationRevision = result.revision
+        storeWritable = true
+        conversationError = ""
+        return true
+    }
+    function interruptOutstanding(persist = true) {
+        let changed = false
+        for (const turn of recovery.slice()) {
+            if (turn.status === "pending" || turn.status === "artwork_pending" || turn.status === "artwork_review") {
+                const text = turn.status === "pending"
+                    ? qsTr("An earlier request was interrupted. Check the saved cards before sending it again.")
+                    : qsTr("An earlier artwork candidate is unavailable. Check the saved artwork before generating again.")
+                recordOutcome(turn.id, "interrupted", text)
+                appendMessage({role: "error", text, requestId: turn.id}, false)
+                changed = true
+            }
+        }
+        if (changed && persist) saveConversation()
+    }
+    function cancelCheck(report = true) {
         const check = pendingCheck
         if (!check) return false
         pendingCheck = null
-        if (check.kind === "review" && workspace.controller.reviewing && currentTarget(check.request))
+        if (check.kind === "review" && workspace.controller.reviewing
+            && check.request.document === documentIdentity && workspace.currentSession
+            && workspace.draftSnapshot.draft_digest === check.request.digest
+            && workspace.controller.reviewGeneration === check.request.editGeneration)
             workspace.controller.invalidateReview()
         if (check.kind === "print" && check.version === workspace.cardPrint.version)
             workspace.cardPrint.closePreview()
+        if (report) appendOutcome("assistant", qsTr("Stopped checking the cards."), check.request.id, "cancelled")
+        return true
+    }
+    function stop() {
+        if (!activeRequest) return cancelCheck()
+        activeRequest.cancelled = true
+        chat.cancel()
         return true
     }
     function append(role, text, requestId = "", printPreview = null, artwork = false) {
         appendMessage({role, text, requestId, printPreview, artwork})
     }
-    function appendMessage(message) {
+    function appendMessage(message, persist = true) {
         const kept = messages.slice(-99)
         const artworkEntry = messages.find(entry => entry.artwork && entry.requestId === artworkRequestId)
         if (artworkEntry && !kept.includes(artworkEntry)) {
@@ -79,9 +285,34 @@ QtObject {
             kept.unshift(artworkEntry)
         }
         messages = [...kept, message]
+        if (persist) saveConversation()
     }
-    function fail(text, requestId = "") {
-        append("error", text, requestId)
+    function rememberRequest(request) {
+        const kept = recovery.slice(-15)
+        const outstanding = pendingArtwork && recovery.find(turn => turn.id === pendingArtwork.request.id
+            && (turn.status === "artwork_pending" || turn.status === "artwork_review"))
+        if (outstanding && !kept.includes(outstanding)) {
+            kept.shift()
+            kept.unshift(outstanding)
+        }
+        recovery = [...kept, {id: request.id, scope: request.scopeKey, ids: request.ids, affectedIds: [],
+            attachmentFree: request.allowIntent, question: request.question, outcome: "", status: "pending"}]
+    }
+    function recordOutcome(requestId, status, text, affectedIds) {
+        const turn = recovery.find(item => item.id === requestId)
+        if (!turn) return
+        if (turn.status === "pending") lastTurnId = requestId
+        recovery = recovery.map(item => item !== turn ? item : Object.assign({}, turn,
+            {status, outcome: turn.attachmentFree ? Plan.portableText(text, 1200) : "",
+                affectedIds: affectedIds || turn.affectedIds}))
+    }
+    function appendOutcome(role, text, requestId, status, affectedIds, printPreview = null, artwork = false) {
+        recordOutcome(requestId, status, text, affectedIds)
+        append(role, text, requestId, printPreview, artwork)
+    }
+    function fail(text, requestId = "", status = "failed", retire = true) {
+        appendOutcome("error", text, requestId, status)
+        if (retire && requestId && requestId === lastTurnId && chat && !chat.busy) chat.reset()
         return false
     }
     function failureMessage(code) {
@@ -105,48 +336,72 @@ QtObject {
         case "artwork_attachment": return qsTr("Attach exactly one PNG or JPEG for the artwork reference.")
         case "print_scope": return qsTr("Choose one card or All cards to run print preflight.")
         case "print_grid": return qsTr("Print preflight needs both rows and columns between 1 and 8.")
+        case "print_bleed": return qsTr("Back bleed must be between 0 and 3 mm, with at most three decimal places.")
+        case "print_offset": return qsTr("Back offsets must be between −10 and 10 mm, with at most three decimal places.")
+        case "print_rear": return qsTr("Back bleed and alignment require double-sided or backs-only printing.")
+        case "shared_back_scope": return qsTr("Choose All cards to edit the shared card back.")
+        case "shared_back": return qsTr("Use a valid RGB color and settings for the selected card back mode.")
+        case "shared_back_pin": return qsTr("The existing back image was kept. Use the card back editor to replace it with a solid color.")
+        case "shared_back_image": return qsTr("Choose Image in the card back editor before adjusting its fit or background.")
         default: return qsTr("Deck could not validate this response. Try again with a more specific request.")
         }
     }
     function stale(request) {
-        return fail(qsTr("The card or draft changed while Codex was working. Send the request again for the current draft."), request.id)
+        if (request.selectionGeneration !== selectionGeneration)
+            return fail(qsTr("The chat selection changed. Send the request again for the selected cards."), request.id, "rejected")
+        return fail(qsTr("The card or draft changed while Codex was working. Send the request again for the current draft."), request.id, "rejected")
     }
     function currentTarget(request) {
         return workspace.visible && !workspace.chatPresentationBusy && currentDraftTarget(request)
-            && focusGeneration === request.focusGeneration
+            && focusGeneration === request.focusGeneration && selectionGeneration === request.selectionGeneration
     }
     function currentDraftTarget(request) {
-        return workspace.currentSession && !workspace.dirty && !workspace.versionSaving
+        return conversationReady && request.conversationId === conversationId
+            && workspace.currentSession && !workspace.dirty && !workspace.versionSaving
             && documentIdentity === request.document
             && workspace.draftSnapshot.draft_digest === request.digest
             && workspace.draftSnapshot.expected_head === request.expectedHead
             && workspace.controller.source.revision_id === request.acceptedVersion
             && workspace.controller.reviewGeneration === request.editGeneration
     }
-    function reportRecentAction(request, operations, ids, changes = [], intent = null) {
+    function reportRecentAction(request, operations, ids, changes = [], intent = null, backChanged = false) {
         const intentBytes = request.allowIntent && intent ? CardListImport.utf8Length(JSON.stringify(intent)) : 0
-        recentActions = [...recentActions.slice(-9), {operations, ids, changes, scopeIds: request.ids,
+        const receipt = {requestId: request.id, operations, ids,
+            changes: Plan.receiptChanges(changes), scopeIds: request.ids,
             intent: intentBytes > 0 && intentBytes <= 768 ? intent : null, intentBytes,
-            digest: workspace.draftSnapshot.draft_digest, focus: workspace.selectedCardId}]
+            digest: workspace.draftSnapshot.draft_digest, focus: workspace.selectedCardId}
+        if (backChanged) receipt.backFingerprint = Plan.sharedBackFingerprint(workspace.composition)
+        recentActions = [...recentActions.slice(-9), receipt]
     }
     function recentContext(request) {
         const inScope = new Set(request.ids)
         const allowed = new Set(inScope)
         // Whole-set history may refer to chat-created cards currently in the redo stack.
         if (request.scope === "all") for (const id of insertedCardIds) allowed.add(id)
+        const wholeSet = Plan.printScope(workspace.cards, request) === "all"
+        const backFingerprint = wholeSet ? Plan.sharedBackFingerprint(workspace.composition) : null
         const actions = []
         let remainingIntents = 3, remainingBytes = 768
         for (const item of recentActions.slice().reverse()) {
+            const print = item.operations.includes("print_preflight")
+            if (print && !recovery.some(turn => turn.id === item.requestId && turn.status === "checked"
+                && compatibleScope(turn, request))) continue
             const ids = item.ids.filter(id => allowed.has(id))
             if (!ids.length) continue
             const effects = Plan.presentEffects(item, workspace.composition, allowed)
-            const current = effects.length ? effects.every(effect => effect.status === "current")
+            const backEffect = item.backFingerprint && wholeSet
+            if (item.backFingerprint && !backEffect && !effects.length) continue
+            const backCurrent = backEffect && item.backFingerprint === backFingerprint
+            const current = effects.length || backEffect ? effects.every(effect => effect.status === "current")
+                && (!backEffect || backCurrent)
                 : item.digest === request.digest
                     && (!item.operations.includes("focus_card") || item.focus === request.referenceId)
-            const record = {operations: item.operations, card_ids: ids, effects,
+            const record = {request_id: item.requestId, operations: item.operations, card_ids: ids, effects,
                 status: current ? "current" : "changed_since"}
+            if (backEffect) record.shared_back_status = backCurrent ? "current" : "changed_since"
             // Carry only locally validated settings, never the previous prompt or attachment.
             if (item.intent && current && remainingIntents > 0 && item.intentBytes <= remainingBytes
+                && (!print || Plan.resolvedPrintIntent(item.intent))
                 && item.scopeIds.every(id => inScope.has(id)) && item.ids.every(id => inScope.has(id))) {
                 record.intent = item.intent
                 --remainingIntents
@@ -158,9 +413,51 @@ QtObject {
         return actions
     }
     function previousQuestions(request) {
-        return recentQuestions.filter(turn => turn.digest === request.digest
+        return recentQuestions.filter(turn => turn.digest === request.digest && turn.scope === request.scopeKey
             && turn.ids.every(id => request.ids.includes(id))).slice(-2)
-            .map(turn => ({question: turn.question, answer: turn.answer}))
+            .map(turn => ({question: Plan.portableText(turn.question, 800), answer: Plan.portableText(turn.answer, 1200)}))
+            .filter(turn => turn.question && turn.answer)
+    }
+    function compatibleScope(turn, request) {
+        return turn.scope === request.scopeKey
+            && turn.ids.every(id => request.ids.includes(id))
+    }
+    function addConversationContext(context, request) {
+        context.conversation_id = conversationId
+        context.previous_turn_id = lastTurnId
+        context.conversation_scope = request.scopeKey
+        const previous = recovery.find(turn => turn.id === lastTurnId && compatibleScope(turn, request))
+        if (previous) {
+            const execution = {request_id: previous.id, status: previous.status}
+            const receipt = context.recent_actions.find(item => item.request_id === previous.id)
+            if (receipt) Object.assign(execution, {operations: receipt.operations, card_ids: receipt.card_ids,
+                current_status: receipt.status})
+            if (receipt || previous.affectedIds.every(id => request.ids.includes(id))) context.previous_execution = execution
+        }
+        // The current card projection is authoritative. Spend the remaining transport budget
+        // on the newest optional receipts instead of failing a large but valid card set.
+        const limit = 126 * 1024
+        const contextBytes = () => CardListImport.utf8Length(JSON.stringify(context))
+        while (contextBytes() > limit && context.recent_questions.length) context.recent_questions.shift()
+        while (contextBytes() > limit && context.recent_actions.length) context.recent_actions.shift()
+        if (contextBytes() > limit && context.previous_execution) {
+            delete context.previous_execution.operations
+            delete context.previous_execution.card_ids
+        }
+        if (contextBytes() > limit) delete context.previous_execution
+        const history = []
+        let remaining = Math.min(12 * 1024, limit - contextBytes() - 512)
+        for (const turn of recovery.slice().reverse()) {
+            if (!turn.attachmentFree || turn.status === "pending" || !compatibleScope(turn, request)
+                || !turn.affectedIds.every(id => request.ids.includes(id))) continue
+            const question = Plan.portableText(turn.question, 800)
+            if (!question) continue
+            const entry = {request_id: turn.id, question, outcome: Plan.portableText(turn.outcome, 1200), status: turn.status}
+            remaining -= CardListImport.utf8Length(JSON.stringify(entry)) + 1
+            if (remaining < 0) break
+            history.unshift(entry)
+        }
+        context.recovery_history = history
     }
     function snapshotPreview() {
         // The browse controller may still be rendering a prior draft. The primary controller
@@ -197,13 +494,14 @@ QtObject {
         const ids = Plan.targets(workspace.cards, scope, workspace.selectedCardId, selectedIds)
         if (!ids.length) return fail(qsTr("Choose at least one card before sending a message."))
         const request = {
-            id: "card-chat-" + Date.now().toString(36) + "-" + (++requestSequence).toString(36),
+            id: newIdentity("card-chat"), conversationId,
             scope, ids, referenceId: workspace.selectedCardId, document: documentIdentity,
             digest: workspace.draftSnapshot.draft_digest, expectedHead: workspace.draftSnapshot.expected_head,
             acceptedVersion: workspace.controller.source.revision_id, editGeneration: workspace.controller.reviewGeneration,
             focusGeneration, selectionGeneration, allowIntent: attachments.length === 0,
-            question: attachments.length ? "" : Plan.excerpt(text, 800)
+            question: attachments.length ? "" : Plan.portableText(text, 800)
         }
+        request.scopeKey = Plan.scopeSignature(request)
         const files = resolveAttachments(request, attachments)
         if (!files) return fail(qsTr("The current card face is still updating. Wait for its preview and send again."))
         request.artworkReferences = files.filter(file => /^file:\/\/\/.*\.(png|jpe?g)$/i.test(String(file)))
@@ -213,19 +511,67 @@ QtObject {
         const context = Plan.context(workspace.composition, request, rows, request.sourceColors,
             !!historySnapshot(false, request), !!historySnapshot(true, request),
             recentContext(request), previousQuestions(request))
-        const targetNames = workspace.cards.filter(card => ids.includes(card.id)).map(card => workspace.cardName(card))
-        appendMessage({role: "user", text, scope, selectedIds: [...selectedIds],
-            attachments: [...attachments], targetNames, requestId: request.id})
+        addConversationContext(context, request)
+        const targetNames = workspace.cards.filter(card => ids.includes(card.id)).map(card => Plan.excerpt(workspace.cardName(card), 256))
+        rememberRequest(request)
         activeRequest = request
+        appendMessage({role: "user", text, scope, selectedIds: [...selectedIds],
+            attachments: [...attachments], hadAttachments: attachments.length > 0, targetNames, requestId: request.id})
         if (chat.send(request.id, text, Plan.copy(context), Plan.wireSchema(request.id), Plan.instructions(), files)) return true
+        if (activeRequest !== request) return false
         activeRequest = null
         return fail(chat.error || qsTr("Deck could not send this message to Codex."), request.id)
+    }
+    function fieldName(field) {
+        switch (field) {
+        case "title": return qsTr("Title")
+        case "card_type": return qsTr("Type")
+        case "cost": return qsTr("Cost")
+        case "rules": return qsTr("Rules")
+        case "stats": return qsTr("Stats")
+        case "flavor": return qsTr("Flavor text")
+        case "art_prompt": return qsTr("Artwork prompt")
+        case "quantity": return qsTr("Quantity")
+        case "template_fields": return qsTr("Template text")
+        case "layout": return qsTr("Layout")
+        case "palette": return qsTr("Palette")
+        case "artwork": return qsTr("Artwork")
+        default: return qsTr("Card content")
+        }
+    }
+    function summarizeChanges(summary, changes) {
+        const lines = changes.slice(0, 3).map(change => {
+            const name = Plan.excerpt(workspace.cardName(change.after || change.before), 120)
+            if (!change.after) return qsTr("%1 · Removed").arg(name)
+            if (!change.before) return qsTr("%1 · Added").arg(name)
+            return qsTr("%1 · %2").arg(name).arg([...new Set(change.fields.map(fieldName))].join(qsTr(", ")))
+        })
+        if (changes.length > 3) lines.push(qsTr("%n more card(s).", "", changes.length - 3))
+        return [summary, ...lines].join("\n")
+    }
+    function sharedBackSummary(kit) {
+        const back = Plan.sharedBack(kit)
+        if (back.mode === "none") return qsTr("No card back")
+        if (back.mode === "solid") return qsTr("Shared card back · Solid color %1").arg(back.color)
+        const fit = back.image_fit === "cover" ? qsTr("Fill the card · crop edges") : qsTr("Show the complete image")
+        const summary = qsTr("Shared card back · Image · %1 · Background %2").arg(fit).arg(back.background_color)
+        return back.has_artwork ? summary : summary + "\n" + qsTr("Choose an accepted image before exporting card backs.")
     }
     function applyEdit(plan, request) {
         const before = workspace.composition
         const edited = !Plan.equal(before, plan.next)
         if (edited && !workspace.saveEdit(plan.next))
             return fail(workspace.localError || workspace.controller.error || qsTr("Deck could not save these edits."), request.id)
+        if (plan.operations.includes("set_shared_back")) {
+            const changed = !Plan.equal(before.back, workspace.composition.back)
+            if (changed) reportRecentAction(request, plan.operations, request.ids, [],
+                [Object.assign({operation: "set_shared_back"}, Plan.sharedBack(workspace.composition))], true)
+            const summary = changed ? qsTr("Updated the shared card back for all cards.")
+                : qsTr("The shared card back already matches these settings.")
+            appendOutcome("assistant", summary + "\n" + sharedBackSummary(workspace.composition),
+                request.id, changed ? "applied" : "unchanged", request.ids)
+            return true
+        }
         if (plan.focusId) workspace.revealCard(plan.focusId)
         if (edited) {
             insertedCardIds = [...new Set([...insertedCardIds, ...plan.inserted])].slice(-64)
@@ -234,17 +580,20 @@ QtObject {
             if (plan.focusId && !ids.includes(plan.focusId)) ids.push(plan.focusId)
             reportRecentAction(request, plan.operations, ids, changes, plan.intent)
             if (plan.createdFromStarter) {
-                append("assistant", qsTr("Created %n card(s).", "", changes.length), request.id)
+                appendOutcome("assistant", summarizeChanges(qsTr("Created %n card(s).", "", changes.length), changes),
+                    request.id, "applied", ids)
                 return true
             }
             const count = changes.length - plan.inserted.length
             const added = plan.inserted.length ? qsTr("Added %n card(s).", "", plan.inserted.length) : ""
             const updated = count ? qsTr("Updated %n card(s).", "", count) : ""
-            append("assistant", [added, updated].filter(text => text.length).join(" "), request.id)
+            appendOutcome("assistant", summarizeChanges([added, updated].filter(text => text.length).join(" "), changes),
+                request.id, "applied", ids)
         } else if (plan.focusId) {
             reportRecentAction(request, ["focus_card"], [plan.focusId])
-            append("assistant", qsTr("Selected %1.").arg(workspace.cardName(workspace.currentCard)), request.id)
-        } else append("assistant", qsTr("The cards already match these edits."), request.id)
+            appendOutcome("assistant", qsTr("Selected %1.").arg(workspace.cardName(workspace.currentCard)),
+                request.id, "unchanged", [plan.focusId])
+        } else appendOutcome("assistant", qsTr("The cards already match these edits."), request.id, "unchanged")
         return true
     }
     function restore(redo, request) {
@@ -254,8 +603,14 @@ QtObject {
         if (!workspace.restoreDraft(redo))
             return fail(workspace.controller.error || qsTr("Deck could not restore this draft edit."), request.id)
         const changes = Plan.cardChanges(before, workspace.composition)
-        reportRecentAction(request, [redo ? "redo" : "undo"], changes.length ? changes.map(change => change.id) : request.ids, changes)
-        append("assistant", redo ? qsTr("Redid the latest draft edit.") : qsTr("Undid the latest draft edit."), request.id)
+        const backChanged = !Plan.equal(before.back, workspace.composition.back)
+        const ids = backChanged ? [...new Set([...request.ids, ...changes.map(change => change.id)])]
+            : changes.length ? changes.map(change => change.id) : request.ids
+        reportRecentAction(request, [redo ? "redo" : "undo"], ids, changes, null, backChanged)
+        let summary = summarizeChanges(redo ? qsTr("Redid the latest draft edit.")
+            : qsTr("Undid the latest draft edit."), changes)
+        if (backChanged) summary += "\n" + sharedBackSummary(workspace.composition)
+        appendOutcome("assistant", summary, request.id, "applied", ids)
         return true
     }
     function beginReview(request, print = null) {
@@ -293,7 +648,7 @@ QtObject {
             if (issues.length > 6) summary += "\n" + qsTr("%n more card(s) need attention.", "", issues.length - 6)
         } else summary += " " + qsTr("Deck found no card content or layout issues.")
         reportRecentAction(request, ["review"], request.ids)
-        append("assistant", summary, request.id)
+        appendOutcome("assistant", summary, request.id, "checked", request.ids)
     }
     function cardIssue(row) {
         const card = workspace.cards.find(card => card.id === row.id)
@@ -320,7 +675,7 @@ QtObject {
             return fail(qsTr("Print preflight was superseded by another print request."), request.id)
         const paper = action.paper === "letter" ? qsTr("US Letter") : qsTr("A4")
         const options = {paper: action.paper, margin_mm: 5, cut_line_style: "dashed_grid", gap_mm: 0.2, stroke_width_mm: 0.2}
-        const imposition = {sides: action.sides, content: "quantities"}
+        const imposition = Object.assign({sides: action.sides, content: "quantities"}, action.rear)
         const size = (snapshotPreview().template || {}).print_size_mm
         let layout
         if (action.columns === null && size) {
@@ -343,8 +698,8 @@ QtObject {
         const target = {artifact_id: workspace.draftSnapshot.artifact_id, draft_digest: request.digest}
         if (!workspace.cardPrint.preflightDraft(target, options, imposition))
             return fail(qsTr("Deck could not start print preflight."), request.id)
-        const intent = {operation: "print_preflight", scope: printScope, paper: action.paper, sides: action.sides,
-            columns: imposition.columns || null, rows: imposition.rows || null}
+        const intent = Object.assign({operation: "print_preflight", scope: printScope, paper: action.paper, sides: action.sides,
+            columns: imposition.columns || null, rows: imposition.rows || null}, action.rear)
         pendingCheck = {kind: "print", request, version: workspace.cardPrint.version, paper, sides, layout, intent,
             options, imposition}
         return true
@@ -360,8 +715,14 @@ QtObject {
                 : workspace.cardName(workspace.cards.find(card => card.id === check.request.ids[0]))
             reportRecentAction(check.request, ["print_preflight"], check.request.ids, [], [check.intent])
             const printPreview = {request: check.request, options: check.options, imposition: check.imposition}
-            append("assistant", qsTr("Print preflight passed for %1 · %2 · %3 · %4.").arg(scope)
-                .arg(check.paper).arg(check.layout).arg(check.sides), check.request.id, printPreview)
+            let summary = qsTr("Print preflight passed for %1 · %2 · %3 · %4.").arg(scope)
+                .arg(check.paper).arg(check.layout).arg(check.sides)
+            if (check.imposition.sides !== "fronts") {
+                const edge = check.imposition.flip_edge === "short" ? qsTr("Short edge") : qsTr("Long edge")
+                summary += "\n" + qsTr("Back bleed %1 mm · %2 · Back offset X %3 mm, Y %4 mm.")
+                    .arg(check.imposition.back_bleed_mm).arg(edge).arg(check.imposition.back_offset_x_mm).arg(check.imposition.back_offset_y_mm)
+            }
+            appendOutcome("assistant", summary, check.request.id, "checked", check.request.ids, printPreview)
         } finally {
             if (pendingCheck === check) pendingCheck = null
         }
@@ -373,7 +734,8 @@ QtObject {
     function openPrintPreview(message) {
         if (!canSend || chat.busy || !printPreviewCurrent(message)) return false
         if (workspace.openPrintLayout(message.printPreview)) return true
-        return fail(workspace.cardPrint.error || qsTr("Deck could not open the print preview."), message.requestId)
+        append("error", workspace.cardPrint.error || qsTr("Deck could not open the print preview."), message.requestId)
+        return false
     }
     function artworkPrompt(action) {
         const preview = snapshotPreview()
@@ -399,9 +761,35 @@ QtObject {
         if (artworkController.chatRequestId !== request.id)
             return fail(qsTr("Deck could not start artwork generation for this card."), request.id)
         pendingArtwork = {request, name, cardId: action.card_id}
+        recordOutcome(request.id, "artwork_pending", qsTr("Artwork generation is pending review."), [action.card_id])
         if (started && followUp.length) append("assistant", followUp, request.id)
         append("assistant", qsTr("Artwork for %1").arg(name), request.id, null, true)
+        refreshArtworkOutcome()
         return started
+    }
+    function refreshArtworkOutcome() {
+        if (decidingArtwork || !artworkRequestId) return
+        const requestId = artworkRequestId
+        const current = recovery.find(turn => turn.id === requestId)
+        if (!current || !["artwork_pending", "artwork_review"].includes(current.status)) return
+        let status, text
+        if (artworkReady) {
+            status = "artwork_review"
+            text = qsTr("An artwork candidate is ready for review.")
+        } else if (artworkController.error.length) {
+            status = "failed"
+            text = qsTr("Artwork generation failed.")
+        } else if (!artworkController.busy) {
+            status = "cancelled"
+            text = qsTr("Artwork generation was cancelled.")
+        } else return
+        if (status === current.status) return
+        recordOutcome(requestId, status, text)
+        if (status === "failed" || status === "cancelled") {
+            const message = messages.find(item => item.artwork && item.requestId === requestId)
+            if (message) message.artworkNote = text
+        }
+        saveConversation()
     }
     function ownsArtwork(message) {
         return !!artworkRequestId && message && message.artwork && message.requestId === artworkRequestId
@@ -413,29 +801,34 @@ QtObject {
     }
     function discardArtwork(message) {
         if (!ownsArtwork(message) || !artworkReady) return false
-        artworkController.discard()
         pendingArtwork = null
-        append("assistant", qsTr("Kept the card unchanged."), message.requestId)
+        artworkController.discard()
+        appendOutcome("assistant", qsTr("Kept the card unchanged."), message.requestId, "declined")
         return true
     }
     function applyArtwork(message) {
         if (!ownsArtwork(message) || !artworkCanApply) return false
         const {request, name, cardId} = pendingArtwork
         const before = workspace.composition
-        if (!workspace.applyCodexArtwork()) {
+        decidingArtwork = true
+        let applied
+        try { applied = workspace.applyCodexArtwork() } finally { decidingArtwork = false }
+        if (!applied) {
             if (artworkError.length) return false
-            return fail(workspace.localError || workspace.controller.error || qsTr("Deck could not save these edits."), request.id)
+            append("error", workspace.localError || workspace.controller.error || qsTr("Deck could not save these edits."), request.id)
+            return false
         }
         pendingArtwork = null
         const changes = Plan.cardChanges(before, workspace.composition)
         reportRecentAction(request, ["generate_artwork"], [cardId], changes)
-        append("assistant", qsTr("Updated the artwork for %1.").arg(name), request.id)
+        appendOutcome("assistant", qsTr("Updated the artwork for %1.").arg(name), request.id, "applied", [cardId])
         return true
     }
     function finish(requestId, result) {
         const request = activeRequest
         if (!request || request.id !== requestId) return
         try {
+            if (request.cancelled) return fail(qsTr("Stopped waiting for Codex."), request.id, "cancelled")
             return applyResponse(request, result)
         } finally {
             if (activeRequest === request) activeRequest = null
@@ -449,13 +842,14 @@ QtObject {
             plan = Plan.prepare(response, request, workspace.composition, request.sourceColors,
                 ids => workspace.nextCardId(ids))
         } catch (error) {
-            return fail(failureMessage(error.message), request.id)
+            return fail(failureMessage(error.message), request.id, "rejected")
         }
         switch (plan.kind) {
         case "answer":
-            if (request.question.length) recentQuestions = [...recentQuestions.slice(-3), {ids: request.ids,
-                digest: request.digest, question: request.question, answer: Plan.excerpt(plan.text, 1200)}]
-            append("assistant", plan.text, request.id)
+            const answer = Plan.portableText(plan.text, 1200)
+            if (request.question.length && answer.length) recentQuestions = [...recentQuestions.slice(-3), {ids: request.ids,
+                scope: request.scopeKey, digest: request.digest, question: request.question, answer}]
+            appendOutcome("assistant", plan.text, request.id, "replied")
             return
         case "edit": return applyEdit(plan, request)
         case "undo": return restore(false, request)
@@ -471,9 +865,14 @@ QtObject {
         function onCompleted(requestId, result) { root.finish(requestId, result) }
         function onFailed(requestId, message) {
             if (!root.activeRequest || root.activeRequest.id !== requestId) return
+            const cancelled = root.activeRequest.cancelled
             root.activeRequest = null
-            root.fail(message, requestId)
+            root.fail(message, requestId, cancelled ? "cancelled" : "failed", false)
         }
+    }
+    property Connections artworkSignals: Connections {
+        target: root.artworkController
+        function onChanged() { root.refreshArtworkOutcome() }
     }
     property Connections workspaceSignals: Connections {
         target: root.workspace

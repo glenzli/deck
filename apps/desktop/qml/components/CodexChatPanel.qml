@@ -25,11 +25,19 @@ Item {
     property string draftIdentity: ""
     // Unsent input stays in this window and is restored only for the same card set.
     property var unsentDrafts: new Map()
+    property var composerTarget: null
+    property var restoredDraftTarget: null
+    property string restoredDraftIdentity: ""
+    property bool restoredDraftNeedsTarget: false
+    readonly property bool hasRestoredUnsentDraft: restoredDraftIdentity.length > 0
+        && restoredDraftIdentity === identity && (prompt.text.length > 0 || attachments.length > 0)
     property var displayedMessages: []
     property var messagesByIndex: ({})
     property int nextMessageIndex: 0
     readonly property var inputMethod: Qt.inputMethod
     signal settingsRequested()
+    signal newProjectRequested()
+    signal openProjectRequested()
     signal focusReturned()
     signal artworkPreviewRequested(var reply, Item focusItem)
 
@@ -55,6 +63,7 @@ Item {
     readonly property var lastUserMessage: lastMessage(true)
     readonly property bool mayRetry: !!lastUserMessage && !chat.busy && !actions.working
         && !prompt.text.length && !attachments.length && !prompt.inputMethodComposing
+        && (!lastUserMessage.hadAttachments || (lastUserMessage.attachments || []).length > 0)
     readonly property bool maySend: actions.canSend && !actions.working && !actions.artworkBusy
         && !chat.busy && !chat.loadingModels
         && !!chat.model && prompt.text.trim().length > 0 && !prompt.inputMethodComposing
@@ -123,9 +132,31 @@ Item {
         if (!identity.length) return
         open = true
         prompt.forceActiveFocus(Qt.ShortcutFocusReason)
+        Qt.callLater(rememberComposerTarget)
         if (!modelPicker.models.length && !chat.busy && !chat.loadingModels) chat.refreshModels()
     }
+    function startWithBrief(text) {
+        if (!open || !identity.length || !text.trim().length) return false
+        scope = "current"
+        selection = []
+        attachments = []
+        prompt.text = text
+        prompt.forceActiveFocus(Qt.OtherFocusReason)
+        prompt.cursorPosition = prompt.length
+        return true
+    }
+    function restoreScope(value, ids) {
+        selection = value === "selected" ? ids.slice() : []
+        scope = value
+        notice = ""
+    }
+    function requireNewTarget() {
+        selection = []
+        scope = "selected"
+        notice = qsTr("The previous target is unavailable. Choose the cards to continue.")
+    }
     function hide() {
+        rememberComposerTarget()
         if (prompt.inputMethodComposing) inputMethod.commit()
         options.close()
         attachmentOptions.close()
@@ -133,6 +164,14 @@ Item {
         scopePicker.popup.close()
         modelPicker.closePopup()
         open = false
+    }
+    function rememberComposerTarget() {
+        // Bind only after the current card and project identities have settled.
+        if (!open || !identity.length || identity !== draftIdentity || restoredDraftNeedsTarget) return
+        const ids = scope === "current" ? [currentCardId]
+            : scope === "selected" ? selectedCardIds.slice() : cards.map(card => card.id)
+        composerTarget = currentCardId.length && ids.length
+            ? {document: identity, scope, ids, referenceId: currentCardId} : null
     }
     function restoreArtworkPreviewFocus(focusItem) {
         if (focusItem && focusItem.visible && focusItem.enabled)
@@ -152,7 +191,11 @@ Item {
             const files = attachments.filter(file => !isCardFace(file))
             unsentDrafts.delete(draftIdentity)
             if (prompt.text.length || files.length) {
-                unsentDrafts.set(draftIdentity, {text: prompt.text, attachments: files})
+                const target = composerTarget && composerTarget.document === draftIdentity
+                    ? composerTarget
+                    : restoredDraftNeedsTarget && restoredDraftIdentity === draftIdentity
+                        ? restoredDraftTarget : null
+                unsentDrafts.set(draftIdentity, {text: prompt.text, attachments: files, target})
                 if (unsentDrafts.size > 8) {
                     unsentDrafts.delete(unsentDrafts.keys().next().value)
                     replacedUnsentDraft = true
@@ -162,7 +205,11 @@ Item {
         prompt.text = restored ? restored.text : ""
         attachments = restored ? restored.attachments : []
         draftIdentity = identity
-        scope = "current"
+        composerTarget = null
+        restoredDraftTarget = restored ? restored.target : null
+        restoredDraftIdentity = restored ? identity : ""
+        restoredDraftNeedsTarget = !!restored
+        scope = restored ? "selected" : "current"
         selection = []
         notice = replacedUnsentDraft ? qsTr("Deck keeps unsent chat drafts for eight other card sets.") : ""
     }
@@ -177,6 +224,7 @@ Item {
     function addCards(ids) {
         selection = Array.from(new Set(selectedCardIds.concat(ids)))
         scope = "selected"
+        if (selection.length) notice = ""
     }
     function clearSelection() {
         selection = []
@@ -207,6 +255,9 @@ Item {
         if (actions.submit(prompt.text, scope, selectedCardIds.slice(), attachments.slice())) {
             prompt.clear()
             attachments = []
+            restoredDraftIdentity = ""
+            restoredDraftTarget = null
+            restoredDraftNeedsTarget = false
             notice = ""
         }
         prompt.forceActiveFocus(Qt.OtherFocusReason)
@@ -228,7 +279,11 @@ Item {
     onCurrentCardIdChanged: {
         if (attachments.some(file => isCardFace(file) && file.cardId !== currentCardId))
             attachments = attachments.filter(file => !isCardFace(file) || file.cardId === currentCardId)
+        Qt.callLater(rememberComposerTarget)
     }
+    onScopeChanged: Qt.callLater(rememberComposerTarget)
+    onSelectionChanged: Qt.callLater(rememberComposerTarget)
+    onCardsChanged: Qt.callLater(rememberComposerTarget)
     Component.onCompleted: {
         switchDraft()
         syncMessages()
@@ -423,13 +478,16 @@ Item {
                 Layout.leftMargin: turnSpinner.visible ? 0 : Theme.spaceXs
                 readonly property string issue: root.notice || root.attachmentError
                     || (root.chat.error.length && (!root.latestReply || root.latestReply.text !== root.chat.error)
-                        ? root.chat.error : "")
+                        ? root.chat.error : "") || root.actions.conversationError
                 text: {
                     if (issue.length) return issue
                     if (root.chat.loadingModels) return ""
                     if (root.chat.busy) return root.chat.status || qsTr("Codex is working…")
                     if (root.actions.artworkBusy) return qsTr("Generating artwork…")
                     if (root.actions.working) return qsTr("Checking the draft…")
+                    if (root.chat.sessionState === "continued") return qsTr("Conversation continued")
+                    if (root.chat.sessionState === "restored" || root.actions.restoredConversation)
+                        return qsTr("Conversation restored")
                     return root.chat.model.length ? qsTr("Ready") : ""
                 }
                 color: issue.length ? Theme.danger : Theme.muted
@@ -707,7 +765,7 @@ Item {
                 border.width: scopePicker.visualFocus ? 1 : 0
                 border.color: Theme.focusRing
             }
-            onActivated: root.scope = currentValue
+            onActivated: { root.scope = currentValue; root.notice = "" }
         }
         Rectangle {
             id: composer
@@ -873,8 +931,7 @@ Item {
                             color: sendButton.enabled ? "#ffffff" : Theme.disabled
                         }
                         onClicked: {
-                            if (root.chat.busy) root.chat.cancel()
-                            else if (root.actions.pendingCheck) root.actions.cancelCheck()
+                            if (mayStop) root.actions.stop()
                             else root.submit()
                         }
                     }
@@ -894,6 +951,19 @@ Item {
     ShapeMenu {
         id: options
         popupType: Popup.Item
+        ShapeMenuItem {
+            objectName: "deckCodexChatCreateProject"
+            text: qsTr("Create with chat…")
+            enabled: !root.chat.busy && !root.actions.working && !root.actions.artworkBusy
+            onTriggered: root.newProjectRequested()
+        }
+        ShapeMenuItem {
+            objectName: "deckCodexChatOpenProject"
+            text: qsTr("Open project in chat…")
+            enabled: !root.chat.busy && !root.actions.working && !root.actions.artworkBusy
+            onTriggered: root.openProjectRequested()
+        }
+        ShapeMenuSeparator {}
         ShapeMenuItem {
             objectName: "deckCodexChatRetry"
             text: qsTr("Reuse last message")

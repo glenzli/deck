@@ -309,8 +309,40 @@
             <translation>打印预检的行数和列数都必须在 1 到 8 之间。</translation>
         </message>
         <message>
+            <source>Back bleed must be between 0 and 3 mm, with at most three decimal places.</source>
+            <translation>卡背出血量须在 0 至 3 毫米之间，最多保留三位小数。</translation>
+        </message>
+        <message>
+            <source>Back offsets must be between −10 and 10 mm, with at most three decimal places.</source>
+            <translation>背面偏移量须在 −10 至 10 毫米之间，最多保留三位小数。</translation>
+        </message>
+        <message>
+            <source>Back bleed and alignment require double-sided or backs-only printing.</source>
+            <translation>请使用双面或仅背面打印来设置卡背出血与对齐。</translation>
+        </message>
+        <message>
+            <source>Choose All cards to edit the shared card back.</source>
+            <translation>请选择“全部卡片”来编辑统一卡背。</translation>
+        </message>
+        <message>
+            <source>Use a valid RGB color and settings for the selected card back mode.</source>
+            <translation>请输入有效的 RGB 颜色，并使用适合当前卡背模式的设置。</translation>
+        </message>
+        <message>
+            <source>The existing back image was kept. Use the card back editor to replace it with a solid color.</source>
+            <translation>已保留现有卡背图片。若要改为纯色，请在卡背编辑器中操作。</translation>
+        </message>
+        <message>
+            <source>Choose Image in the card back editor before adjusting its fit or background.</source>
+            <translation>请先在卡背编辑器中选择“图片”，再调整适配方式或背景色。</translation>
+        </message>
+        <message>
             <source>Deck could not validate this response. Try again with a more specific request.</source>
             <translation>Deck 无法验证此回复。请将要求写得更具体后重试。</translation>
+        </message>
+        <message>
+            <source>The chat selection changed. Send the request again for the selected cards.</source>
+            <translation>会话的卡片选择已变化，请针对当前选中的卡片重新发送请求。</translation>
         </message>
         <message>
             <source>The card or draft changed while Codex was working. Send the request again for the current draft.</source>
@@ -337,8 +369,110 @@
             <translation>Deck 无法将这条消息发送给 Codex。</translation>
         </message>
         <message>
+            <source>Title</source>
+            <translation>标题</translation>
+        </message>
+        <message>
+            <source>Type</source>
+            <translation>类型</translation>
+        </message>
+        <message>
+            <source>Cost</source>
+            <translation>费用</translation>
+        </message>
+        <message>
+            <source>Rules</source>
+            <translation>规则</translation>
+        </message>
+        <message>
+            <source>Stats</source>
+            <translation>数值</translation>
+        </message>
+        <message>
+            <source>Flavor text</source>
+            <translation>背景文字</translation>
+        </message>
+        <message>
+            <source>Artwork prompt</source>
+            <translation>插图描述</translation>
+        </message>
+        <message>
+            <source>Quantity</source>
+            <translation>数量</translation>
+        </message>
+        <message>
+            <source>Template text</source>
+            <translation>模板文字</translation>
+        </message>
+        <message>
+            <source>Layout</source>
+            <translation>版式</translation>
+        </message>
+        <message>
+            <source>Palette</source>
+            <translation>配色</translation>
+        </message>
+        <message>
+            <source>Artwork</source>
+            <translation>插图</translation>
+        </message>
+        <message>
+            <source>Card content</source>
+            <translation>卡片内容</translation>
+        </message>
+        <message>
+            <source>%1 · Removed</source>
+            <translation>%1 · 已移除</translation>
+        </message>
+        <message>
+            <source>%1 · Added</source>
+            <translation>%1 · 已添加</translation>
+        </message>
+        <message>
+            <source>, </source>
+            <translation>、</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n more card(s).</source>
+            <translation>
+                <numerusform>还有 %n 张卡片。</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>No card back</source>
+            <translation>无卡背</translation>
+        </message>
+        <message>
+            <source>Shared card back · Solid color %1</source>
+            <translation>统一卡背 · 纯色 %1</translation>
+        </message>
+        <message>
+            <source>Fill the card · crop edges</source>
+            <translation>填满卡面 · 裁去边缘</translation>
+        </message>
+        <message>
+            <source>Show the complete image</source>
+            <translation>完整显示图片</translation>
+        </message>
+        <message>
+            <source>Shared card back · Image · %1 · Background %2</source>
+            <translation>统一卡背 · 图片 · %1 · 背景色 %2</translation>
+        </message>
+        <message>
+            <source>Choose an accepted image before exporting card backs.</source>
+            <translation>导出卡背前，请先选择已采用的图片。</translation>
+        </message>
+        <message>
             <source>Deck could not save these edits.</source>
             <translation>Deck 无法保存这些修改。</translation>
+        </message>
+        <message>
+            <source>Updated the shared card back for all cards.</source>
+            <translation>已更新整套卡片的统一卡背。</translation>
+        </message>
+        <message>
+            <source>The shared card back already matches these settings.</source>
+            <translation>统一卡背已符合这些设置。</translation>
         </message>
         <message numerus="yes">
             <source>Created %n card(s).</source>
@@ -397,6 +531,22 @@
             </translation>
         </message>
         <message>
+            <source>Short edge</source>
+            <translation>短边翻转</translation>
+        </message>
+        <message>
+            <source>Long edge</source>
+            <translation>长边翻转</translation>
+        </message>
+        <message>
+            <source>Back bleed %1 mm · %2 · Back offset X %3 mm, Y %4 mm.</source>
+            <translation>卡背出血 %1 毫米 · %2 · 背面水平偏移 %3 毫米，垂直偏移 %4 毫米。</translation>
+        </message>
+        <message>
+            <source>Stopped waiting for Codex.</source>
+            <translation>已停止等待 Codex。</translation>
+        </message>
+        <message>
             <source>%1 · %2</source>
             <translation>%1 · %2</translation>
         </message>
@@ -409,6 +559,26 @@
         <message>
             <source>The saved draft changed. Generate again from the current card.</source>
             <translation>保存的草稿已变化，请从当前卡片重新生成。</translation>
+        </message>
+        <message>
+            <source>Conversation history is unavailable. You can still chat in this window.</source>
+            <translation>当前无法使用会话记录。仍可在此窗口继续对话。</translation>
+        </message>
+        <message>
+            <source>The saved conversation has invalid history. You can still chat in this window.</source>
+            <translation>保存的会话记录无效。仍可在此窗口继续对话。</translation>
+        </message>
+        <message>
+            <source>An earlier request was interrupted. Check the saved cards before sending it again.</source>
+            <translation>之前的请求已中断。重新发送前，请核对已保存的卡片。</translation>
+        </message>
+        <message>
+            <source>An earlier artwork candidate is unavailable. Check the saved artwork before generating again.</source>
+            <translation>之前的候选插图已不可用。重新生成前，请核对已保存的插图。</translation>
+        </message>
+        <message>
+            <source>Stopped checking the cards.</source>
+            <translation>已停止检查卡片。</translation>
         </message>
         <message>
             <source>Generating artwork needs one card that shows artwork and a valid image brief.</source>
@@ -515,8 +685,24 @@
             <translation>Deck 无法开始为这张卡片生成插图。</translation>
         </message>
         <message>
+            <source>Artwork generation is pending review.</source>
+            <translation>插图生成后等待审阅。</translation>
+        </message>
+        <message>
             <source>Artwork for %1</source>
             <translation>“%1”的插图</translation>
+        </message>
+        <message>
+            <source>An artwork candidate is ready for review.</source>
+            <translation>候选插图已生成，等待审阅。</translation>
+        </message>
+        <message>
+            <source>Artwork generation failed.</source>
+            <translation>插图生成失败。</translation>
+        </message>
+        <message>
+            <source>Artwork generation was cancelled.</source>
+            <translation>插图生成已取消。</translation>
         </message>
         <message>
             <source>Kept the card unchanged.</source>
@@ -2142,6 +2328,10 @@
             <translation>背面偏移需在 −10 至 10 毫米之间，卡面和裁切线须保持在纸张内。请减小偏移或卡片尺寸。</translation>
         </message>
         <message>
+            <source>Back bleed must be between 0 and 3 mm and stay on the paper. Reduce bleed or offsets, or increase the margin.</source>
+            <translation>卡背出血须在 0 至 3 毫米之间，并保持在纸张范围内。请减小出血量或偏移量，或增大纸张边距。</translation>
+        </message>
+        <message>
             <source>An image is too narrow or wide for edge cropping. Go back to cards and choose Show the complete image, or use artwork with more suitable proportions.</source>
             <translation>有图片过窄或过宽，无法裁边填满。请返回卡牌，选择“完整显示图片”，或使用比例更合适的图片。</translation>
         </message>
@@ -2235,6 +2425,14 @@
         <message>
             <source>US Letter · 8.5 × 11 in</source>
             <translation>US Letter · 8.5 × 11 英寸</translation>
+        </message>
+        <message>
+            <source>Back bleed (mm)</source>
+            <translation>卡背出血（毫米）</translation>
+        </message>
+        <message>
+            <source>Bleed extends artwork beyond the trim. Set to 0 to disable. With bleed, cut along the front guides. Back guides appear only in the preview.</source>
+            <translation>出血将卡背图案延伸至裁切边界之外。设为 0 可关闭出血。启用出血时，请沿正面裁切线裁切，背面裁切线仅在预览中显示。</translation>
         </message>
         <message>
             <source>Cards on the sheet</source>
@@ -3031,6 +3229,10 @@
             <translation>卡面 · %1</translation>
         </message>
         <message>
+            <source>The previous target is unavailable. Choose the cards to continue.</source>
+            <translation>上一轮的目标已不可用，请选择要继续编辑的卡片。</translation>
+        </message>
+        <message>
             <source>Deck keeps unsent chat drafts for eight other card sets.</source>
             <translation>Deck 会保留最近八套其他卡组中未发送的对话草稿。</translation>
         </message>
@@ -3083,6 +3285,14 @@
             <translation>正在检查草稿…</translation>
         </message>
         <message>
+            <source>Conversation continued</source>
+            <translation>会话已续接</translation>
+        </message>
+        <message>
+            <source>Conversation restored</source>
+            <translation>会话已恢复</translation>
+        </message>
+        <message>
             <source>Ready</source>
             <translation>已就绪</translation>
         </message>
@@ -3093,6 +3303,14 @@
         <message>
             <source>Describe an edit…</source>
             <translation>描述你想修改的地方…</translation>
+        </message>
+        <message>
+            <source>Create with chat…</source>
+            <translation>通过会话创建…</translation>
+        </message>
+        <message>
+            <source>Open project in chat…</source>
+            <translation>打开项目并进入会话…</translation>
         </message>
         <message>
             <source>CLI settings…</source>
@@ -3177,6 +3395,41 @@
         <message>
             <source>Images and text (*.png *.jpg *.jpeg *.txt *.md *.markdown *.csv *.tsv *.json)</source>
             <translation>图片和文本 (*.png *.jpg *.jpeg *.txt *.md *.markdown *.csv *.tsv *.json)</translation>
+        </message>
+    </context>
+    <context>
+        <name>CodexConversationStore</name>
+        <message>
+            <source>The card set has no valid conversation identity.</source>
+            <translation>当前卡组没有有效的会话标识。</translation>
+        </message>
+        <message>
+            <source>Could not read the saved conversation. The saved file was kept.</source>
+            <translation>无法读取已保存的会话。原会话文件已保留。</translation>
+        </message>
+        <message>
+            <source>Could not save the conversation. Its history is incomplete or invalid.</source>
+            <translation>无法保存会话。会话记录不完整或无效。</translation>
+        </message>
+        <message>
+            <source>The conversation history is too large to save.</source>
+            <translation>会话记录过大，无法保存。</translation>
+        </message>
+        <message>
+            <source>Could not protect the local conversation files. Check the permissions and try again.</source>
+            <translation>无法保护本地会话文件。请检查权限后重试。</translation>
+        </message>
+        <message>
+            <source>The conversation is busy. Try again.</source>
+            <translation>会话正在使用中，请重试。</translation>
+        </message>
+        <message>
+            <source>The conversation was changed in another window. Reopen the card set to reload it.</source>
+            <translation>会话已在另一个窗口中修改。请重新打开卡组以恢复最新记录。</translation>
+        </message>
+        <message>
+            <source>Could not save the conversation. Try again.</source>
+            <translation>无法保存会话，请重试。</translation>
         </message>
     </context>
     <context>
@@ -3361,6 +3614,14 @@
             <translation>项目</translation>
         </message>
         <message>
+            <source>Untitled</source>
+            <translation>未命名</translation>
+        </message>
+        <message>
+            <source>Remove %1 from recent projects</source>
+            <translation>从最近项目中移除“%1”</translation>
+        </message>
+        <message>
             <source>Not saved</source>
             <translation>尚未保存</translation>
         </message>
@@ -3455,6 +3716,22 @@
         <message>
             <source>Cancel return</source>
             <translation>取消返回</translation>
+        </message>
+        <message>
+            <source>Card editor &amp; printing</source>
+            <translation>卡牌编辑与打印</translation>
+        </message>
+        <message>
+            <source>Start with a brief for your card set</source>
+            <translation>用一段描述开始创作卡组</translation>
+        </message>
+        <message>
+            <source>Open a local .deck project folder</source>
+            <translation>打开本地 .deck 项目文件夹</translation>
+        </message>
+        <message>
+            <source>Create manually</source>
+            <translation>手动创建</translation>
         </message>
         <message>
             <source>Open original card</source>
@@ -3605,12 +3882,12 @@
             <translation>保存</translation>
         </message>
         <message>
-            <source>Dismiss</source>
-            <translation>关闭提示</translation>
+            <source>Create with chat…</source>
+            <translation>通过会话创建…</translation>
         </message>
         <message>
-            <source>Start a card project</source>
-            <translation>新建卡牌项目</translation>
+            <source>Dismiss</source>
+            <translation>关闭提示</translation>
         </message>
         <message>
             <source>Blank project…</source>
@@ -3627,6 +3904,10 @@
         <message>
             <source>Recent projects</source>
             <translation>最近项目</translation>
+        </message>
+        <message>
+            <source>Removing a recent entry keeps the local project folder.</source>
+            <translation>移除最近记录时保留本地项目文件夹。</translation>
         </message>
         <message>
             <source>No recent projects</source>
@@ -3649,12 +3930,28 @@
             <translation>从清单新建项目</translation>
         </message>
         <message>
+            <source>Create a project with chat</source>
+            <translation>通过会话创建项目</translation>
+        </message>
+        <message>
             <source>Save location</source>
             <translation>保存位置</translation>
         </message>
         <message>
             <source>Template source</source>
             <translation>模板来源</translation>
+        </message>
+        <message>
+            <source>What would you like to create?</source>
+            <translation>想制作什么样的卡片？</translation>
+        </message>
+        <message>
+            <source>Describe the card set you want to make…</source>
+            <translation>描述你想制作的卡组…</translation>
+        </message>
+        <message>
+            <source>Create and open chat</source>
+            <translation>创建并打开会话</translation>
         </message>
         <message>
             <source>Card text · Infer Runtime</source>

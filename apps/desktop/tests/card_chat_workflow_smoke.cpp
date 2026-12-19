@@ -4,6 +4,7 @@
 #include "codex_chat_controller.hpp"
 #include "codex_chat_input.hpp"
 #include "codex_cli_settings.hpp"
+#include "codex_conversation_store.hpp"
 #include "deck_document_controller.hpp"
 #include "desktop_backend.hpp"
 
@@ -85,6 +86,13 @@ class ChatTransport final : public QObject {
         artworkData_.clear();
         busy_ = false;
         emit busyChanged();
+    }
+    Q_INVOKABLE void cancel() {
+        if (!busy_)
+            return;
+        busy_ = false;
+        emit busyChanged();
+        emit failed(requestId, "Codex chat cancelled.");
     }
     Q_INVOKABLE QString artworkReference(const QString& id, const QUrl& selected) const {
         return completing_ && id == requestId && selected == artworkSource_ ? artworkData_
@@ -326,6 +334,22 @@ QJsonObject edit(
 QJsonObject action(const char* type) {
     return {{"type", type}};
 }
+QJsonObject printAction(const char* sides = "fronts") {
+    return {
+        {"type", "print_preflight"},
+        {"paper", "a4"},
+        {"sides", sides},
+        {"columns", 2},
+        {"rows", 3},
+        {"back_bleed_mm", QJsonValue::Null},
+        {"flip_edge", QJsonValue::Null},
+        {"back_offset_x_mm", QJsonValue::Null},
+        {"back_offset_y_mm", QJsonValue::Null}
+    };
+}
+QJsonObject printReceipt(QObject& actions) {
+    return lastMessage(actions).value("printPreview").toObject().value("imposition").toObject();
+}
 QJsonObject block(const char* id, const char* color, int width) {
     return {
         {"id", id},
@@ -364,6 +388,632 @@ QJsonObject createCard(const QString& title, const QString& rules = {}) {
         {"template_fields", QJsonArray{}},
         {"fields", fields}
     };
+}
+
+void verifyContextBudget(QObject& actions) {
+    const auto result = QJsonDocument::fromJson(evaluate(actions, R"js(
+        const ids = Array.from({length:64}, (_, i) => ('card-' + i).padEnd(64, 'a'));
+        const cards = ids.map(id => ({id, fields:{rules:'a'.repeat(850)}}));
+        const fields = ['title','card_type','cost','rules','stats','flavor','art_prompt',
+            'quantity','layout','palette','template_fields','artwork'];
+        const effects = ids.map(card_id => ({card_id, fields, status:'current'}));
+        const recent_actions = Array.from({length:6}, (_, i) => ({request_id:'receipt-' + i,
+            operations:['edit_cards','adjust_layout'], card_ids:ids, effects, status:'current'}));
+        const context = {cards, scope:'all', recent_actions,
+            recent_questions:[{question:'q'.repeat(800), answer:'a'.repeat(1200)}]};
+        const request = {scope:'all', ids, referenceId:ids[0],
+            scopeKey:JSON.stringify(['all', ids.slice().sort(), ids[0]])};
+        const required = JSON.stringify(context.cards);
+        const untrimmed = JSON.stringify(context).length;
+        addConversationContext(context, request);
+        JSON.stringify({untrimmed, trimmed:JSON.stringify(context).length,
+            intact:JSON.stringify(context.cards) === required, retained:context.recent_actions.length,
+            latest:context.recent_actions[context.recent_actions.length - 1].request_id})
+    )js")
+                                                    .toByteArray())
+                            .object();
+    require(
+        result.value("untrimmed").toInt() > 128 * 1024
+            && result.value("trimmed").toInt() < 128 * 1024 && result.value("intact").toBool()
+            && result.value("retained").toInt() > 0 && result.value("retained").toInt() < 6
+            && result.value("latest") == "receipt-5",
+        "large all-card context keeps its complete card projection and newest receipts under the "
+        "transport limit"
+    );
+}
+
+void verifySharedBack(
+    QQuickItem& workbench,
+    QObject& actions,
+    ChatTransport& transport,
+    CardKitController& cards,
+    DesktopBackend& backend,
+    const QDir& directory
+) {
+    const auto baseline = cards.draft();
+    const auto accepted = cards.source();
+    const auto fronts = baseline.value("composition").toMap().value("cards");
+    const QJsonObject solid{
+        {"type", "set_shared_back"},
+        {"mode", "solid"},
+        {"color", "#30352D"},
+        {"background_color", QJsonValue::Null},
+        {"image_fit", QJsonValue::Null}
+    };
+    const auto backing = [&] {
+        return cards.draft().value("composition").toMap().value("back").toMap();
+    };
+    require(backing().isEmpty(), "start the chat backing check with no shared back");
+    require(
+        evaluate(actions, "submit('Give this card a solid back.', 'current', [], [])").toBool()
+            && transport.context.value("shared_back").toMap().value("mode") == "none",
+        "the model sees no shared back but the single-card scope cannot create one"
+    );
+    transport.complete(QJsonArray{solid});
+    require(
+        cards.draft() == baseline && lastMessage(actions).value("role") == "error",
+        "a single-card request cannot alter the entire set's backing"
+    );
+    require(
+        evaluate(actions, "submit('Use a solid back for these.', 'selected', ['a','b'], [])")
+            .toBool(),
+        "send a selected subset backing request"
+    );
+    transport.complete(QJsonArray{solid});
+    require(
+        cards.draft() == baseline && lastMessage(actions).value("role") == "error",
+        "a selected subset cannot alter the shared back"
+    );
+    auto invalid = solid;
+    invalid["color"] = "#12345Z";
+    require(
+        evaluate(actions, "submit('Set a solid shared back.', 'all', [], [])").toBool(),
+        "send an all-card backing request with an invalid model color"
+    );
+    transport.complete(QJsonArray{invalid});
+    require(
+        cards.draft() == baseline && lastMessage(actions).value("role") == "error",
+        "validate the full RGB value before saving a back"
+    );
+
+    require(
+        evaluate(actions, "submit('Set a solid shared back.', 'selected', ['a','b','c'], [])")
+                .toBool()
+            && transport.context.value("print_scope") == "all",
+        "an explicit selection covering the full set can change its shared back"
+    );
+    transport.complete(QJsonArray{solid});
+    const auto withSolid = cards.draft();
+    require(
+        backing().value("mode") == "solid" && backing().value("color") == "#30352D"
+            && withSolid.value("composition").toMap().value("cards") == fronts
+            && cards.source() == accepted
+            && lastMessage(actions).value("text").toString().contains("#30352D"),
+        "the saved solid back leaves every front and the accepted version intact and reports its "
+        "own change"
+    );
+    require(
+        evaluate(actions, "submit('Undo.', 'current', [], [])").toBool()
+            && !transport.context.value("can_undo").toBool(),
+        "single-card chat cannot undo a shared edit"
+    );
+    transport.complete(QJsonArray{action("undo")});
+    require(
+        cards.draft() == withSolid && lastMessage(actions).value("role") == "error",
+        "single-card undo keeps the shared back"
+    );
+    require(
+        evaluate(actions, "submit('Undo the backing.', 'selected', ['a','b','c'], [])").toBool()
+            && transport.context.value("can_undo").toBool(),
+        "undo the whole-set backing edit"
+    );
+    const auto receipt = recentAction(transport, "set_shared_back");
+    require(
+        receipt.value("shared_back_status") == "current"
+            && receipt.value("intent").toList().value(0).toMap().value("color") == "#30352D",
+        "whole-set context exposes the actual applied backing receipt"
+    );
+    transport.complete(QJsonArray{action("undo")});
+    require(cards.draft() == baseline, "one undo restores the exact pre-backing draft");
+    require(
+        evaluate(actions, "submit('Redo the backing.', 'all', [], [])").toBool()
+            && transport.context.value("can_redo").toBool(),
+        "redo the whole-set backing edit"
+    );
+    transport.complete(QJsonArray{action("redo")});
+    require(cards.draft() == withSolid, "redo restores the same solid backing");
+
+    QImage image(32, 48, QImage::Format_RGB32);
+    image.fill(QColor("#57738E"));
+    const auto path = directory.filePath("chat-shared-back.png");
+    require(
+        image.save(path) && backend.importRaster(QUrl::fromLocalFile(path)),
+        "import a real accepted fixture for the manual image backing"
+    );
+    QJsonObject pin;
+    for (const auto& value : backend.artifacts()) {
+        const auto artifact = value.toMap();
+        if (artifact.value("kindKey") == "image_raster")
+            pin = {
+                {"artifact_id", artifact.value("id").toString()},
+                {"revision_id", artifact.value("acceptedRevisionId").toString()}
+            };
+    }
+    require(!pin.value("revision_id").toString().isEmpty(), "read the exact accepted backing pin");
+    const QJsonObject imageBack{
+        {"mode", "image"},
+        {"artwork", pin},
+        {"image_fit", "contain"},
+        {"background_color", "#FFFFFF"}
+    };
+    require(
+        evaluate(
+            workbench,
+            QStringLiteral("setBackConfiguration(%1) && flush()")
+                .arg(QString::fromUtf8(QJsonDocument(imageBack).toJson(QJsonDocument::Compact)))
+        )
+            .toBool(),
+        "set the pinned image through the workbench's own backing editor route"
+    );
+    const auto withImage = cards.draft();
+    require(
+        evaluate(actions, "submit('Set a solid back.', 'all', [], [])").toBool()
+            && !transport.context.value("can_undo").toBool(),
+        "image binding changes remain outside chat undo authority"
+    );
+    const auto shared = transport.context.value("shared_back").toMap();
+    const auto projected =
+        QJsonDocument::fromVariant(transport.context).toJson(QJsonDocument::Compact);
+    require(
+        shared.value("mode") == "image" && shared.value("has_artwork").toBool()
+            && shared.value("image_fit") == "contain"
+            && shared.value("background_color") == "#FFFFFF"
+            && !projected.contains(pin.value("artifact_id").toString().toUtf8())
+            && !projected.contains(pin.value("revision_id").toString().toUtf8()),
+        "the model sees image backing settings and presence without the underlying material pin"
+    );
+    transport.complete(QJsonArray{solid});
+    require(
+        cards.draft() == withImage && lastMessage(actions).value("role") == "error",
+        "a proposed solid backing cannot remove the existing image pin"
+    );
+    require(
+        evaluate(
+            actions,
+            "submit('Crop the back image to fill and use a blue background.', 'all', [], [])"
+        )
+            .toBool(),
+        "change the existing backing's fit and matte"
+    );
+    transport.complete(
+        QJsonArray{QJsonObject{
+            {"type", "set_shared_back"},
+            {"mode", "image"},
+            {"color", QJsonValue::Null},
+            {"background_color", "#204060"},
+            {"image_fit", "cover"}
+        }}
+    );
+    const auto imageEdit = cards.draft();
+    require(
+        backing().value("artwork").toMap() == pin.toVariantMap()
+            && backing().value("image_fit") == "cover"
+            && backing().value("background_color") == "#204060"
+            && imageEdit.value("composition").toMap().value("cards") == fronts
+            && lastMessage(actions).value("text").toString().contains("#204060"),
+        "image fit and matte edits preserve the exact material and all fronts"
+    );
+    require(
+        evaluate(actions, "submit('Undo the backing adjustment.', 'all', [], [])").toBool(),
+        "undo image backing fit through chat"
+    );
+    transport.complete(QJsonArray{action("undo")});
+    require(
+        cards.draft() == withImage,
+        "pin-preserving undo restores the prior image configuration"
+    );
+    require(
+        evaluate(actions, "submit('Redo the backing adjustment.', 'all', [], [])").toBool(),
+        "redo image backing fit through chat"
+    );
+    transport.complete(QJsonArray{action("redo")});
+    require(cards.draft() == imageEdit, "redo restores the exact image backing adjustment");
+    require(
+        evaluate(workbench, "setBackConfiguration({mode:'solid',color:'#30352D'}) && flush()")
+                .toBool()
+            && cards.draft() == withSolid && cards.source() == accepted,
+        "explicit manual backing selection restores the solid fixture for subsequent print checks"
+    );
+}
+
+void verifyDurableConversation(
+    QQuickWindow& window,
+    QQuickItem& workbench,
+    QObject& actions,
+    ChatTransport& transport,
+    CardKitController& cards,
+    DesktopBackend& backend,
+    DeckDocumentController& documents,
+    const QDir& directory
+) {
+    auto* store = window.property("conversationStore").value<CodexConversationStore*>();
+    require(store, "the production workspace has a native conversation store");
+    const auto generated = cards.draft().value("composition").toMap().value("cards").toList();
+    const auto targetId = generated.value(1).toMap().value("id").toString();
+    require(
+        !targetId.isEmpty() && targetId != "card-1"
+            && evaluate(workbench, QStringLiteral("revealCard('%1')").arg(targetId)).toBool(),
+        "focus the second card in the generated set"
+    );
+    const auto projectPath = backend.bundlePath();
+    const auto kitId = cards.draft().value("artifact_id").toString();
+    const auto documentKey = actions.property("documentIdentity").toString();
+    const auto conversationId = actions.property("conversationId");
+    const auto otherCards = [&] {
+        QVariantList result;
+        for (const auto& item :
+             cards.draft().value("composition").toMap().value("cards").toList()) {
+            if (item.toMap().value("id") != targetId)
+                result.push_back(item);
+        }
+        return result;
+    };
+    const auto others = otherCards();
+    require(others.size() == 2, "the demo retains two independent card targets");
+    require(
+        evaluate(actions, "submit('Rename only the moss boat card.', 'current', [], [])").toBool(),
+        "begin a single-card conversation edit"
+    );
+    const auto renameId = transport.requestId;
+    const auto scope = transport.context.value("conversation_scope");
+    const auto renamedTitle = QStringLiteral("苔光舟");
+    transport.complete(QJsonArray{edit(QJsonArray{targetId}, "title", renamedTitle)});
+    require(
+        card(cards, targetId).value("title") == renamedTitle && otherCards() == others
+            && lastMessage(actions).value("text").toString().contains(renamedTitle),
+        "the first edit visibly names the actual changed card and keeps the others intact"
+    );
+    require(
+        evaluate(actions, "submit('Make its lettering a little larger.', 'current', [], [])")
+            .toBool(),
+        "follow the title edit with a local layout adjustment"
+    );
+    const auto execution = transport.context.value("previous_execution").toMap();
+    const auto recovery = QJsonDocument::fromVariant(transport.context.value("recovery_history"))
+                              .toJson(QJsonDocument::Compact);
+    require(
+        transport.context.value("conversation_id") == conversationId
+            && transport.context.value("conversation_scope") == scope
+            && transport.context.value("previous_turn_id") == renameId
+            && execution.value("status") == "applied"
+            && execution.value("current_status") == "current"
+            && recovery.contains("Rename only the moss boat card.")
+            && recovery.contains("Updated 1 card"),
+        "a same-target follow-up receives the actual successful edit and portable dialogue"
+    );
+    const QJsonObject layoutPatch{
+        {"mode", QJsonValue::Null},
+        {"image_fit", QJsonValue::Null},
+        {"background_color", QJsonValue::Null},
+        {"text_color", QJsonValue::Null},
+        {"border", QJsonValue::Null},
+        {"padding_percent", QJsonValue::Null},
+        {"text_align", QJsonValue::Null},
+        {"text_scale_percent", 115},
+        {"image_position", QJsonValue::Null},
+        {"image_share_percent", QJsonValue::Null},
+        {"text_vertical_align", QJsonValue::Null},
+        {"text_offset_x_percent", QJsonValue::Null},
+        {"text_offset_y_percent", QJsonValue::Null}
+    };
+    transport.complete(
+        QJsonArray{QJsonObject{
+            {"type", "adjust_layout"},
+            {"card_ids", QJsonArray{targetId}},
+            {"settings", layoutPatch}
+        }}
+    );
+    require(
+        card(cards, targetId).value("layout").toMap().value("text_scale_percent") == 115
+            && otherCards() == others,
+        "the subsequent layout change applies only to the same card"
+    );
+
+    const auto attachmentPath = directory.filePath("private-chat-reference.png");
+    QImage image(12, 12, QImage::Format_RGB32);
+    image.fill(QColor("#27435D"));
+    require(image.save(attachmentPath), "write an isolated attachment fixture");
+    const auto attachmentUrl = QUrl::fromLocalFile(attachmentPath).toString(QUrl::FullyEncoded);
+    const auto attachmentArray =
+        QString::fromUtf8(QJsonDocument(QJsonArray{attachmentUrl}).toJson(QJsonDocument::Compact));
+    require(
+        evaluate(
+            actions,
+            QStringLiteral("submit('Attachment-only question marker.', 'current', [], %1)")
+                .arg(attachmentArray)
+        )
+            .toBool(),
+        "send an explicitly attached private fixture"
+    );
+    transport.complete({}, "Attachment-only answer marker.");
+    const auto sendCheck = [&] {
+        require(
+            evaluate(actions, "submit('Check this card on A4.', 'current', [], [])").toBool(),
+            "check the edited card through the ordinary chat print preflight"
+        );
+    };
+    const QJsonArray preflight{printAction()};
+    sendCheck();
+    const auto context =
+        QJsonDocument::fromVariant(transport.context).toJson(QJsonDocument::Compact);
+    require(
+        !context.contains("Attachment-only") && !context.contains(attachmentPath.toUtf8())
+            && !context.contains("draft_digest") && !context.contains("revision_id"),
+        "prior attachment dialogue, local paths and pins do not enter a later turn"
+    );
+    transport.complete(preflight);
+    require(
+        waitUntil([&] { return !actions.property("working").toBool(); })
+            && lastMessage(actions).contains("printPreview")
+            && lastMessage(actions).value("printPreview").isObject(),
+        "the edited card has a live print preview receipt before closing"
+    );
+    const auto diskResponse = store->load(documentKey);
+    const auto diskState = diskResponse.value("state").toMap();
+    const auto diskJson = QJsonDocument::fromVariant(diskState).toJson(QJsonDocument::Compact);
+    const auto portable =
+        QJsonDocument::fromVariant(diskState.value("recovery")).toJson(QJsonDocument::Compact);
+    require(
+        diskResponse.value("ok").toBool() && diskState.value("conversation_id") == conversationId
+            && diskJson.contains("Attachment-only question marker.")
+            && diskJson.contains("\"hadAttachments\":true")
+            && !diskJson.contains(attachmentUrl.toUtf8()) && !diskJson.contains("\"attachments\"")
+            && !diskJson.contains("\"printPreview\"") && !portable.contains("Attachment-only"),
+        "the native record keeps readable history while dropping attachments and executable "
+        "controls"
+    );
+
+    const auto beforeSwitch = cards.draft();
+    require(
+        evaluate(actions, "submit('A pending local edit before switching.', 'current', [], [])")
+            .toBool(),
+        "start a turn before leaving the kit"
+    );
+    const auto abandoned = transport.requestId;
+    evaluate(workbench, "newKit()");
+    require(
+        waitUntil([&] { return actions.property("conversationReady").toBool(); }),
+        "the second kit obtains its own conversation binding"
+    );
+    const auto secondKit = cards.draft().value("artifact_id").toString();
+    const auto secondDraft = cards.draft();
+    transport.complete(
+        QJsonArray{edit(QJsonArray{targetId}, "title", "Stale old-kit edit")},
+        {},
+        abandoned
+    );
+    require(
+        secondKit != kitId && actions.property("conversationId") != conversationId
+            && evaluate(actions, "messages.length === 0").toBool() && cards.draft() == secondDraft,
+        "an old turn cannot enter a new kit's transcript or write its starter card"
+    );
+    evaluate(workbench, QStringLiteral("selectKit('%1')").arg(kitId));
+    require(
+        waitUntil([&] {
+            return actions.property("restoredConversation").toBool()
+                   && workbench.property("selectedCardId") == targetId;
+        }) && actions.property("conversationId") == conversationId
+            && lastMessage(actions).value("text").toString().contains("interrupted")
+            && cards.draft() == beforeSwitch
+            && evaluate(
+                   actions,
+                   "messages.every(message => !message.printPreview && !message.artwork)"
+            )
+                   .toBool(),
+        "returning to a kit restores its own transcript and interrupted note without stale controls"
+    );
+
+    auto& panel = control(workbench, "deckCodexChatPanel");
+    auto& prompt = control(panel, "deckCodexChatPrompt");
+    evaluate(workbench, "focusCodexChat(); revealCard('card-1')");
+    prompt.setProperty("text", QString("Unsent draft for the first card."));
+    require(
+        waitUntil([&] {
+            return evaluate(panel, "composerTarget && composerTarget.referenceId === 'card-1'")
+                .toBool();
+        }),
+        "bind the unsent composer to its current card before switching kits"
+    );
+    evaluate(workbench, QStringLiteral("selectKit('%1')").arg(secondKit));
+    evaluate(workbench, QStringLiteral("selectKit('%1')").arg(kitId));
+    require(
+        waitUntil([&] {
+            return panel.property("open").toBool()
+                   && workbench.property("selectedCardId") == "card-1"
+                   && prompt.property("text") == "Unsent draft for the first card.";
+        }) && panel.property("scope") == "current",
+        "a local unsent draft restores its own target before the last submitted conversation target"
+    );
+    evaluate(prompt, "clear()");
+
+    require(
+        documents.createProject(
+            QUrl::fromLocalFile(directory.absolutePath()),
+            "Independent chat project"
+        ),
+        "open another real, independently writable project"
+    );
+    evaluate(workbench, "openWorkspace('')");
+    require(
+        waitUntil([&] { return actions.property("conversationReady").toBool(); })
+            && actions.property("conversationId") != conversationId
+            && evaluate(actions, "messages.length === 0").toBool(),
+        "another project does not inherit the earlier kit's conversation"
+    );
+    require(
+        documents.openProject(QUrl::fromLocalFile(projectPath)),
+        "reopen the saved original project"
+    );
+    evaluate(workbench, QStringLiteral("openWorkspace('%1')").arg(kitId));
+    require(
+        waitUntil([&] {
+            return actions.property("restoredConversation").toBool()
+                   && workbench.property("selectedCardId") == targetId;
+        }) && actions.property("conversationId") == conversationId
+            && cards.draft() == beforeSwitch
+            && evaluate(
+                   actions,
+                   QStringLiteral(
+                       "restoredTarget.scope === 'current' && restoredTarget.referenceId === '%1'"
+                   )
+                       .arg(targetId)
+            )
+                   .toBool(),
+        "reopening the real saved project restores the logical conversation and its last stable "
+        "target"
+    );
+    require(
+        evaluate(actions, "submit('Continue with the saved card.', 'current', [], [])").toBool(),
+        "continue the logical conversation after reopening"
+    );
+    require(
+        transport.context.value("conversation_id") == conversationId
+            && transport.context.value("conversation_scope") == scope
+            && transport.context.value("previous_turn_id") == abandoned
+            && transport.context.value("previous_execution").toMap().value("status")
+                   == "interrupted"
+            && recentAction(transport, "adjust_layout").value("status") == "current"
+            && !QJsonDocument::fromVariant(transport.context).toJson().contains("Attachment-only"),
+        "recovery carries actual local effects and an interrupted status without replaying "
+        "attachments"
+    );
+    transport.complete({}, "The saved lettering adjustment is current.");
+    require(
+        evaluate(workbench, "setCardField('title', 'Manual moon', true)").toBool()
+            && evaluate(actions, "submit('What changed manually?', 'current', [], [])").toBool()
+            && recentAction(transport, "edit_cards").value("status") == "changed_since"
+            && recentAction(transport, "adjust_layout").value("status") == "current"
+            && otherCards() == others,
+        "manual editing after reopen updates receipt status independently of the saved layout"
+    );
+    transport.complete({}, "The current title is Manual moon.");
+
+    sendCheck();
+    transport.complete(preflight);
+    require(
+        waitUntil([&] { return !actions.property("working").toBool(); })
+            && evaluate(actions, "openPrintPreview(messages[messages.length - 1])").toBool(),
+        "run a new explicit print check and open the real preview after reopening"
+    );
+    auto* printDialog = window.findChild<QObject*>("cardPrintDialog");
+    require(
+        printDialog && waitUntil([&] {
+            return evaluate(*printDialog, "visible && controller.ready").toBool();
+        }),
+        "the accepted print preview remains operational after a recovered conversation"
+    );
+    const auto pdf = directory.filePath("reopened-chat-card.pdf");
+    const auto pdfUrl = QUrl::fromLocalFile(pdf).toString(QUrl::FullyEncoded);
+    const auto pdfArgument =
+        QString::fromUtf8(QJsonDocument(QJsonArray{pdfUrl}).toJson(QJsonDocument::Compact));
+    require(
+        evaluate(
+            *printDialog,
+            QStringLiteral("controller.exportPdf(%1[0], controller.version)").arg(pdfArgument)
+        )
+                .toBool()
+            && waitUntil([&] {
+                   return QFileInfo(pdf).size() > 0
+                          && evaluate(
+                                 *printDialog,
+                                 "!controller.running && controller.exportedPdf.toString().length "
+                                 "> 0"
+                          )
+                                 .toBool();
+               }),
+        "export the currently prepared card as a real PDF"
+    );
+    QFile pdfFile(pdf);
+    require(
+        pdfFile.open(QIODevice::ReadOnly) && pdfFile.read(4) == "%PDF",
+        "verify exported PDF bytes"
+    );
+    evaluate(*printDialog, "closeLayout()");
+
+    const auto rivalBase = store->load(documentKey);
+    auto rival = rivalBase.value("state").toMap();
+    auto rivalMessages = rival.value("messages").toList();
+    rivalMessages.push_back(
+        QVariantMap{
+            {"role", "assistant"},
+            {"text", "Another window's saved turn."},
+            {"requestId", "rival-turn"}
+        }
+    );
+    rivalMessages.push_back(
+        QVariantMap{
+            {"role", "user"},
+            {"text", "Another window's pending edit."},
+            {"requestId", "rival-pending"},
+            {"scope", "current"},
+            {"selectedIds", QVariantList{}},
+            {"targetNames", QVariantList{QString("Manual moon")}},
+            {"hadAttachments", false}
+        }
+    );
+    rival.insert("messages", rivalMessages);
+    auto rivalRecovery = rival.value("recovery").toList();
+    if (rivalRecovery.size() >= 16)
+        rivalRecovery.pop_front();
+    rivalRecovery.push_back(
+        QVariantMap{
+            {"id", "rival-pending"},
+            {"scope", scope},
+            {"ids", QVariantList{targetId}},
+            {"affectedIds", QVariantList{}},
+            {"attachmentFree", true},
+            {"question", "Another window's pending edit."},
+            {"outcome", ""},
+            {"status", "pending"}
+        }
+    );
+    rival.insert("recovery", rivalRecovery);
+    const auto rivalSave = store->save(documentKey, rivalBase.value("revision").toString(), rival);
+    require(rivalSave.value("ok").toBool(), "simulate a competing window's real CAS save");
+    require(
+        evaluate(actions, "submit('A local turn after the other window saved.', 'current', [], [])")
+            .toBool(),
+        "a transcript conflict still allows use of the current draft"
+    );
+    transport.complete({}, "This is the local in-memory reply.");
+    require(
+        !actions.property("conversationError").toString().isEmpty()
+            && evaluate(actions, "clear()").toBool()
+            && evaluate(actions, "messages.length === 0").toBool()
+            && store->load(documentKey).value("revision") == rivalSave.value("revision"),
+        "resetting conflicted local history cannot overwrite another window's saved record"
+    );
+    evaluate(workbench, "reloadSavedDraft()");
+    require(
+        waitUntil([&] { return actions.property("restoredConversation").toBool(); })
+            && lastMessage(actions).value("text").toString().contains("interrupted")
+            && evaluate(
+                   actions,
+                   "messages.some(message => message.text === \"Another window's saved turn.\")"
+            )
+                   .toBool()
+            && store->load(documentKey).value("revision") == rivalSave.value("revision"),
+        "display the competing revision and a local interruption note without stealing its pending "
+        "turn"
+    );
+    require(
+        evaluate(actions, "clear()").toBool()
+            && actions.property("conversationId") != conversationId
+            && actions.property("conversationError").toString().isEmpty()
+            && store->load(documentKey).value("state").toMap().value("messages").toList().isEmpty(),
+        "a deliberate new conversation replaces only the displayed kit conversation at its current "
+        "revision"
+    );
 }
 
 void verifyInspectorChat(
@@ -1006,7 +1656,6 @@ QJsonObject verify(
         {"name", "Pocket museum"},
         {"brief", "Use short field notes."},
         {"layout", QJsonObject{{"mode", "text"}}},
-        {"back", QJsonObject{{"mode", "solid"}, {"color", "#30352D"}}},
         {"cards",
          QJsonArray{
              QJsonObject{
@@ -1063,6 +1712,7 @@ QJsonObject verify(
         lastMessage(*actions).value("text") == "You selected two cards." && cards.draft() == base,
         "plain chat leaves draft and history untouched"
     );
+    verifyContextBudget(*actions);
 
     const auto sendBatch = [&] {
         require(
@@ -1080,6 +1730,15 @@ QJsonObject verify(
         {"style", "layout"},
         {"card_ids", QJsonArray{"b", "c"}}
     };
+    sendBatch();
+    evaluate(panel, "setCardSelected('c', false)");
+    transport.complete(QJsonArray{copy});
+    require(
+        cards.draft() == base && lastMessage(*actions).value("role") == "error"
+            && lastMessage(*actions).value("text").toString().contains("selection changed"),
+        "a delayed batch cannot edit a card deselected while the reply was pending"
+    );
+    evaluate(panel, "addCards(['c'])");
     sendBatch();
     transport.complete(QJsonArray{copy, edit(QJsonArray{"a"}, "title", "Outside target")});
     require(
@@ -1257,13 +1916,8 @@ QJsonObject verify(
         "real CardKit review reports only the scoped card and leaves revisions untouched"
     );
 
-    const QJsonArray printPlan{QJsonObject{
-        {"type", "print_preflight"},
-        {"paper", "a4"},
-        {"sides", "fronts"},
-        {"columns", 2},
-        {"rows", 3}
-    }};
+    verifySharedBack(*workbench, *actions, transport, cards, backend, scratch);
+    const QJsonArray printPlan{printAction()};
     const auto printVersion = evaluate(*workbench, "cardPrint.version");
     require(
         evaluate(*actions, "submit('Check these cards for printing.', 'selected', ['b','c'], [])")
@@ -1278,6 +1932,34 @@ QJsonObject verify(
             && evaluate(*workbench, "cardPrint.version") == printVersion,
         "multi-card subset is rejected before a native print request can start"
     );
+    const auto draftBeforeInvalid = cards.draft();
+    const auto rejectRearOption = [&](const char* key, const QJsonValue& value, bool rear = true) {
+        auto invalid = printAction(rear ? "duplex" : "fronts");
+        if (value.isUndefined())
+            invalid.remove(key);
+        else
+            invalid[key] = value;
+        require(
+            evaluate(*actions, "submit('Check the print settings.', 'all', [], [])").toBool(),
+            "send a proposed print option for validation"
+        );
+        transport.complete(QJsonArray{invalid});
+        require(
+            lastMessage(*actions).value("role") == "error"
+                && evaluate(*workbench, "cardPrint.version") == printVersion
+                && cards.draft() == draftBeforeInvalid && cards.source() == source,
+            "reject invalid or contradictory rear settings before starting native print preflight"
+        );
+    };
+    rejectRearOption("back_bleed_mm", -0.001);
+    rejectRearOption("back_bleed_mm", 3.001);
+    rejectRearOption("back_bleed_mm", 1.2345);
+    rejectRearOption("back_bleed_mm", "1.5");
+    rejectRearOption("back_bleed_mm", QJsonValue::Undefined);
+    rejectRearOption("back_bleed_mm", 1, false);
+    rejectRearOption("back_offset_x_mm", -10.001);
+    rejectRearOption("back_offset_y_mm", 0.0001);
+    rejectRearOption("flip_edge", "middle");
     const auto sendWholeSelection = [&](bool backs = false) {
         require(
             evaluate(
@@ -1317,8 +1999,7 @@ QJsonObject verify(
         "whole-selection front review reports missing artwork on the final card before sheet "
         "preflight"
     );
-    auto duplexPlan = printPlan.at(0).toObject();
-    duplexPlan["sides"] = "duplex";
+    auto duplexPlan = printAction("duplex");
     sendWholeSelection();
     transport.complete(QJsonArray{duplexPlan});
     require(
@@ -1327,15 +2008,19 @@ QJsonObject verify(
             && evaluate(*workbench, "cardPrint.version") == printVersion,
         "double-sided checks include the scoped front content"
     );
-    auto backsPlan = printPlan.at(0).toObject();
-    backsPlan["sides"] = "backs";
+    auto backsPlan = printAction("backs");
     sendWholeSelection(true);
     transport.complete(QJsonArray{backsPlan});
     require(
         waitUntil([&] { return !actions->property("working").toBool(); })
             && lastMessage(*actions).value("text").toString().contains("backs only")
+            && lastMessage(*actions).value("text").toString().contains("Back bleed 1 mm")
+            && printReceipt(*actions).value("back_bleed_mm") == 1
+            && printReceipt(*actions).value("flip_edge") == "long"
+            && printReceipt(*actions).value("back_offset_x_mm") == 0
+            && printReceipt(*actions).value("back_offset_y_mm") == 0
             && lastMessage(*actions).value("role") == "assistant" && cards.draft() == incomplete,
-        "backs-only preflight ignores incomplete fronts and preserves the draft"
+        "backs-only preflight ignores incomplete fronts, keeps the draft and resolves rear defaults"
     );
     require(
         evaluate(*workbench, "restoreDraft(false)").toBool(),
@@ -1355,7 +2040,7 @@ QJsonObject verify(
     require(
         waitUntil([&] { return !cards.reviewing(); }) && !actions->property("working").toBool()
             && evaluate(*workbench, "cardPrint.version") == versionBeforeStop
-            && lastMessage(*actions).value("role") == "user",
+            && lastMessage(*actions).value("text") == "Stopped checking the cards.",
         "Stop prevents a pending front review from launching sheet preflight"
     );
 
@@ -1407,8 +2092,12 @@ QJsonObject verify(
         preflight.value("role") == "assistant"
             && preflight.value("text").toString().contains("passed for all cards")
             && preflight.value("text").toString().contains("2 columns × 3 rows")
-            && cards.draft() == beforePrint && cards.source() == source && !cards.currentAccepted()
-            && printDialog && !printDialog->property("visible").toBool()
+            && !printReceipt(*actions).contains("back_bleed_mm")
+            && !printReceipt(*actions).contains("flip_edge")
+            && !printReceipt(*actions).contains("back_offset_x_mm")
+            && !printReceipt(*actions).contains("back_offset_y_mm") && cards.draft() == beforePrint
+            && cards.source() == source && !cards.currentAccepted() && printDialog
+            && !printDialog->property("visible").toBool()
             && evaluate(*workbench, "!cardPrint.exportedPdf.toString().length").toBool(),
         "read-only preflight offers explicit adoption without opening or exporting a preview"
     );
@@ -1459,6 +2148,7 @@ QJsonObject verify(
                    *printDialog,
                    "controller.plan.options.paper === 'letter' && controller.plan.columns === 2 && "
                    "controller.plan.rows === 3 && controller.pageSide === 'back' && "
+                   "controller.plan.imposition.back_bleed_mm === 1 && backBleed === 1 && "
                    "controller.plan.total_copies === cardChoices.length + 3 && "
                    "!controller.exportedPdf.toString().length && !pendingExportPath.length"
             )
@@ -1474,7 +2164,8 @@ QJsonObject verify(
     require(
         evaluate(
             *actions,
-            "submit('Preview only this card on A4, three columns and two rows, with backs.', "
+            "submit('Preview this card on A4, 3 by 2 duplex, short edge, zero bleed, X 0.2 Y "
+            "-0.3.', "
             "'selected', ['b'], [])"
         )
             .toBool(),
@@ -1482,11 +2173,66 @@ QJsonObject verify(
     );
     duplexPlan["columns"] = 3;
     duplexPlan["rows"] = 2;
+    duplexPlan["back_bleed_mm"] = 0;
+    duplexPlan["flip_edge"] = "short";
+    duplexPlan["back_offset_x_mm"] = 0.2;
+    duplexPlan["back_offset_y_mm"] = -0.3;
+    transport.complete(QJsonArray{duplexPlan});
+    const auto zeroPrintId = transport.requestId;
+    require(
+        waitUntil([&] { return !actions->property("working").toBool(); })
+            && lastMessage(*actions).value("text").toString().contains("Back bleed 0 mm")
+            && printReceipt(*actions).value("back_bleed_mm") == 0
+            && printReceipt(*actions).value("flip_edge") == "short"
+            && printReceipt(*actions).value("back_offset_x_mm") == 0.2
+            && printReceipt(*actions).value("back_offset_y_mm") == -0.3 && cards.source() == adopted
+            && cards.draft() == acceptedDraft,
+        "exact duplex preflight preserves explicit zero bleed, flip and signed offsets without "
+        "adopting"
+    );
+    click(*scene, *waitForHistoryPreview(transport.requestId, "Print preview"));
+    require(
+        waitForPreview()
+            && evaluate(
+                   *printDialog,
+                   "controller.plan.imposition.back_bleed_mm === 0 && backBleed === 0 && "
+                   "controller.savedLayout(layoutIdentity).backBleed === 0 && flipEdge === 1 && "
+                   "backOffsetX === 0.2 && backOffsetY === -0.3"
+            )
+                   .toBool(),
+        "opening chat's zero-bleed preview keeps zero in both the displayed plan and remembered "
+        "layout"
+    );
+    evaluate(*printDialog, "closeLayout()");
+
+    require(
+        evaluate(*actions, "submit('改为 1.5 毫米', 'selected', ['b'], [])").toBool(),
+        "a natural same-target follow-up after the successful zero-bleed check"
+    );
+    const auto earlierPrint = recentAction(transport, "print_preflight");
+    const auto earlierIntent = earlierPrint.value("intent").toList().value(0).toMap();
+    require(
+        earlierPrint.value("request_id") == zeroPrintId && earlierPrint.value("status") == "current"
+            && earlierIntent.value("scope") == "single" && earlierIntent.value("paper") == "a4"
+            && earlierIntent.value("columns") == 3 && earlierIntent.value("rows") == 2
+            && earlierIntent.value("sides") == "duplex" && earlierIntent.value("back_bleed_mm") == 0
+            && earlierIntent.value("flip_edge") == "short"
+            && earlierIntent.value("back_offset_x_mm") == 0.2
+            && earlierIntent.value("back_offset_y_mm") == -0.3
+            && transport.context.value("previous_execution").toMap().value("status") == "checked",
+        "the model gets the exact previous checked scope, grid, sides and resolved registration "
+        "settings"
+    );
+    duplexPlan["back_bleed_mm"] = 1.5;
     transport.complete(QJsonArray{duplexPlan});
     require(
         waitUntil([&] { return !actions->property("working").toBool(); })
-            && cards.source() == adopted && cards.draft() == acceptedDraft,
-        "the accepted version offers a preview without another adoption"
+            && lastMessage(*actions).value("text").toString().contains("Back bleed 1.5 mm")
+            && lastMessage(*actions).value("text").toString().contains("Short edge")
+            && lastMessage(*actions).value("text").toString().contains("X 0.2 mm, Y -0.3 mm")
+            && printReceipt(*actions).value("back_bleed_mm") == 1.5 && cards.source() == adopted
+            && cards.draft() == acceptedDraft,
+        "follow-up reports the newly checked amount and unchanged alignment"
     );
     click(*scene, *waitForHistoryPreview(transport.requestId, "Print preview"));
     require(
@@ -1498,17 +2244,43 @@ QJsonObject verify(
                    "controller.plan.imposition.card_id === 'b' && controller.plan.total_copies === "
                    "2 && "
                    "contentMode === 2 && !fillSheet && repeatCopies === 2 && "
+                   "controller.plan.imposition.back_bleed_mm === 1.5 && backBleed === 1.5 && "
+                   "controller.plan.imposition.flip_edge === 'short' && flipEdge === 1 && "
+                   "controller.plan.imposition.back_offset_x_mm === 0.2 && backOffsetX === 0.2 && "
+                   "controller.plan.imposition.back_offset_y_mm === -0.3 && backOffsetY === -0.3 "
+                   "&& "
+                   "controller.savedLayout(layoutIdentity).backBleed === 1.5 && "
+                   "controller.savedLayout(layoutIdentity).backOffsetX === 0.2 && "
+                   "controller.savedLayout(layoutIdentity).backOffsetY === -0.3 && "
                    "!controller.exportedPdf.toString().length && !pendingExportPath.length"
             )
                    .toBool(),
-        "the single-card preview carries the exact repeat target and copies over the remembered "
-        "whole-set layout"
+        "the single-card preview uses the newly checked bleed, exact target, copies and signed "
+        "registration"
     );
     evaluate(*printDialog, "closeLayout()");
 
     require(
-        evaluate(*actions, "submit('Is the sheet ready?', 'all', [], [])").toBool(),
-        "start a reply before browsing older history"
+        evaluate(*workbench, "setCardField('title','New draft after print check',true)").toBool()
+            && evaluate(*actions, "submit('Keep the last print settings?', 'selected', ['b'], [])")
+                   .toBool(),
+        "follow up after a saved draft edit"
+    );
+    const auto stalePrint = recentAction(transport, "print_preflight");
+    require(
+        stalePrint.value("status") == "changed_since" && !stalePrint.contains("intent"),
+        "the prior print job is no longer a verified intent for the changed draft"
+    );
+    transport.complete({}, "The draft needs a new print check.");
+    require(
+        evaluate(*workbench, "restoreDraft(false)").toBool(),
+        "restore the accepted draft after the staleness check"
+    );
+
+    require(
+        evaluate(*actions, "submit('Is the sheet ready?', 'all', [], [])").toBool()
+            && recentAction(transport, "print_preflight").isEmpty(),
+        "start a different-scope reply without carrying the single-card print intent"
     );
     history.forceActiveFocus(Qt::OtherFocusReason);
     key(*scene, Qt::Key_Home);
@@ -1605,6 +2377,24 @@ QJsonObject verify(
         "card creation retains the starter ID and quoted multilingual text and reports three new "
         "cards"
     );
+    const auto creationId = transport.requestId;
+    const auto creationConversation = transport.context.value("conversation_id");
+    const auto creationScope = transport.context.value("conversation_scope");
+    require(
+        evaluate(*actions, "submit('What did Deck save here?', 'current', [], [])").toBool(),
+        "continue on the original starter card after creating a set"
+    );
+    const auto creationExecution = transport.context.value("previous_execution").toMap();
+    require(
+        !creationConversation.toString().isEmpty()
+            && transport.context.value("conversation_id") == creationConversation
+            && transport.context.value("conversation_scope") == creationScope
+            && transport.context.value("previous_turn_id") == creationId
+            && creationExecution.value("status") == "applied"
+            && creationExecution.value("card_ids").toList() == QVariantList{QString("card-1")},
+        "the original starter keeps native continuity and receives only its own executed effect"
+    );
+    transport.complete({}, "The starter now contains the moon seed.");
     require(
         evaluate(*actions, "submit('Undo the new set.', 'all', [], [])").toBool(),
         "undo generated set"
@@ -1618,6 +2408,16 @@ QJsonObject verify(
     transport.complete(QJsonArray{action("redo")});
     require(cards.draft() == generated, "redo preserves all generated card IDs");
 
+    verifyDurableConversation(
+        *scene,
+        *workbench,
+        *actions,
+        transport,
+        cards,
+        backend,
+        documents,
+        scratch
+    );
     verifyTemplate(*scene, *workbench, *actions, transport, cards, backend, documents, scratch);
     evaluate(*actions, "clear()");
     return QJsonObject{
@@ -1625,14 +2425,20 @@ QJsonObject verify(
         {"narrow_composer_controls", true},
         {"chat_composer_keys", true},
         {"draft_scope_and_card_navigation", true},
+        {"bounded_scoped_context", true},
         {"scrollable_history_and_fixed_composer", true},
         {"atomic_edits", true},
         {"scopes_and_staleness", true},
         {"undos", true},
         {"structured_reply_wire", true},
         {"creation", true},
+        {"shared_back_chat", true},
+        {"durable_project_conversation", true},
+        {"reopened_chat_pdf", true},
+        {"conversation_cas_conflict", true},
         {"exact_face_attachment", true},
         {"read_only_print_preflight", true},
+        {"rear_print_options_chat", true},
         {"native_print_preview", true},
         {"svg_bindings_and_artwork", true},
 #if defined(Q_OS_UNIX)

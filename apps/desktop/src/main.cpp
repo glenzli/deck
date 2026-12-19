@@ -6,6 +6,7 @@
 #include "card_preview_controller.hpp"
 #include "codex_artwork_controller.hpp"
 #include "codex_chat_controller.hpp"
+#include "codex_conversation_store.hpp"
 #include "deck_cli_client.hpp"
 #include "deck_document_controller.hpp"
 #include "deck_exchange_controller.hpp"
@@ -145,6 +146,7 @@ int main(int argc, char* argv[]) {
     CardPreviewController cardPreviews(backend, cli, &app);
     CodexArtworkController codexArtwork(backend, cards, cli, settings, &app);
     CodexChatController codexChat(settings, &app);
+    CodexConversationStore conversationStore(settings, &app);
     MaterialEditController material(backend, settings, &app);
     DeckDocumentController documents(backend, cli, settings, &app);
     DeckExchangeController exchange(backend, cards, documents, settings, &app);
@@ -225,6 +227,7 @@ int main(int argc, char* argv[]) {
          {"cardPreviews", QVariant::fromValue(&cardPreviews)},
          {"codexArtwork", QVariant::fromValue(&codexArtwork)},
          {"codexChat", QVariant::fromValue(&codexChat)},
+         {"conversationStore", QVariant::fromValue(&conversationStore)},
          {"materialEdit", QVariant::fromValue(&material)},
          {"preferences", QVariant::fromValue(&preferences)},
          {"documents", QVariant::fromValue(&documents)},

@@ -5,6 +5,9 @@
 Open a card set and choose **Chat** beside **Content** and **Layout** in the right
 inspector. Press **⌘K** on macOS or **Ctrl+K** elsewhere to focus the message box.
 The conversation scrolls above the composer while the card keeps its full preview area.
+On the welcome screen, choose **Create with chat…** to create a project from a creative
+brief. Choose the project name and save location, then send the prepared brief from Chat.
+The Chat menu also opens or creates another project directly in the conversation view.
 Chat uses the CLI's existing account and may use its quota.
 On macOS, automatic discovery looks for the desktop app's bundled Codex before searching
 the shell path. An explicit choice in **Settings → Codex CLI** takes priority. If a model
@@ -20,7 +23,8 @@ Press **Return** to send or **Shift+Return** for a line break. To use Return for
 breaks, turn off **Press Return to send Codex messages** under **Deck preferences → Codex CLI**.
 **⌘Return** on macOS and **Ctrl+Enter** elsewhere send in either mode. Switch to **Content**
 or **Layout** to edit by hand. Returning to **Chat** in the same card set restores the
-conversation and any unsent text.
+conversation and any unsent text. Reopening a project restores its saved transcript on
+this Mac. The New conversation button begins a fresh logical conversation for that set.
 
 ### Try it with [Pocket Museum](examples/pocket-museum/README.md)
 
@@ -51,6 +55,15 @@ original image. Back in Chat, choose **Use artwork** to put it in the draft. If 
 request includes other card edits, review the image first and ask for those edits in a
 follow-up. Questions, advice and requests to write a prompt receive a text reply.
 
+For double-sided cards, select **All** and ask “Give the set a solid #28485A back.” Then ask
+“Check A4, two columns and two rows, duplex, short-edge flip, with 1.5 mm back bleed.” A successful
+reply includes the checked rear settings and offers the normal print preview. You can follow up
+with “Increase the bleed to 2 mm and keep the rest of the layout.” The whole-set action can also
+adjust the background color or fit of an existing image back while retaining its accepted image.
+For good trimming results, use a back design with similar edge colors and keep details inward.
+Bleed accommodates small registration differences; offsets calibrate the back position. Print one
+sheet and refer to the front cut guides when trimming with bleed enabled.
+
 ### What goes to Codex
 
 The scope picker determines which existing cards can change. Deck supplies their card data,
@@ -71,14 +84,30 @@ the manual artwork dialog. It prefers GPT-6.2 Sol with High effort when availabl
 image requests. The image generation tool receives the image brief and the artwork
 reference when needed.
 
-Deck runs a temporary App Server session for each request. Its developer instructions
-describe the available card operations and when to request image generation. Deck
-validates the structured action and rechecks the captured project, draft and scope
+Deck keeps the verified temporary App Server thread for successive compatible turns.
+The current scope and draft are supplied for each turn. Switching scope or model, adding
+attachments, or reopening the application creates a fresh isolated thread with bounded
+app-owned recovery context. Prior attachments are supplied again only by explicit selection.
+Deck validates the structured action and rechecks the captured project, draft and scope
 before running it. Card edits use the same draft service as manual edits. If the draft
 has changed while waiting, review the latest state and send a new request. Use the
-workbench's **Undo** to take a completed edit back. The conversation is held in memory
-for the active set. Deck can restore unsent input for recently opened sets in the same
-window.
+workbench's **Undo** to take a completed edit back during the editing session.
+Saved conversations live beside Deck's local settings, separated by project identity,
+canonical path and card set. Current candidate and print controls are tied to their
+original editing context.
+When the set is opened again, Deck restores the previous target selection if the cards
+are still present. Selecting another scope sets the targets for the next request.
+
+For an opt-in live regression, run the development bundle's `--smoke-native` with
+`DECK_LIVE_CHAT_DEMO` set to the absolute path of a signed-in Codex CLI and an isolated
+`--settings` file and `--evidence` directory. The test creates a small card set and
+explicitly selects GPT-6.2 Sol Max. A second process can use the first report's project
+and kit with the same settings file and `DECK_LIVE_CHAT_RESUME_REPORT` pointing to that
+report to verify restoration, a follow-up edit and PDF export. The opt-in test uses
+actual model quota. The regular native regression uses a local simulated App Server.
+Set `DECK_LIVE_CHAT_BLEED=1` together with `DECK_LIVE_CHAT_DEMO` to exercise a separate Chinese
+conversation with three fictional front cards. It checks a shared solid back, duplex bleed and
+offsets, a follow-up changing only the bleed, the checked preview and the exported PDF.
 
 ## Card text suggestions
 
@@ -379,7 +408,7 @@ Options can be omitted or `{}` for defaults. Letter uses `"paper":"letter"`. Exi
 width/height, margin/gap and crop-mark settings retain their Core definitions; a missing axis derives
 from the composition ratio. Print options do not rewrite accepted content. The same planner and
 Qt painter support front-only, interleaved front/back and back-only home-print PDFs. Back alignment
-uses the explicit millimetre offsets below; physical printer calibration, bleed and commercial
+and bleed use the explicit millimetre settings below. Physical printer calibration and commercial
 prepress remain outside this file-export contract.
 
 Both `print_plan` and `deck.pdf-export/1` also accept an optional top-level `imposition`:
@@ -410,10 +439,18 @@ the back right/down in its page preview. The margin sets the front layout; back 
 that blank area, but complete cards, content and cut-line strokes must remain on the paper.
 An unsafe offset returns `card_print.back_offset`.
 
+`back_bleed_mm` defaults to 1 mm per edge for duplex and backs-only jobs. It accepts values from
+0 to 3 mm with at most three decimal places. Positive bleed extends the shared back artwork at the
+trim boundary. With a dashed shared grid, adjacent occupied cards meet at their common trim line
+and the outer edges extend into the surrounding blank space. The center of each back stays aligned
+with its reflected front slot. The back ink must fit inside the paper after applying the offsets.
+If the available space is too small, adjust the margin, offset, card size or bleed. Invalid bleed
+returns `card_print.back_bleed`. Zero selects the original back geometry and printed cut guides.
+
 For example, after explicitly accepting a kit with its shared back, save this as `duplex-plan.json`:
 
 ```json
-{"action":"print_plan","source":{"artifact_id":"<accepted kit UUID>","revision_id":"<accepted revision including the shared back UUID>"},"options":{"paper":"a4","margin_mm":5,"cut_line_style":"dashed_grid","gap_mm":0.2,"stroke_width_mm":0.2},"imposition":{"columns":3,"rows":3,"content":"quantities","sides":"duplex","flip_edge":"long","back_offset_x_mm":0,"back_offset_y_mm":0}}
+{"action":"print_plan","source":{"artifact_id":"<accepted kit UUID>","revision_id":"<accepted revision including the shared back UUID>"},"options":{"paper":"a4","margin_mm":5,"cut_line_style":"dashed_grid","gap_mm":0.2,"stroke_width_mm":0.2},"imposition":{"columns":3,"rows":3,"content":"quantities","sides":"duplex","flip_edge":"long","back_offset_x_mm":0,"back_offset_y_mm":0,"back_bleed_mm":1}}
 ```
 
 ```sh
@@ -423,7 +460,7 @@ deck-cli card-kit /absolute/words.deck duplex-plan.json
 Use the same options and imposition to export the real PDF:
 
 ```json
-{"schema":"deck.pdf-export/1","project":"/absolute/words.deck","source":{"artifact_id":"<accepted kit UUID>","revision_id":"<accepted revision including the shared back UUID>"},"options":{"paper":"a4","margin_mm":5,"cut_line_style":"dashed_grid","gap_mm":0.2,"stroke_width_mm":0.2},"imposition":{"columns":3,"rows":3,"content":"quantities","sides":"duplex","flip_edge":"long","back_offset_x_mm":0,"back_offset_y_mm":0},"destination":"/absolute/new-duplex-cards.pdf"}
+{"schema":"deck.pdf-export/1","project":"/absolute/words.deck","source":{"artifact_id":"<accepted kit UUID>","revision_id":"<accepted revision including the shared back UUID>"},"options":{"paper":"a4","margin_mm":5,"cut_line_style":"dashed_grid","gap_mm":0.2,"stroke_width_mm":0.2},"imposition":{"columns":3,"rows":3,"content":"quantities","sides":"duplex","flip_edge":"long","back_offset_x_mm":0,"back_offset_y_mm":0,"back_bleed_mm":1},"destination":"/absolute/new-duplex-cards.pdf"}
 ```
 
 Save that request as `duplex-pdf.json` and run:
@@ -437,19 +474,23 @@ Duplex pages are interleaved `front0, back0, front1, back1`. Each page has a zer
 `copy_index`, plus `face`; `resource_id` selects an entry in `cards[]` and falls back to `card_id`
 on fronts. Every back references the single resource `@deck/back`. Artwork remains upright;
 the planner reflects physical slot and cut-line positions for the selected flip edge. Consumers
-paint the returned `rect_mm`, `content_rect_mm` and `crop_marks` directly, without another mirror
-or reorder operation.
+paint the returned coordinates directly. Positive-bleed back slots carry `back_ink_rect_mm` for the
+paint clip and `back_render_rect_mm` for the proportionally enlarged SVG; the normal `rect_mm` and
+`content_rect_mm` still identify their original geometry. Preview uses the reflected `crop_marks`
+as references. The positive-bleed back of the exported PDF omits these guides, so the front of
+the physical sheet is the cutting reference.
 
 `total_copies` counts physical cards. New back/duplex plans add `total_placements` (twice that count
 for duplex, equal for backs) and `sheet_count` (physical sheets); `page_count` counts PDF pages.
-The final partial sheet receives backs only for its occupied copies. `sides:"backs"` returns
+The final partial sheet receives backs for its occupied copies, with bleed along the exposed edges.
+`sides:"backs"` returns
 `back0, back1` without blank front pages or front SVG payloads, using the same physical copy slots.
 The job limits are 4096 physical cards, 8192 duplex placements, 256 physical sheets and 512 duplex
 PDF pages (256 for a single side). Up to 64 front SVGs and one shared back SVG are retained once,
 with at most 512 slots per page.
 
-The plan includes normalized `imposition` settings with its physical geometry. Omitting the new
-fields keeps front-only behavior. Legacy requests without `imposition` return the unchanged Shape
+The plan includes normalized `imposition` settings with its physical geometry, including the effective
+bleed for back pages. Omitting `sides` keeps front-only behavior. Legacy requests without `imposition` return the unchanged Shape
 plan; old plans can omit the new side/resource/count fields. For those plans, placements equal
 `total_copies`, and sheets equal `page_count`.
 

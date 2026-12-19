@@ -279,6 +279,209 @@ fn shared_cut_grid_requires_a_real_line_width_channel() {
     );
 }
 
+fn assert_mm(actual: f64, expected: f64) {
+    assert!(
+        (actual - expected).abs() < 1e-6,
+        "expected {expected}, got {actual}"
+    );
+}
+
+#[test]
+fn reflected_back_bleed_covers_shared_trim_and_clips_internal_seams_on_partial_sheets() {
+    let copies: Vec<_> = (1..=13).map(|i| ("card".into(), i)).collect();
+    for (style, gap, stroke) in [
+        (CardPrintCutLineStyle::DashedGrid, 0.201, 0.199),
+        (CardPrintCutLineStyle::CornerMarks, 3.0, 0.2),
+    ] {
+        let options = CardPrintOptions {
+            cut_line_style: style,
+            card_width_mm: 40.0,
+            card_height_mm: 50.0,
+            gap_mm: gap,
+            stroke_width_mm: stroke,
+            ..Default::default()
+        };
+        let layout = Layout::with_grid(&options, copies.len(), Some((3, 3))).unwrap();
+        let trim_padding = if style == CardPrintCutLineStyle::DashedGrid {
+            gap / 2.0
+        } else {
+            0.0
+        };
+        for flip_edge in [CardPrintFlipEdge::Long, CardPrintFlipEdge::Short] {
+            for back_bleed_mm in [0.001, 1.0, 3.0] {
+                // A very wide canvas tests a cover target extending well outside the paper.
+                let fronts = layout.pages(&copies, (2400.0, 240.0));
+                let pages = sides::apply(
+                    fronts,
+                    &layout,
+                    options.stroke_width_mm,
+                    &CardPrintSidesOptions {
+                        sides: CardPrintSides::Duplex,
+                        flip_edge,
+                        back_offset_x_mm: 1.25,
+                        back_offset_y_mm: -0.5,
+                        back_bleed_mm,
+                    },
+                )
+                .unwrap();
+                for (sheet_index, pair) in pages.chunks_exact(2).enumerate() {
+                    let (front, back) = (&pair[0], &pair[1]);
+                    let count = if sheet_index == 0 { 9 } else { 4 };
+                    assert_eq!((front.slots.len(), back.slots.len()), (count, count));
+                    assert_eq!(front.sheet_index, back.sheet_index);
+                    let outside = trim_padding + back_bleed_mm;
+                    let inside = outside.min(gap / 2.0);
+                    for (original, slot) in front.slots.iter().zip(&back.slots) {
+                        assert_eq!(original.copy_index, slot.copy_index);
+                        assert!(original.back_ink_rect_mm.is_none());
+                        assert!(original.back_render_rect_mm.is_none());
+                        let rect = slot.rect_mm;
+                        let ink = slot.back_ink_rect_mm.unwrap();
+                        let render = slot.back_render_rect_mm.unwrap();
+                        // Discover neighbors from physical positions after reflection.
+                        let padding = |dx: f64, dy: f64| {
+                            if back.slots.iter().any(|other| {
+                                (other.rect_mm.x - rect.x - dx).abs() < 1e-6
+                                    && (other.rect_mm.y - rect.y - dy).abs() < 1e-6
+                            }) {
+                                inside
+                            } else {
+                                outside
+                            }
+                        };
+                        assert_mm(ink.x, rect.x - padding(-rect.width - gap, 0.0));
+                        assert_mm(ink.y, rect.y - padding(0.0, -rect.height - gap));
+                        assert_mm(
+                            ink.x + ink.width,
+                            rect.x + rect.width + padding(rect.width + gap, 0.0),
+                        );
+                        assert_mm(
+                            ink.y + ink.height,
+                            rect.y + rect.height + padding(0.0, rect.height + gap),
+                        );
+                        assert!(ink.x >= 0.0 && ink.y >= 0.0);
+                        assert!(ink.x + ink.width <= 210.0 && ink.y + ink.height <= 297.0);
+                        assert_mm(render.x + render.width / 2.0, rect.x + rect.width / 2.0);
+                        assert_mm(render.y + render.height / 2.0, rect.y + rect.height / 2.0);
+                        assert_mm(render.width / render.height, 10.0);
+                        assert_mm(render.height, rect.height + 2.0 * outside);
+                        assert!(render.width > 210.0);
+                        for other in &back.slots {
+                            if other.copy_index == slot.copy_index {
+                                continue;
+                            }
+                            let trim = other.rect_mm;
+                            assert!(
+                                ink.x + ink.width <= trim.x - trim_padding + 1e-6
+                                    || ink.x >= trim.x + trim.width + trim_padding - 1e-6
+                                    || ink.y + ink.height <= trim.y - trim_padding + 1e-6
+                                    || ink.y >= trim.y + trim.height + trim_padding - 1e-6,
+                                "a bleed clip crosses a neighboring actual trim"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn back_bleed_admits_micrometres_and_rejects_nonfinite_or_invalid_amounts() {
+    let options: CardPrintSidesOptions = serde_json::from_value(json!({"sides":"duplex"})).unwrap();
+    assert_mm(options.resolved_back_bleed_mm().unwrap(), 1.0);
+    for value in [0.0, 0.001, 2.999, 3.0] {
+        let options = CardPrintSidesOptions {
+            back_bleed_mm: value,
+            ..options
+        };
+        assert_mm(options.resolved_back_bleed_mm().unwrap(), value);
+    }
+    for value in [
+        -0.001,
+        0.0001,
+        3.001,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ] {
+        let options = CardPrintSidesOptions {
+            back_bleed_mm: value,
+            ..options
+        };
+        assert!(
+            options
+                .resolved_back_bleed_mm()
+                .unwrap_err()
+                .to_string()
+                .starts_with("card_print.back_bleed:"),
+            "accepted {value}"
+        );
+    }
+}
+
+#[test]
+fn positive_bleed_reuses_the_exact_accepted_back_svg_and_preserves_pending_edits() {
+    let mut f = Fixture::new(&[1]);
+    let draft = f.project.open_card_kit_draft(f.source.artifact_id).unwrap();
+    let mut composition = draft.composition;
+    let pin = composition.cards[0].artwork.unwrap();
+    composition.back = Some(serde_json::from_value(json!({"mode":"image","artwork":pin})).unwrap());
+    let saved = f
+        .project
+        .save_card_kit_draft(draft.artifact_id, &draft.draft_digest, &composition)
+        .unwrap();
+    let candidate = f
+        .project
+        .propose_card_kit(saved.artifact_id, &saved.draft_digest)
+        .unwrap();
+    let accepted = f.project.accept_card_kit(candidate).unwrap();
+    f.source.revision_id = accepted.id;
+    let before = f.project.read_revision_content(accepted.id).unwrap().bytes;
+    let draft = f.project.open_card_kit_draft(f.source.artifact_id).unwrap();
+    let mut pending = draft.composition;
+    pending.back = Some(serde_json::from_value(json!({"mode":"solid","color":"#112233"})).unwrap());
+    let saved = f
+        .project
+        .save_card_kit_draft(draft.artifact_id, &draft.draft_digest, &pending)
+        .unwrap();
+    let plan = |back_bleed_mm| {
+        f.project
+            .plan_card_print_job_request(
+                f.source,
+                &CardPrintRequestOptions::default(),
+                &[("card-0".into(), 1)],
+                None,
+                &CardPrintSidesOptions {
+                    sides: CardPrintSides::Duplex,
+                    back_bleed_mm,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    };
+    let zero = plan(0.0);
+    let expanded = plan(3.0);
+    let back_svg = &expanded.cards.last().unwrap().svg;
+    assert_eq!(back_svg, &zero.cards.last().unwrap().svg);
+    assert!(back_svg.contains("data:image/png;base64,"));
+    assert_eq!(expanded.source, f.source);
+    assert_eq!(
+        f.project.read_card_kit(f.source).unwrap().back,
+        composition.back
+    );
+    assert_eq!(
+        f.project.read_revision_content(accepted.id).unwrap().bytes,
+        before
+    );
+    let current = f
+        .project
+        .checked_card_kit_draft(saved.artifact_id, &saved.draft_digest)
+        .unwrap();
+    assert_eq!(current.composition, pending);
+    assert_eq!(current.expected_head, Some(accepted.id));
+}
+
 #[test]
 fn physical_admission_checks_quantity_pages_gap_stroke_and_nonfinite_values() {
     let defaults = CardPrintOptions::default();

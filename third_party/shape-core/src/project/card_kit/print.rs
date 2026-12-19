@@ -98,11 +98,22 @@ fn validate_print_sides(
     sides: &CardPrintSidesOptions,
 ) -> Result<(), CardKitError> {
     sides.validate()?;
-    if sides.sides != CardPrintSides::Fronts && request.back.is_none() {
-        return Err(print_invalid(
-            "card_print.back_required",
-            "choose a shared card back before printing backs",
-        ));
+    if sides.sides != CardPrintSides::Fronts {
+        match &request.back {
+            None => {
+                return Err(print_invalid(
+                    "card_print.back_required",
+                    "choose a shared card back before printing backs",
+                ));
+            }
+            Some(shape_domain::CardKitBack::Image { artwork: None, .. }) => {
+                return Err(print_invalid(
+                    "card_print.back_incomplete",
+                    "choose accepted artwork for the shared card back",
+                ));
+            }
+            Some(_) => {}
+        }
     }
     Ok(())
 }
@@ -181,6 +192,12 @@ pub struct CardPrintSlot {
     pub face: Option<CardPrintSide>,
     pub rect_mm: CardPrintRect,
     pub content_rect_mm: CardPrintRect,
+    /// Back-only paint clip for positive bleed, including the actual cut area.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_ink_rect_mm: Option<CardPrintRect>,
+    /// Centered, aspect-preserving SVG target. Paint it through the ink clip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub back_render_rect_mm: Option<CardPrintRect>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -294,7 +311,14 @@ impl ShapeProject {
         options: &CardPrintOptions,
     ) -> Result<CardPrintPlan, CardKitError> {
         let request = self.read_card_kit(source)?;
-        self.plan_card_print_composition(source, request, options, None, CardPrintSides::Fronts)
+        self.plan_card_print_composition(
+            source,
+            request,
+            options,
+            None,
+            None,
+            &CardPrintSidesOptions::default(),
+        )
     }
 
     /// Resolves omitted axes proportionally from this accepted face, then admits one print plan.
@@ -307,7 +331,14 @@ impl ShapeProject {
     ) -> Result<CardPrintPlan, CardKitError> {
         let request = self.read_card_kit(source)?;
         let resolved = options.resolve(&request)?;
-        self.plan_card_print_composition(source, request, &resolved, None, CardPrintSides::Fronts)
+        self.plan_card_print_composition(
+            source,
+            request,
+            &resolved,
+            None,
+            None,
+            &CardPrintSidesOptions::default(),
+        )
     }
 
     /// Plans transient copy counts for selected faces of an exact accepted kit.
@@ -327,14 +358,15 @@ impl ShapeProject {
             request,
             &resolved,
             Some(&quantities),
-            CardPrintSides::Fronts,
+            None,
+            &CardPrintSidesOptions::default(),
         )
     }
 
     /// Checks the selected print job's geometry and material budget before adopting a draft.
     /// The caller must supply the composition from the exact saved draft it intends to adopt.
     /// # Errors
-    /// Rejects invalid selections, physical sheet bounds and oversized artwork without rendering.
+    /// Rejects invalid selections, unsafe back offsets/bleed and oversized artwork without rendering.
     pub fn preflight_card_print_job_request(
         &self,
         request: CardKitRequest,
@@ -346,18 +378,14 @@ impl ShapeProject {
         validate_print_sides(&request, sides)?;
         let (request, quantities) = select_print_cards(request, selection)?;
         let resolved = options.resolve(&request)?;
-        let copies = quantities.values().map(|count| usize::from(*count)).sum();
-        Layout::new(&resolved, copies)?;
-        if grid.is_some() {
-            Layout::with_grid(&resolved, copies, grid)?;
-        }
+        print_geometry(&request, &resolved, Some(&quantities), grid, sides)?;
         self.check_print_artwork(&request, sides.sides)
     }
 
     /// Plans an exact selected job, imposes its sheets once, then adds requested shared backs.
     /// Back-only jobs do not load or render unprinted front content.
     /// # Errors
-    /// Retains source, copy, material, paper and page bounds and rejects missing backs or unsafe offsets.
+    /// Retains source, copy, material and sheet bounds and rejects missing backs or unsafe offsets/bleed.
     pub fn plan_card_print_job_request(
         &self,
         source: WorkingInput,
@@ -370,38 +398,7 @@ impl ShapeProject {
         validate_print_sides(&request, sides)?;
         let (request, quantities) = select_print_cards(request, selection)?;
         let resolved = options.resolve(&request)?;
-        let mut plan = self.plan_card_print_composition(
-            source,
-            request.clone(),
-            &resolved,
-            Some(&quantities),
-            sides.sides,
-        )?;
-        let mut copies = Vec::new();
-        for card in &request.cards {
-            for index in 1..=quantities[card.id.as_str()] {
-                copies.push((card.id.clone(), index));
-            }
-        }
-        if let Some((columns, rows)) = grid {
-            plan.impose_grid(columns, rows, &copies)?;
-        }
-        if sides.sides != CardPrintSides::Fronts {
-            let slot = &plan.pages[0].slots[0];
-            let canvas = if request.layout.is_none() {
-                750.0
-            } else {
-                f64::from(request.canvas_width)
-            };
-            let svg = self.render_card_back(&request, slot.content_rect_mm.width / canvas)?;
-            plan.cards.push(CardPrintCard {
-                id: CARD_BACK_RESOURCE_ID.into(),
-                title: "Card back".into(),
-                svg,
-            });
-            sides::apply(&mut plan, sides)?;
-        }
-        Ok(plan)
+        self.plan_card_print_composition(source, request, &resolved, Some(&quantities), grid, sides)
     }
 
     fn check_print_artwork(
@@ -437,22 +434,14 @@ impl ShapeProject {
         request: CardKitRequest,
         options: &CardPrintOptions,
         quantities: Option<&BTreeMap<&str, u16>>,
-        sides: CardPrintSides,
+        grid: Option<(usize, usize)>,
+        sides: &CardPrintSidesOptions,
     ) -> Result<CardPrintPlan, CardKitError> {
-        let quantity = |id: &str, authored| {
-            quantities
-                .and_then(|counts| counts.get(id))
-                .copied()
-                .unwrap_or(authored)
-        };
-        let total_copies = request
-            .cards
-            .iter()
-            .map(|c| usize::from(quantity(&c.id, c.quantity)))
-            .sum();
-        let layout = Layout::new(options, total_copies)?;
-        self.check_print_artwork(&request, sides)?;
-        let render_fronts = sides != CardPrintSides::Backs;
+        let (layout, pages, total_copies) =
+            print_geometry(&request, options, quantities, grid, sides)?;
+        self.check_print_artwork(&request, sides.sides)?;
+        let render_fronts = sides.sides != CardPrintSides::Backs;
+        let render_backs = sides.sides != CardPrintSides::Fronts;
         let mut fronts = request.clone();
         fronts.back = None;
         let materials = if render_fronts {
@@ -471,7 +460,7 @@ impl ShapeProject {
         }
         let canvas = options::canvas(&request);
         let content_scale = (mm(layout.width) / canvas.0).min(mm(layout.height) / canvas.1);
-        let cards = request
+        let mut cards = request
             .cards
             .iter()
             .filter(|_| render_fronts)
@@ -482,14 +471,22 @@ impl ShapeProject {
                     svg: render_print_card(&request, card, &materials, content_scale)?.svg,
                 })
             })
-            .collect::<Result<_, CardKitError>>()?;
-        let mut copies = Vec::with_capacity(total_copies);
-        for card in &request.cards {
-            for copy_index in 1..=quantity(&card.id, card.quantity) {
-                copies.push((card.id.clone(), copy_index));
-            }
+            .collect::<Result<Vec<_>, CardKitError>>()?;
+        if render_backs {
+            let slot = &pages[0].slots[0];
+            let canvas = if request.layout.is_none() {
+                750.0
+            } else {
+                f64::from(request.canvas_width)
+            };
+            let svg = self.render_card_back(&request, slot.content_rect_mm.width / canvas)?;
+            cards.push(CardPrintCard {
+                id: CARD_BACK_RESOURCE_ID.into(),
+                title: "Card back".into(),
+                svg,
+            });
         }
-        let pages = layout.pages(&copies, canvas);
+        let duplex = sides.sides == CardPrintSides::Duplex;
         Ok(CardPrintPlan {
             schema: "shape.card-print-plan/1",
             source,
@@ -503,16 +500,57 @@ impl ShapeProject {
             rows: layout.rows,
             slots_per_page: layout.capacity,
             total_copies,
-            total_placements: None,
-            sheet_count: None,
-            page_count: layout.page_count,
+            total_placements: render_backs.then_some(total_copies * if duplex { 2 } else { 1 }),
+            sheet_count: render_backs.then_some(layout.page_count),
+            page_count: pages.len(),
             cards,
             pages,
             output_kind: "home_print_layout",
             commercial_prepress: false,
-            duplex: false,
+            duplex,
         })
     }
+}
+
+/// Computes exactly the same physical pages for a saved draft check and an accepted job.
+fn print_geometry(
+    request: &CardKitRequest,
+    options: &CardPrintOptions,
+    quantities: Option<&BTreeMap<&str, u16>>,
+    grid: Option<(usize, usize)>,
+    sides: &CardPrintSidesOptions,
+) -> Result<(Layout, Vec<CardPrintPage>, usize), CardKitError> {
+    let quantity = |id: &str, authored| {
+        quantities
+            .and_then(|counts| counts.get(id))
+            .copied()
+            .unwrap_or(authored)
+    };
+    let total_copies = request
+        .cards
+        .iter()
+        .map(|c| usize::from(quantity(&c.id, c.quantity)))
+        .sum();
+    let automatic = Layout::new(options, total_copies)?;
+    let canvas = options::canvas(request);
+    let (layout, canvas) = if grid.is_some() {
+        // Explicit grids historically reimpose the already admitted front face proportions.
+        (
+            Layout::with_grid(options, total_copies, grid)?,
+            automatic.content_size(canvas),
+        )
+    } else {
+        (automatic, canvas)
+    };
+    let mut copies = Vec::with_capacity(total_copies);
+    for card in &request.cards {
+        for copy_index in 1..=quantity(&card.id, card.quantity) {
+            copies.push((card.id.clone(), copy_index));
+        }
+    }
+    let fronts = layout.pages(&copies, canvas);
+    let pages = sides::apply(fronts, &layout, options.stroke_width_mm, sides)?;
+    Ok((layout, pages, total_copies))
 }
 
 pub(super) fn default_options(request: &CardKitRequest) -> CardPrintOptions {
@@ -706,6 +744,11 @@ impl Layout {
         lines
     }
 
+    fn content_size(&self, canvas: (f64, f64)) -> (f64, f64) {
+        let scale = (mm(self.width) / canvas.0).min(mm(self.height) / canvas.1);
+        (canvas.0 * scale, canvas.1 * scale)
+    }
+
     fn slot(
         &self,
         index: usize,
@@ -723,12 +766,12 @@ impl Layout {
             width: mm(self.width),
             height: mm(self.height),
         };
-        let scale = (rect_mm.width / canvas.0).min(rect_mm.height / canvas.1);
+        let (content_width, content_height) = self.content_size(canvas);
         let content_rect_mm = CardPrintRect {
-            x: rect_mm.x + (rect_mm.width - canvas.0 * scale) / 2.0,
-            y: rect_mm.y + (rect_mm.height - canvas.1 * scale) / 2.0,
-            width: canvas.0 * scale,
-            height: canvas.1 * scale,
+            x: rect_mm.x + (rect_mm.width - content_width) / 2.0,
+            y: rect_mm.y + (rect_mm.height - content_height) / 2.0,
+            width: content_width,
+            height: content_height,
         };
         let mut marks = Vec::with_capacity(8);
         if self.cut_line_style == CardPrintCutLineStyle::CornerMarks {
@@ -757,6 +800,8 @@ impl Layout {
                 face: None,
                 rect_mm,
                 content_rect_mm,
+                back_ink_rect_mm: None,
+                back_render_rect_mm: None,
             },
             marks,
         )

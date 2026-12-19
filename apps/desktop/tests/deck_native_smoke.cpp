@@ -8,8 +8,11 @@
 #include "card_print_controller.hpp"
 #include "card_print_export.hpp"
 #include "codex_artwork_controller.hpp"
+#include "codex_chat_controller.hpp"
 #include "codex_chat_input.hpp"
 #include "codex_chat_smoke.hpp"
+#include "codex_cli_settings.hpp"
+#include "codex_conversation_store_smoke.hpp"
 #include "deck_cli_client.hpp"
 #include "deck_document_controller.hpp"
 #include "deck_exchange_controller.hpp"
@@ -43,6 +46,7 @@
 #include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QSvgRenderer>
 #include <QTimer>
@@ -563,6 +567,10 @@ void verifyLayoutPresetNavigation(QObject& root, QQuickWindow& window, QObject& 
     QCoreApplication::sendEvent(&window, &press);
     QCoreApplication::sendEvent(&window, &release);
     settle();
+    if (tile(first) || !tile(last) || next.property("enabled").toBool()
+        || !previous.property("activeFocus").toBool())
+        qInfo() << "Preset paging focus:" << window.isActive() << window.activeFocusItem()
+                << next.property("activeFocus") << previous.property("activeFocus");
     require(!tile(first) && tile(last) && !next.property("enabled").toBool()
                 && previous.property("activeFocus").toBool(),
             "keyboard paging moves focus off the disabled last-page button");
@@ -617,6 +625,419 @@ QJsonObject pin(DesktopBackend& backend, const QString& id) {
     }
     return {};
 }
+bool verifyLiveProjectChat(
+    QObject& root,
+    DesktopBackend& backend,
+    CardKitController& cards,
+    CardPrintController& printing,
+    DeckDocumentController& documents,
+    UiPreferences& preferences,
+    const QString& directory,
+    const QString& executable
+) {
+    const QDir evidence(directory);
+    auto* window = qobject_cast<QQuickWindow*>(&root);
+    auto* chat = root.property("codexChat").value<CodexChatController*>();
+    require(window && chat, "live Deck window and native Codex controller");
+    const bool bleedDemo = qEnvironmentVariableIntValue("DECK_LIVE_CHAT_BLEED") == 1;
+    preferences.setLanguageMode(bleedDemo ? "zh_CN" : "en");
+    window->resize(1280, 840);
+    const auto settingsPath = root.property("settingsLocation").toUrl().toLocalFile();
+    QSettings settings(settingsPath, QSettings::IniFormat);
+    require(
+        deck_codex::setExecutable(settings, QUrl::fromLocalFile(executable)),
+        "configured real Codex CLI in isolated demo settings"
+    );
+
+    auto& workspace = child(root, "cardKitWorkspace");
+    auto& actions = child(root, "deckCardChatActions");
+    auto& panel = child(root, "deckCodexChatPanel");
+    auto& prompt = child(root, "deckCodexChatPrompt");
+    auto& sendButton = child(root, "deckCodexChatSend");
+    const auto resumePath = qEnvironmentVariable("DECK_LIVE_CHAT_RESUME_REPORT");
+    const bool reopening = !resumePath.isEmpty();
+    require(!bleedDemo || !reopening, "the live bleed workflow starts in an isolated new project");
+    QJsonObject first;
+    const QString brief = QStringLiteral(
+        "Create exactly three text-only field-note cards in this empty set, filling the "
+        "starter as the first. Titles in order: Tide Lantern, Moss Post, Glass Snail. Each "
+        "card has one short English nature-observation note in its rules field and quantity "
+        "one. Keep the notes concise and choose a text-only layout."
+    );
+    if (reopening) {
+        QFile previous(resumePath);
+        require(previous.open(QIODevice::ReadOnly), "previous live conversation report");
+        first = QJsonDocument::fromJson(previous.readAll()).object();
+        require(
+            first.value("status").toString() == "passed"
+                && backend.bundlePath() == first.value("project").toString()
+                && cards.draft().value("artifact_id").toString()
+                       == first.value("kit_id").toString(),
+            "launch a new Deck process with the same exact project and set"
+        );
+        require(
+            wait(
+                [&] {
+                    return actions.property("restoredConversation").toBool()
+                           && panel.property("open").toBool();
+                },
+                10000
+            )
+                && actions.property("conversationId").toString()
+                       == first.value("conversation_id").toString()
+                && value(actions, "messages").toList().size() >= first.value("messages").toInt(),
+            "restore the durable logical conversation and visible transcript on app restart"
+        );
+        require(wait([&] { return !chat->loadingModels(); }, 30000), "reopen model catalog");
+        if (chat->model().isEmpty())
+            chat->refreshModels();
+    } else {
+        require(!backend.projectOpen(), "start with a welcome page and an isolated new project");
+        settle();
+        click(*window, child(root, "deckWelcomeChat"));
+        auto& dialog = child(root, "deckNewProjectDialog");
+        require(dialog.property("visible").toBool(), "open the create-with-chat dialog");
+        dialog.setProperty("folder", QUrl::fromLocalFile(directory));
+        child(root, "deckProjectName").setProperty("text", "Conversation Field Notes");
+        child(root, "deckProjectBrief").setProperty("text", brief);
+        click(*window, child(root, "deckCreateProject"));
+        require(
+            wait(
+                [&] {
+                    return backend.projectOpen() && panel.property("open").toBool()
+                           && prompt.property("text").toString() == brief;
+                },
+                10000
+            ),
+            "create a real project and carry the brief into its Chat composer"
+        );
+    }
+    require(
+        wait([&] { return !chat->loadingModels() && !chat->models().isEmpty(); }, 35000),
+        "discover the real Codex model catalog"
+    );
+    chat->selectModel(QStringLiteral("gpt-6.2-sol"));
+    require(
+        chat->model() == "gpt-6.2-sol" && chat->efforts().contains("max"),
+        "real catalog offers GPT-6.2 Sol Max"
+    );
+    chat->selectEffort(QStringLiteral("max"));
+    require(chat->effort() == "max", "select Max reasoning effort");
+
+    const auto composition = [&] {
+        return QJsonObject::fromVariantMap(cards.draft().value("composition").toMap());
+    };
+    const auto cardList = [&] { return composition().value("cards").toArray(); };
+    auto& face = child(root, "cardKitPreviewImage");
+    const auto captureCard = [&](const QString& name) {
+        return wait(
+                   [&] {
+                       return workspace.property("browseDraftCurrent").toBool()
+                              && face.property("previewReady").toBool()
+                              && face.property("retainedSource") == face.property("candidateSource")
+                              && face.property("paintedWidth").toDouble() > 0;
+                   },
+                   15000
+               )
+               && window->grabWindow().save(evidence.filePath(name));
+    };
+    QJsonArray turnStates;
+    auto send = [&](const QString& text, const QString& expectedState) {
+        prompt.setProperty("text", text);
+        require(
+            wait([&] { return panel.property("maySend").toBool(); }, 10000),
+            "real scoped composer is ready to send"
+        );
+        qInfo().noquote() << "Live GPT-6.2 Sol Max request:" << text;
+        click(*window, sendButton);
+        require(
+            wait(
+                [&] { return !chat->busy() && !actions.property("working").toBool(); },
+                10 * 60 * 1000 + 10000
+            ),
+            "real Codex turn completes"
+        );
+        const auto messages = value(actions, "messages").toList();
+        const auto outcome = messages.isEmpty() ? QVariantMap{} : messages.last().toMap();
+        if (!chat->error().isEmpty() || outcome.value("role") != "assistant") {
+            qWarning().noquote() << "Live Deck outcome:" << chat->error()
+                                 << outcome.value("text").toString();
+            require(false, "live turn failed before a reviewable result");
+        }
+        qInfo().noquote() << "Live Deck outcome:" << chat->sessionState()
+                          << outcome.value("text").toString();
+        require(expectedState.isEmpty() || chat->sessionState() == expectedState,
+                "expected live native session continuity");
+        require(
+            actions.property("conversationError").toString().isEmpty(),
+            "the conversation was saved"
+        );
+        turnStates.append(chat->sessionState());
+    };
+    if (bleedDemo) {
+        // Seed only fictional front content. The live model must perform the shared-back
+        // edit and every print configuration through the regular conversation action path.
+        auto fixture = composition();
+        require(cardList().size() == 1, "new project has exactly one starter card");
+        const auto starter = cardList().first().toObject();
+        QJsonArray fronts;
+        const QStringList titles{"Tide Lantern", "Moss Waypost", "Glass Snail"};
+        for (int index = 0; index < titles.size(); ++index) {
+            auto card = starter;
+            if (index > 0)
+                card["id"] = QString("bleed-card-%1").arg(index + 1);
+            card["title"] = titles[index];
+            card["rules"] = QString("Field observation %1.").arg(index + 1);
+            card["layout"] = QJsonObject{{"mode", "text"}};
+            card["quantity"] = 1;
+            fronts.append(card);
+        }
+        fixture["cards"] = fronts;
+        require(evaluate(workspace, "saveEdit(JSON.parse(" + literal(QString::fromUtf8(
+                    QJsonDocument(fixture).toJson(QJsonDocument::Compact))) + "))").toBool()
+                    && cardList().size() == 3, "seed three actual printable front cards");
+        const auto original = cardList();
+        const auto previousSource = cards.source();
+        panel.setProperty("scope", "all");
+        settle();
+        send("将整套卡牌的统一卡背设为纯色 #28485A。保留所有正面内容、图片和版式。", "started");
+        const auto back = composition().value("back").toObject();
+        require(back.value("mode") == "solid"
+                    && back.value("color").toString().compare("#28485A", Qt::CaseInsensitive) == 0
+                    && original == cardList() && cards.source() == previousSource,
+                "the real model saves only the shared solid back in the current draft");
+        const auto reviewedDraft = cards.draft();
+        const auto checkSettings = [&](double amount) {
+            const auto messages = value(actions, "messages").toList();
+            const auto message = messages.last().toMap();
+            const auto preview = message.value("printPreview").toMap();
+            const auto options = preview.value("options").toMap();
+            const auto settings = preview.value("imposition").toMap();
+            require(options.value("paper") == "a4" && settings.value("columns") == 2
+                        && settings.value("rows") == 2 && settings.value("sides") == "duplex"
+                        && settings.value("flip_edge") == "short"
+                        && settings.value("back_bleed_mm").toDouble() == amount
+                        && settings.value("back_offset_x_mm").toDouble() == 0.2
+                        && settings.value("back_offset_y_mm").toDouble() == -0.3
+                        && cards.draft() == reviewedDraft && cards.source() == previousSource,
+                    "the reviewed chat receipt retains exact sheet, flip, offset and bleed choices");
+            return QJsonObject::fromVariantMap(settings);
+        };
+        send("请对整套卡进行双面打印预检。A4，2列×2行，短边翻转，卡背每边出血 1.5 毫米，"
+             "背面水平偏移 0.2 毫米、垂直偏移 -0.3 毫米。", {});
+        const auto firstSettings = checkSettings(1.5);
+        send("把卡背出血改成 2 毫米，其余刚才的拼版设置保持原样，再预检一次。", {});
+        const auto finalSettings = checkSettings(2);
+        auto& history = child(root, "deckCodexChatMessages");
+        evaluate(history, "positionViewAtEnd()");
+        QQuickItem* previewButton = nullptr;
+        require(wait([&] {
+                    auto* row = evaluate(history, "itemAtIndex(count - 1)").value<QQuickItem*>();
+                    previewButton = visualChild(row, "deckCodexChatHistoryPrintPreview");
+                    return previewButton && previewButton->isVisible() && previewButton->isEnabled();
+                }, 5000), "real chat offers an adopt-and-preview action");
+        require(window->grabWindow().save(evidence.filePath("01-chat-duplex.png")),
+                "chat prints its successful bleed check visibly");
+        click(*window, *previewButton);
+        auto& dialog = child(root, "cardPrintDialog");
+        require(wait([&] {
+                    return dialog.property("visible").toBool() && printing.ready()
+                           && cards.currentAccepted();
+                }, 30000) && cards.draft().value("composition") == reviewedDraft.value("composition")
+                    && printing.plan().value("page_count") == 2,
+                "explicit preview adopts the exact draft and prepares one two-sided sheet");
+        const auto admitted = QJsonObject::fromVariantMap(printing.plan());
+        const auto imposition = admitted.value("imposition").toObject();
+        for (const auto& key : {"sides", "flip_edge", "columns", "rows", "back_bleed_mm",
+                               "back_offset_x_mm", "back_offset_y_mm"})
+            require(imposition.value(key) == finalSettings.value(key), "admitted settings equal chat receipt");
+        auto& sheet = child(root, "cardPrintSheetPreview");
+        const auto captureSheet = [&](const QString& side, const QString& name) {
+            return wait([&] {
+                return printing.pageSide() == side && !printing.loadingPage()
+                       && sheet.property("status").toInt() == 1
+                       && sheet.property("source").toUrl() == QUrl(printing.previewSource())
+                       && sheet.property("paintedWidth").toDouble() > 0;
+            }, 15000) && window->grabWindow().save(evidence.filePath(name));
+        };
+        require(captureSheet("front", "02-front.png"), "capture real front sheet");
+        click(*window, child(root, "cardPrintNext"));
+        require(captureSheet("back", "03-back.png"), "capture real back sheet with bleed");
+        const auto pdfPath = evidence.filePath("duplex-bleed.pdf");
+        require(printing.exportPdf(QUrl::fromLocalFile(pdfPath), printing.version())
+                    && wait([&] { return !printing.running(); }) && printing.error().isEmpty(),
+                "export the actual duplex PDF from the checked native preview");
+        QFile pdf(pdfPath);
+        require(pdf.open(QIODevice::ReadOnly) && pdf.read(4) == "%PDF", "real duplex PDF signature");
+        require(original == cardList(), "all three front cards survive the complete duplex workflow");
+        write(evidence.filePath("report.json"),
+              {{"status", "passed"}, {"model", chat->model()}, {"effort", chat->effort()},
+               {"project", backend.bundlePath()}, {"fronts_preserved", original == cardList()},
+               {"back", back}, {"first_check", firstSettings}, {"final_check", finalSettings},
+               {"page_count", admitted.value("page_count")}, {"turn_states", turnStates},
+               {"pdf", pdfPath}, {"pdf_sha256", sha256(pdfPath)},
+               {"binary_sha256", sha256(QCoreApplication::applicationFilePath())},
+               {"cli_sha256", sha256(documents.cli().executable())}});
+        qInfo().noquote() << "Live duplex bleed conversation passed:" << directory;
+        return true;
+    }
+    QString target;
+    QJsonArray original;
+    const auto scale = [](const QJsonObject& card) {
+        return card.value("layout").toObject().value("text_scale_percent").toInt();
+    };
+    const auto verifyLocalized = [&](const QJsonArray& before, int expectedScale) {
+        const auto current = cardList();
+        require(
+            current.size() == 3 && before.size() == 3 && current[0] == before[0]
+                && current[2] == before[2],
+            "both cards outside the scope are byte-equivalent JSON values"
+        );
+        auto edited = current[1].toObject();
+        auto previous = before[1].toObject();
+        require(
+            edited.value("id").toString() == target
+                && edited.value("title").toString() == "Moss Waypost"
+                && scale(edited) == expectedScale,
+            "the targeted stable card has exactly the requested title and scale"
+        );
+        auto editedLayout = edited.take("layout").toObject();
+        auto previousLayout = previous.take("layout").toObject();
+        editedLayout.remove("text_scale_percent");
+        previousLayout.remove("text_scale_percent");
+        edited.remove("title");
+        previous.remove("title");
+        require(
+            edited == previous && editedLayout == previousLayout,
+            "target card's unrelated content and layout values remain intact"
+        );
+    };
+    if (!reopening) {
+        target = cardList().first().toObject().value("id").toString();
+        send(brief, QStringLiteral("started"));
+        original = cardList();
+        require(
+            original.size() == 3 && original[0].toObject().value("id").toString() == target
+                && original[0].toObject().value("title").toString() == "Tide Lantern"
+                && original[1].toObject().value("title").toString() == "Moss Post"
+                && original[2].toObject().value("title").toString() == "Glass Snail",
+            "the real model creates the requested set and retains the starter identity"
+        );
+        require(captureCard("01-created.png"), "created cards screenshot");
+        target = original[1].toObject().value("id").toString();
+        evaluate(workspace, "revealCard(" + literal(target) + ")");
+        panel.setProperty("scope", "current");
+        send(
+            "Rename only this card to Moss Waypost and set its text scale to 125%. "
+            "Keep its other content and layout values.",
+            "restored"
+        );
+        verifyLocalized(original, 125);
+        const auto second = cardList();
+        send(
+            "Keep that new title. Lower this same card's text scale by ten percentage "
+            "points from the previous adjustment and keep the rest.",
+            "continued"
+        );
+        verifyLocalized(second, 115);
+        const auto third = cardList();
+        require(
+            evaluate(workspace, "restoreDraft(false)").toBool() && cardList() == second
+                && evaluate(workspace, "restoreDraft(true)").toBool() && cardList() == third,
+            "the actual AI edit can be undone and redone through the ordinary editor history"
+        );
+        settle();
+        require(captureCard("02-follow-up.png"), "targeted follow-up screenshot");
+    } else {
+        original = first.value("cards").toArray();
+        require(cardList() == original, "reopening preserves the saved card composition");
+        target = original[1].toObject().value("id").toString();
+        require(
+            wait(
+                [&] {
+                    return workspace.property("selectedCardId").toString() == target
+                           && panel.property("scope").toString() == "current";
+                },
+                10000
+            ),
+            "reopening restores the last non-first card's exact target without manual selection"
+        );
+        send(
+            "Keep the title we chose in the conversation. Make this card's text scale "
+            "five percentage points higher than our most recent change. Keep everything else.",
+            "restored"
+        );
+        verifyLocalized(original, 120);
+        settle();
+        require(captureCard("03-restored.png"), "restored conversation screenshot");
+    }
+    QJsonObject report{
+        {"status", "passed"},
+        {"model", chat->model()},
+        {"effort", chat->effort()},
+        {"phase", reopening ? "reopened" : "created"},
+        {"project", backend.bundlePath()},
+        {"kit_id", cards.draft().value("artifact_id").toString()},
+        {"cards", cardList()},
+        {"conversation_id", actions.property("conversationId").toString()},
+        {"messages", value(actions, "messages").toList().size()},
+        {"turn_states", turnStates},
+        {"binary_sha256", sha256(QCoreApplication::applicationFilePath())},
+        {"cli_sha256", sha256(documents.cli().executable())}
+    };
+    if (reopening) {
+        require(
+            evaluate(workspace, "saveVersion()").toBool()
+                && wait([&] { return !cards.versionSaving() && cards.currentAccepted(); }),
+            "save the reopened project's actual card version"
+        );
+        require(
+            evaluate(workspace, "acceptAndPrint()").toBool()
+                && wait([&] { return printing.ready() && !printing.preparing(); }),
+            "prepare real printable sheets after continuing the conversation"
+        );
+        auto& dialog = child(root, "cardPrintDialog");
+        evaluate(dialog, "contentMode = 1; setOption('paper', 'a4'); chooseGrid(2, 3)");
+        require(
+            wait([&] {
+                return printing.ready() && !printing.preparing()
+                       && printing.plan().value("columns").toInt() == 2
+                       && printing.plan().value("rows").toInt() == 3
+                       && printing.plan().value("total_copies").toInt() == 3;
+            }),
+            "three actual cards are ready on the requested A4 sheet"
+        );
+        auto& sheet = child(root, "cardPrintSheetPreview");
+        require(
+            wait(
+                [&] {
+                    return sheet.property("status").toInt() == 1
+                           && sheet.property("source").toUrl() == QUrl(printing.previewSource())
+                           && sheet.property("paintedWidth").toDouble() > 0;
+                },
+                15000
+            ) && window->grabWindow().save(evidence.filePath("04-print.png")),
+            "print preview screenshot"
+        );
+        const auto pdfPath = evidence.filePath("conversation-field-notes.pdf");
+        require(
+            printing.exportPdf(QUrl::fromLocalFile(pdfPath), printing.version())
+                && wait([&] { return !printing.running(); }) && printing.error().isEmpty(),
+            "export the actual reopened deck through the print controller"
+        );
+        QFile pdf(pdfPath);
+        require(
+            pdf.open(QIODevice::ReadOnly) && pdf.read(4) == "%PDF",
+            "the exported file has a real PDF signature"
+        );
+        report["pdf"] = pdfPath;
+        report["pdf_sha256"] = sha256(pdfPath);
+        report["page_count"] = printing.plan().value("page_count").toInt();
+    }
+    write(evidence.filePath("report.json"), report);
+    qInfo().noquote() << "Live project conversation passed:" << directory;
+    return true;
+}
 } // namespace
 bool deck_native_smoke::verify(
     QObject& root,
@@ -631,6 +1052,10 @@ bool deck_native_smoke::verify(
 ) {
     try {
         require(QDir().mkpath(directory), "evidence directory");
+        const auto liveCodex = qEnvironmentVariable("DECK_LIVE_CHAT_DEMO");
+        if (!liveCodex.isEmpty())
+            return verifyLiveProjectChat(root, backend, cards, printing, documents, preferences,
+                                         directory, liveCodex);
         auto* window = qobject_cast<QQuickWindow*>(&root);
         require(window, "actual Deck window");
         require(
@@ -660,34 +1085,201 @@ bool deck_native_smoke::verify(
         {
             const auto previousSize = window->size();
             const auto previousLanguage = preferences.languageMode();
-            window->resize(980, 680);
-            for (const auto appearance : {1, 2}) {
-                preferences.setLanguageMode(appearance == 1 ? "zh_CN" : "en");
-                preferences.setAppearanceMode(appearance);
+            struct WelcomeCase {
+                QSize size;
+                QString language;
+                int appearance;
+                QString screenshot;
+            };
+            const QList<WelcomeCase> cases{
+                {{980, 680}, "zh_CN", 1, "deck-welcome-zh.png"},
+                {{980, 680}, "en", 2, "deck-welcome-en-dark.png"},
+                {{1280, 840}, "en", 1, "deck-welcome-en-1280.png"},
+                {{1280, 840}, "zh_CN", 2, "deck-welcome-zh-1280-dark.png"}
+            };
+            for (const auto& entry : cases) {
+                window->resize(entry.size);
+                preferences.setLanguageMode(entry.language);
+                preferences.setAppearanceMode(entry.appearance);
                 settle();
                 const auto bounds = [&](const char* name) {
                     auto* item = qobject_cast<QQuickItem*>(&child(root, name));
                     require(item && item->isVisible(), "visible welcome control");
                     return item->mapRectToScene(item->boundingRect());
                 };
-                const auto first = bounds("deckWelcomeNew");
-                auto previous = first;
-                for (const auto* name : {"deckWelcomeImages", "deckWelcomeList", "deckWelcomeTemplate"}) {
-                    const auto next = bounds(name);
-                    require(next.left() > previous.right() && next.top() == first.top()
-                                && next.height() == first.height()
-                                && std::abs(next.width() - first.width()) <= 1,
-                            "welcome actions share an even row");
-                    previous = next;
-                }
+                const auto chatAction = bounds("deckWelcomeChat");
                 const auto openAction = bounds("deckWelcomeOpen");
-                require(openAction.top() > first.bottom()
-                            && std::abs(openAction.right() - previous.right()) <= 1,
-                        "the recent-project controls sit below the creation actions");
-                require(window->grabWindow().save(QDir(directory).filePath(
-                            appearance == 1 ? "deck-welcome-zh.png" : "deck-welcome-en-dark.png")),
-                        "welcome page screenshot");
+                const auto recentPanel = bounds("deckWelcomeRecentPanel");
+                const auto blank = bounds("deckWelcomeNew");
+                const auto images = bounds("deckWelcomeImages");
+                const auto list = bounds("deckWelcomeList");
+                const auto frame = bounds("deckWelcomeTemplate");
+                const QRectF area(QPointF(), QSizeF(window->size()));
+                require(
+                    area.contains(chatAction) && area.contains(openAction)
+                        && area.contains(recentPanel) && area.contains(frame)
+                        && chatAction.height() >= 64 && openAction.height() >= 64
+                        && openAction.top() > chatAction.bottom()
+                        && std::abs(openAction.left() - chatAction.left()) <= 1
+                        && std::abs(openAction.width() - chatAction.width()) <= 1,
+                    "two large stacked project actions fit the left welcome column"
+                );
+                require(
+                    recentPanel.left() >= chatAction.right() + 24
+                        && std::abs(recentPanel.width() - chatAction.width()) <= 4
+                        && recentPanel.height() >= 350 && recentPanel.top() < chatAction.top()
+                        && recentPanel.bottom() >= openAction.bottom(),
+                    "a separate recent-project panel aligns beside the project actions"
+                );
+                require(
+                    blank.top() > openAction.bottom() && images.left() > blank.right()
+                        && std::abs(blank.top() - images.top()) <= 1 && list.top() > blank.bottom()
+                        && frame.left() > list.right() && std::abs(list.top() - frame.top()) <= 1
+                        && std::abs(blank.left() - chatAction.left()) <= 1
+                        && std::abs(frame.right() - chatAction.right()) <= 1
+                        && blank.height() < chatAction.height(),
+                    "the four secondary creation modes fit as two compact rows"
+                );
+                require(
+                    window->grabWindow().save(QDir(directory).filePath(entry.screenshot)),
+                    "two-column welcome screenshot"
+                );
             }
+            preferences.setLanguageMode("zh_CN");
+            preferences.setAppearanceMode(1);
+            window->resize(980, 680);
+            settle();
+            click(*window, child(root, "deckWelcomeChat"));
+            auto& newProject = child(root, "deckNewProjectDialog");
+            require(
+                newProject.property("visible").toBool()
+                    && newProject.property("startMode").toString() == "chat"
+                    && child(root, "deckProjectBrief").property("visible").toBool(),
+                "the primary welcome action opens the real chat project form"
+            );
+            child(root, "deckProjectName").setProperty("text", "口袋自然手记");
+            child(root, "deckProjectBrief")
+                .setProperty("text", "制作六张自然观察卡，每张都有简短的标题和观察笔记。");
+            settle();
+            require(
+                window->grabWindow().save(QDir(directory).filePath("deck-new-chat-zh.png")),
+                "new project dialog screenshot"
+            );
+            evaluate(newProject, "close()");
+            require(
+                wait([&] { return !newProject.property("visible").toBool(); }, 3000)
+                    && !backend.projectOpen(),
+                "closing the new project form returns to the untouched welcome page"
+            );
+            click(*window, child(root, "deckWelcomeOpen"));
+            auto& folderPicker = child(root, "deckOpenFolder");
+            require(
+                wait([&] { return folderPicker.property("visible").toBool(); }, 3000)
+                    && !child(root, "deckProjectsDialog").property("visible").toBool(),
+                "welcome Open project goes directly to the native folder chooser"
+            );
+            evaluate(folderPicker, "reject()");
+            require(
+                wait([&] { return !folderPicker.property("visible").toBool(); }, 3000)
+                    && !folderPicker.property("openedFromWelcome").toBool() && !backend.projectOpen(),
+                "cancelling the native folder chooser leaves the welcome page available"
+            );
+            // The offscreen platform also creates a separate window for the folder chooser.
+            // Restore activation after rejecting it before sending workbench keyboard events.
+            window->requestActivate();
+            require(wait([&] { return window->isActive(); }, 3000), "welcome window regains activation");
+
+            const QDir fixture(QDir(directory).filePath("welcome-projects"));
+            require(QDir().mkpath(fixture.absolutePath()), "isolated welcome project fixtures");
+            QStringList recent;
+            for (const auto& name :
+                 {QStringLiteral("Field Notes"),
+                  QStringLiteral("Pocket Museum"),
+                  QStringLiteral("A very long project title for the recent projects list")}) {
+                const auto path = fixture.filePath(name + ".deck");
+                const auto request = fixture.filePath(name + ".json");
+                write(
+                    request,
+                    {{"name", name},
+                     {"composition",
+                      QJsonObject{
+                          {"name", name},
+                          {"layout", QJsonObject{{"mode", "text"}}},
+                          {"cards",
+                           QJsonArray{QJsonObject{
+                               {"id", "card-1"},
+                               {"title", name},
+                               {"rules", "Welcome fixture"}
+                           }}}
+                      }}}
+                );
+                require(
+                    !documents.cli()
+                         .run({"create", path, request})
+                         .value("project_id")
+                         .toString()
+                         .isEmpty(),
+                    "create a valid recent project through Deck CLI"
+                );
+                recent.append(QFileInfo(path).canonicalFilePath());
+            }
+            QSettings welcomeSettings(
+                root.property("settingsLocation").toUrl().toLocalFile(),
+                QSettings::IniFormat
+            );
+            const QString recentKey = QStringLiteral("deck/recent_projects");
+            const auto priorRecent = welcomeSettings.value(recentKey);
+            const bool hadRecent = welcomeSettings.contains(recentKey);
+            welcomeSettings.setValue(recentKey, recent);
+            welcomeSettings.sync();
+            documents.recentProjectsChanged();
+            auto& recentList = child(root, "deckWelcomeRecent");
+            require(
+                wait([&] { return recentList.property("count").toInt() == recent.size(); }, 3000),
+                "the welcome panel consumes the actual recent-project model"
+            );
+            for (const auto& language : {QStringLiteral("zh_CN"), QStringLiteral("en")}) {
+                preferences.setLanguageMode(language);
+                window->resize(language == "zh_CN" ? QSize(980, 680) : QSize(1280, 840));
+                settle();
+                require(
+                    window->grabWindow().save(QDir(directory).filePath(
+                        language == "zh_CN" ? "deck-welcome-recents-zh.png"
+                                            : "deck-welcome-recents-en.png"
+                    )),
+                    "populated recent-project panel screenshot"
+                );
+            }
+            auto* recentItem = qobject_cast<QQuickItem*>(&recentList);
+            auto* remove = visualChild(recentItem, "deckRemoveRecentProject");
+            require(remove, "recent project removal control is visible on the welcome page");
+            click(*window, *remove);
+            require(
+                wait(
+                    [&] { return recentList.property("count").toInt() == recent.size() - 1; },
+                    3000
+                ),
+                "welcome recent-project removal updates the list"
+            );
+            for (const auto& path : recent)
+                require(
+                    QFileInfo::exists(QDir(path).filePath("manifest.json")),
+                    "removing a recent entry preserves the saved project"
+                );
+            auto* open = visualChild(recentItem, "deckRecentProjectOpen");
+            require(open, "a remaining recent project has its open control");
+            click(*window, *open);
+            require(
+                wait([&] { return backend.projectOpen() && !documents.openingProject(); }, 6000)
+                    && recent.contains(backend.bundlePath()),
+                "opening a welcome recent row admits its actual project"
+            );
+            if (hadRecent)
+                welcomeSettings.setValue(recentKey, priorRecent);
+            else
+                welcomeSettings.remove(recentKey);
+            welcomeSettings.sync();
+            documents.recentProjectsChanged();
             preferences.setLanguageMode(previousLanguage);
             preferences.setAppearanceMode(1);
             window->resize(previousSize);
@@ -2860,6 +3452,10 @@ bool deck_native_smoke::verify(
         }
         const QDir chatCatalogDirectory(QDir(directory).filePath("codex-chat"));
         const auto codexChat = codex_chat_smoke::verify(chatCatalogDirectory.absolutePath());
+        require(
+            codex_conversation_store_smoke::verify(QDir(directory).filePath("chat-conversations")),
+            "local Codex conversation storage and exact project identity"
+        );
         const auto cardChatWorkflow = card_chat_workflow_smoke::verify(
             root, backend, cards, documents, QDir(directory).filePath("chat-workflow"),
             chatCatalogDirectory.absoluteFilePath("codex-fixture")
@@ -2875,6 +3471,7 @@ bool deck_native_smoke::verify(
              {"gui_pdf", pdf},
              {"cli_pdf", exported},
              {"native_shadow", !shadow.isEmpty()},
+             {"codex_conversation_store", true},
              {"dedicated_main_page", true},
              {"bilingual_1120", true},
              {"late_import_fenced", true},
@@ -2888,7 +3485,9 @@ bool deck_native_smoke::verify(
              {"sharp_card_switch_and_consistent_inspector_type", true},
              {"preferences_live_and_persisted", true},
              {"consistent_settings_actions", true},
-             {"compact_welcome_actions", true},
+             {"two_column_welcome", true},
+             {"welcome_direct_open", true},
+             {"welcome_recent_rows", true},
              {"fresh_profile_defaults_to_light", true},
              {"integrated_titlebar_safe_at_980", true},
              {"assistant_stale_candidate_fenced", true},
