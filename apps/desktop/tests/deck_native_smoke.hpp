@@ -5,9 +5,7 @@
 class DesktopBackend;
 class CardKitController;
 class CardPrintController;
-class MaterialEditController;
 class DeckDocumentController;
-class ExternalImageTaskController;
 class UiPreferences;
 namespace deck_native_smoke {
 class PdfOpenProbe final : public QObject {
@@ -23,9 +21,7 @@ bool verify(
     DesktopBackend&,
     CardKitController&,
     CardPrintController&,
-    MaterialEditController&,
     DeckDocumentController&,
-    ExternalImageTaskController&,
     UiPreferences&,
     const QString& evidence
 );

@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
-import Shape.Desktop
+import Deck.Desktop
 import "CardListImport.js" as CardListImport
 import "CardPalette.js" as Palette
 

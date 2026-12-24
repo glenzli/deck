@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import Shape.Desktop
+import Deck.Desktop
 
 Item {
     id: root

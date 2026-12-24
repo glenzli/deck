@@ -11,7 +11,6 @@ class DeckDocumentController final : public QObject {
     QML_ELEMENT
     QML_UNCREATABLE("Created by Deck")
     Q_PROPERTY(QString error READ error NOTIFY statusChanged)
-    Q_PROPERTY(QString shapeExecutable READ shapeExecutable NOTIFY statusChanged)
     Q_PROPERTY(QStringList recentProjects READ recentProjects NOTIFY recentProjectsChanged)
     Q_PROPERTY(QUrl defaultProjectFolder READ defaultProjectFolder CONSTANT)
     Q_PROPERTY(bool openingProject READ openingProject NOTIFY statusChanged)
@@ -28,7 +27,6 @@ class DeckDocumentController final : public QObject {
     QString error() const {
         return tr(error_.toUtf8().constData());
     }
-    QString shapeExecutable() const;
     QStringList recentProjects() const;
     QUrl defaultProjectFolder() const;
     bool openingProject() const;
@@ -47,6 +45,7 @@ class DeckDocumentController final : public QObject {
     Q_INVOKABLE bool
     exportTemplate(const QUrl& destination, const QString& kit, const QString& digest);
     Q_INVOKABLE bool openProject(const QUrl& path);
+    Q_INVOKABLE void closeProject();
     Q_INVOKABLE bool checkOpenProject(const QUrl& path, const QString& expectedProjectId);
     Q_INVOKABLE bool finishOpenProject();
     Q_INVOKABLE void cancelOpenProject();
@@ -66,8 +65,6 @@ class DeckDocumentController final : public QObject {
         failed_project_path_.clear();
         emit statusChanged();
     }
-    Q_INVOKABLE bool openShape();
-    Q_INVOKABLE bool setShapeExecutable(const QUrl& path);
     Q_INVOKABLE void copyText(const QString& text);
     const DeckCliClient& cli() const {
         return cli_;

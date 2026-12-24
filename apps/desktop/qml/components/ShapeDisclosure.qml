@@ -1,5 +1,5 @@
 import QtQuick
-import Shape.Desktop
+import Deck.Desktop
 
 ShapeButton {
     property bool disclosed: false

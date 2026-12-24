@@ -10,10 +10,25 @@ use shape_domain::{
 };
 use std::path::Path;
 
-pub const SHAPE_REVISION: &str = "983022bf35bcfda332ef57aeab81d8015cf5f280";
+pub fn require_deck_bundle(path: &Path) -> Result<()> {
+    if path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("deck"))
+    {
+        return Ok(());
+    }
+    Err(fail(
+        "project_format",
+        "Choose a local .deck project folder.",
+    ))
+}
 
 pub fn status(path: &Path) -> Result<Value> {
-    let state = ShapeProject::inspect(path)?;
+    require_deck_bundle(path)?;
+    let path = path.canonicalize()?;
+    require_deck_bundle(&path)?;
+    let state = ShapeProject::inspect(&path)?;
     let mut unsupported_artifacts = Vec::new();
     let mut unsupported_operators = Vec::new();
     for artifact in &state.snapshot.artifacts {
@@ -39,11 +54,13 @@ pub fn status(path: &Path) -> Result<Value> {
                 && node
                     .configuration()
                     .is_some_and(|c| CardKitRequest::from_configuration(c).is_ok());
-            let shadow = kind == Some(ArtifactKind::ImageRaster)
+            // Older Deck files can have an inactive external edit graph. Keep it and all
+            // material pins opaque to Deck; the editor only exposes card operations now.
+            let legacy_material = kind == Some(ArtifactKind::ImageRaster)
                 && MaterialEditConfiguration::from_draft(node).is_ok_and(|c| {
                     c.editor == shape_domain::MaterialEditor::Shadow && graph.operators().len() == 1
                 });
-            if !card && !shadow {
+            if !card && !legacy_material {
                 unsupported_operators.push(json!({"artifact_id":graph.context_artifact_id(),"id":node.id(),"operator_type":node.operator_type()}));
             }
         }
@@ -84,9 +101,8 @@ pub fn status(path: &Path) -> Result<Value> {
     let allowed = unsupported_artifacts.is_empty() && unsupported_operators.is_empty();
     let mut report = json!({"schema":"deck.project-status/1","read_only":true,
         "project":state.snapshot.metadata,"artifacts":state.snapshot.artifacts,"kits":kits,
-        "open_guard":{"allowed":allowed,"needs_transfer":!allowed,"unsupported_artifacts":unsupported_artifacts,"unsupported_operators":unsupported_operators},
-        "observed":{"scope":"saved_metadata","payloads_checked":false,"transient_candidates":"not_observed","runtime_checked":false},
-        "shape_revision":SHAPE_REVISION});
+        "open_guard":{"allowed":allowed,"unsupported_artifacts":unsupported_artifacts,"unsupported_operators":unsupported_operators},
+        "observed":{"scope":"saved_metadata","payloads_checked":false,"transient_candidates":"not_observed","runtime_checked":false}});
     report["snapshot_digest"] = ContentDigest::from_bytes(&serde_json::to_vec(&report)?)
         .to_string()
         .into();
@@ -96,8 +112,8 @@ pub fn status(path: &Path) -> Result<Value> {
 pub fn require_card_project(path: &Path) -> Result<()> {
     if status(path)?["open_guard"]["allowed"] != true {
         return Err(fail(
-            "needs_transfer",
-            "project contains non-card workflows; export the selected kit from Shape as a complete Deck transfer",
+            "unsupported_project",
+            "This project contains workflows that Deck cannot edit.",
         ));
     }
     Ok(())
@@ -110,6 +126,7 @@ struct Create {
     composition: CardKitRequest,
 }
 pub fn create(destination: &Path, request: &Path) -> Result<Value> {
+    require_deck_bundle(destination)?;
     let request: Create = serde_json::from_slice(&crate::files::read(request, 96 * 1024)?)?;
     request
         .composition
@@ -118,7 +135,7 @@ pub fn create(destination: &Path, request: &Path) -> Result<Value> {
     if !request.composition.inputs().is_empty() {
         return Err(fail(
             "create_inputs",
-            "new projects cannot resolve foreign pins; import a transfer or import materials before saving",
+            "new projects cannot resolve existing material pins; import the materials before saving",
         ));
     }
     let stage = ProjectStage::new(destination)?;

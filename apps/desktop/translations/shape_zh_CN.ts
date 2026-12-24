@@ -1031,14 +1031,6 @@
             <translation>第 %1 行含有不支持的文字，请去除隐藏控制字符后重试。</translation>
         </message>
         <message>
-            <source>Review returned artwork</source>
-            <translation>审阅返回的插图</translation>
-        </message>
-        <message>
-            <source>Artwork edit in progress</source>
-            <translation>插图正在编辑</translation>
-        </message>
-        <message>
             <source>Ready</source>
             <translation>已就绪</translation>
         </message>
@@ -1057,14 +1049,6 @@
         <message>
             <source>The image was imported. Choose it from accepted artwork to add it to this card.</source>
             <translation>图像已导入，请在已采用的插图中选择它，添加到此卡牌。</translation>
-        </message>
-        <message>
-            <source>Choose a layout that shows artwork before generating an image.</source>
-            <translation>先选择显示立绘的版式，再生成图片。</translation>
-        </message>
-        <message>
-            <source>Choose the current accepted artwork explicitly before editing it.</source>
-            <translation>编辑前，请明确选择插图当前已采用的版本。</translation>
         </message>
         <message>
             <source>Choose card artwork</source>
@@ -1171,8 +1155,8 @@
             <translation>立绘和卡片文字已淡化</translation>
         </message>
         <message>
-            <source>Codex…</source>
-            <translation>用 Codex 生成…</translation>
+            <source>Generate in chat…</source>
+            <translation>在会话中生成…</translation>
         </message>
         <message>
             <source>Generate artwork with Codex</source>
@@ -1607,10 +1591,6 @@
             <translation>导入图像…</translation>
         </message>
         <message>
-            <source>Refine in Shadow…</source>
-            <translation>在 Shadow 中微调…</translation>
-        </message>
-        <message>
             <source>Some chosen materials have newer versions. Choose them explicitly if you want to update these cards.</source>
             <translation>部分已选素材有更新版本。若要更新这些卡牌，请明确选择新版素材。</translation>
         </message>
@@ -1675,24 +1655,8 @@
             <translation>添加 %1 张卡牌</translation>
         </message>
         <message>
-            <source>Open returned image file</source>
-            <translation>打开返回图片文件</translation>
-        </message>
-        <message>
-            <source>Choose an image to import explicitly…</source>
-            <translation>明确选择图片导入…</translation>
-        </message>
-        <message>
-            <source>Use this artwork for the card</source>
-            <translation>采用此插图到卡牌</translation>
-        </message>
-        <message>
             <source>Back to cards</source>
             <translation>返回卡牌</translation>
-        </message>
-        <message>
-            <source>The working copy is open. Its return location could not be saved for reopening Deck.</source>
-            <translation>工作副本已打开，但未能保存供 Deck 重新打开时使用的返回位置。</translation>
         </message>
         <message>
             <source>Custom proportions</source>
@@ -1731,16 +1695,8 @@
             <translation>从清单添加…</translation>
         </message>
         <message>
-            <source>Create image in Shape…</source>
-            <translation>在 Shape 中生成图片…</translation>
-        </message>
-        <message>
             <source>Images in this project</source>
             <translation>本项目的图片</translation>
-        </message>
-        <message>
-            <source>Continue in Shadow…</source>
-            <translation>继续在 Shadow 中编辑…</translation>
         </message>
         <message>
             <source>Search project images…</source>
@@ -1777,34 +1733,6 @@
         <message>
             <source>Paste one card per row, or copy table columns for title, text and image description. A title or body text is enough. A single column keeps every row as a card.</source>
             <translation>每行粘贴一张卡牌，或从表格复制标题、正文和图片描述列。标题或正文任选其一即可。单列内容的每一行都会保留为卡牌。</translation>
-        </message>
-        <message>
-            <source>Generate an image in Shape</source>
-            <translation>在 Shape 中生成图片</translation>
-        </message>
-        <message>
-            <source>Shape opens with this instruction and uses its own image-generation access. Accept a result there, then choose Return to Deck. You decide when to use it on this card.</source>
-            <translation>Shape 将带着这段说明打开，并使用它自己的图片生成服务。在那里采用结果，再选择“返回 Deck”。由你决定何时将图片用于这张卡。</translation>
-        </message>
-        <message>
-            <source>Waiting for Shape…</source>
-            <translation>正在等待 Shape…</translation>
-        </message>
-        <message>
-            <source>Generate image in Shape</source>
-            <translation>在 Shape 中生成图片</translation>
-        </message>
-        <message>
-            <source>Stop waiting / discard return</source>
-            <translation>停止等待／放弃返回图片</translation>
-        </message>
-        <message>
-            <source>Use this image</source>
-            <translation>使用此图</translation>
-        </message>
-        <message>
-            <source>Refine card artwork</source>
-            <translation>微调卡牌插图</translation>
         </message>
     </context>
     <context>
@@ -2348,10 +2276,6 @@
             <translation>卡牌和裁切线无法放入此纸张。请减小卡牌尺寸或边距，或缩短裁切线。</translation>
         </message>
         <message>
-            <source>This artwork is too large for a print job. Use smaller accepted images or fewer card designs.</source>
-            <translation>此次打印的插图太大，请选择尺寸更小的已采用图像，或减少不同卡牌的种类。</translation>
-        </message>
-        <message>
             <source>Choose valid rows, columns and a card from this set.</source>
             <translation>请选择有效的行列数，以及当前卡组中的卡片。</translation>
         </message>
@@ -2386,10 +2310,6 @@
         <message>
             <source>Could not prepare this print layout. Reopen the accepted card version and check its saved artwork, then try again.</source>
             <translation>无法准备此打印排版。请重新打开已采用的卡牌版本并检查已保存的插图后重试。</translation>
-        </message>
-        <message>
-            <source>Could not show this print page. Reopen the print layout and try again.</source>
-            <translation>无法显示此打印页，请重新打开打印排版后重试。</translation>
         </message>
         <message>
             <source>The print layout changed. Choose the PDF destination again.</source>
@@ -2677,6 +2597,10 @@
             <translation>英文名称</translation>
         </message>
         <message>
+            <source>Attribute</source>
+            <translation>属性</translation>
+        </message>
+        <message>
             <source>Stage</source>
             <translation>阶段</translation>
         </message>
@@ -2711,6 +2635,14 @@
         <message>
             <source>Choose palette</source>
             <translation>选择配色</translation>
+        </message>
+        <message>
+            <source>Choose a field value</source>
+            <translation>选择字段值</translation>
+        </message>
+        <message>
+            <source>Empty</source>
+            <translation>空白</translation>
         </message>
         <message>
             <source>Edit palette…</source>
@@ -2938,89 +2870,6 @@
         <message>
             <source>The candidate was imported. Select it from Images in this project.</source>
             <translation>候选图已导入，请从“项目内图片”中选择。</translation>
-        </message>
-    </context>
-    <context>
-        <name>CodexArtworkDialog</name>
-        <message>
-            <source>Generate artwork with Codex</source>
-            <translation>用 Codex 生成立绘</translation>
-        </message>
-        <message>
-            <source>Preview unavailable</source>
-            <translation>预览暂不可用</translation>
-        </message>
-        <message>
-            <source>Choose an image reference</source>
-            <translation>选择参考图</translation>
-        </message>
-        <message>
-            <source>Images (*.png *.jpg *.jpeg)</source>
-            <translation>图片 (*.png *.jpg *.jpeg)</translation>
-        </message>
-        <message>
-            <source>Image prompt</source>
-            <translation>图片描述</translation>
-        </message>
-        <message>
-            <source>Change reference…</source>
-            <translation>更换参考图…</translation>
-        </message>
-        <message>
-            <source>Add reference…</source>
-            <translation>添加参考图…</translation>
-        </message>
-        <message>
-            <source>Remove reference</source>
-            <translation>移除参考图</translation>
-        </message>
-        <message>
-            <source>Codex receives this prompt and any reference you select. Generation uses your Codex sign-in and may use your image quota.</source>
-            <translation>Codex 会收到此描述以及你选中的参考图。生成使用当前登录的 Codex 账号，可能占用图片额度。</translation>
-        </message>
-        <message>
-            <source>Codex CLI is needed to generate artwork.</source>
-            <translation>生成立绘需要 Codex CLI。</translation>
-        </message>
-        <message>
-            <source>Deck settings…</source>
-            <translation>Deck 设置…</translation>
-        </message>
-        <message>
-            <source>Current card</source>
-            <translation>当前卡面</translation>
-        </message>
-        <message>
-            <source>Original illustration</source>
-            <translation>候选原图</translation>
-        </message>
-        <message>
-            <source>Candidate card</source>
-            <translation>候选卡面</translation>
-        </message>
-        <message>
-            <source>Close</source>
-            <translation>关闭</translation>
-        </message>
-        <message>
-            <source>Show card crop</source>
-            <translation>看卡面裁切</translation>
-        </message>
-        <message>
-            <source>Show uncropped image</source>
-            <translation>看候选原图</translation>
-        </message>
-        <message>
-            <source>Cancel generation</source>
-            <translation>取消生成</translation>
-        </message>
-        <message>
-            <source>Generate image</source>
-            <translation>生成图片</translation>
-        </message>
-        <message>
-            <source>Use in this draft</source>
-            <translation>用于本卡草稿</translation>
         </message>
     </context>
     <context>
@@ -3532,12 +3381,12 @@
             <translation>无法导出卡组源文件。</translation>
         </message>
         <message>
-            <source>The Shape task belongs to a different project. Find the original project to open its card.</source>
-            <translation>此 Shape 任务属于另一个项目。请找到原项目，再打开对应卡片。</translation>
+            <source>This folder belongs to a different Deck project.</source>
+            <translation>此文件夹属于另一个 Deck 项目。</translation>
         </message>
         <message>
-            <source>This project contains other Shape workflows. Open it in Shape and choose Continue in Deck to copy the selected cards into a Deck project.</source>
-            <translation>此项目还包含其他 Shape 工作。请在 Shape 中打开并选择“在 Deck 中继续”，将选中的卡组复制到 Deck 项目。</translation>
+            <source>This project contains workflows that Deck cannot edit.</source>
+            <translation>此项目包含 Deck 无法编辑的工作流。</translation>
         </message>
         <message>
             <source>Could not open this Deck project. Check the folder and try again.</source>
@@ -3550,49 +3399,6 @@
         <message>
             <source>The current project changed. Open the project again to continue.</source>
             <translation>当前项目已切换，请重新打开要处理的项目。</translation>
-        </message>
-        <message>
-            <source>Choose the Shape application or executable.</source>
-            <translation>请选择 Shape 应用或可执行文件。</translation>
-        </message>
-        <message>
-            <source>Choose Shape in Settings before opening it.</source>
-            <translation>请先在设置中选择 Shape 应用。</translation>
-        </message>
-    </context>
-    <context>
-        <name>DeckExchangeController</name>
-        <message>
-            <source>This Shape handoff is invalid or belongs to an unsupported version. Reopen the cards from an updated Shape.</source>
-            <translation>此 Shape 交接无效或版本不受支持，请更新 Shape 后重新打开卡组。</translation>
-        </message>
-        <message>
-            <source>Could not copy these cards into Deck. Choose a new project name or folder and try again. The Shape original is unchanged.</source>
-            <translation>未能将这些卡牌复制到 Deck。请换一个项目名称或文件夹重试；Shape 中的原件保持不变。</translation>
-        </message>
-        <message>
-            <source>This handoff belongs to another Deck project or card set. Reopen the requested cards before returning outputs.</source>
-            <translation>此交接属于另一个 Deck 项目或卡组，请重新打开对应卡组后再返回文件。</translation>
-        </message>
-        <message>
-            <source>The file was exported, but could not be verified for return to Shape. Export it again to a new file.</source>
-            <translation>文件已导出，但未能完成返回 Shape 所需的验证。请重新导出到一个新文件。</translation>
-        </message>
-        <message>
-            <source>Could not return the result to Shape. Keep this window open and choose a new handoff from Shape.</source>
-            <translation>无法将结果返回 Shape。请保持此窗口打开，并从 Shape 发起新的交接。</translation>
-        </message>
-        <message>
-            <source>Accept and export the current card version before returning outputs.</source>
-            <translation>请先采用并导出当前卡组版本，再返回文件。</translation>
-        </message>
-        <message>
-            <source>Export a print PDF or material archive for the accepted card version, then choose Return outputs.</source>
-            <translation>请先导出已采用卡组版本的打印 PDF 或素材包，再选择“返回文件”。</translation>
-        </message>
-        <message>
-            <source>An exported file changed. Export the current accepted version again before returning it.</source>
-            <translation>已导出的文件发生了变化，请重新导出当前已采用版本后再返回。</translation>
         </message>
     </context>
     <context>
@@ -3654,6 +3460,10 @@
             <translation>打开项目…</translation>
         </message>
         <message>
+            <source>Close project</source>
+            <translation>关闭项目</translation>
+        </message>
+        <message>
             <source>Create from template…</source>
             <translation>从模板创建…</translation>
         </message>
@@ -3690,34 +3500,6 @@
             <translation>重新载入草稿…</translation>
         </message>
         <message>
-            <source>Cards from Shape · Save a local Deck project to continue. The original stays in Shape.</source>
-            <translation>来自 Shape 的卡组 · 保存为本地 Deck 项目后继续；原件保留在 Shape 中。</translation>
-        </message>
-        <message>
-            <source>Editing cards for Shape · Export a PDF or archive, then return the outputs.</source>
-            <translation>正在为 Shape 编辑卡组 · 导出 PDF 或素材包后返回文件。</translation>
-        </message>
-        <message>
-            <source>Finish and accept the current cards, then export a PDF or archive to return to Shape.</source>
-            <translation>完成并采用当前卡组，再导出 PDF 或素材包返回 Shape。</translation>
-        </message>
-        <message>
-            <source>Save cards in Deck…</source>
-            <translation>在 Deck 中保存卡组…</translation>
-        </message>
-        <message>
-            <source>Cards from Shape</source>
-            <translation>来自 Shape 的卡组</translation>
-        </message>
-        <message>
-            <source>Return outputs</source>
-            <translation>返回文件</translation>
-        </message>
-        <message>
-            <source>Cancel return</source>
-            <translation>取消返回</translation>
-        </message>
-        <message>
             <source>Card editor &amp; printing</source>
             <translation>卡牌编辑与打印</translation>
         </message>
@@ -3732,14 +3514,6 @@
         <message>
             <source>Create manually</source>
             <translation>手动创建</translation>
-        </message>
-        <message>
-            <source>Open original card</source>
-            <translation>打开原卡牌</translation>
-        </message>
-        <message>
-            <source>Save cards from Shape</source>
-            <translation>保存来自 Shape 的卡组</translation>
         </message>
         <message>
             <source>New Deck project</source>
@@ -3822,10 +3596,6 @@
             <translation>外观</translation>
         </message>
         <message>
-            <source>Project settings</source>
-            <translation>项目设置</translation>
-        </message>
-        <message>
             <source>Deck preferences</source>
             <translation>Deck 偏好设置</translation>
         </message>
@@ -3852,10 +3622,6 @@
         <message>
             <source>Finish the current operation before opening another project.</source>
             <translation>请先完成当前操作，再打开其他项目。</translation>
-        </message>
-        <message>
-            <source>The original card is unavailable.</source>
-            <translation>找不到原卡片。</translation>
         </message>
         <message>
             <source>Remove from recent projects</source>
@@ -3912,14 +3678,6 @@
         <message>
             <source>No recent projects</source>
             <translation>暂无最近项目</translation>
-        </message>
-        <message>
-            <source>Review image…</source>
-            <translation>查看返回图片…</translation>
-        </message>
-        <message>
-            <source>Open returned image file</source>
-            <translation>打开返回图片文件</translation>
         </message>
         <message>
             <source>New project from images</source>
@@ -3998,40 +3756,8 @@
             <translation>按回车键发送 Codex 消息</translation>
         </message>
         <message>
-            <source>Companion apps</source>
-            <translation>协作应用</translation>
-        </message>
-        <message>
-            <source>Choose Shape to create images. Model and generation access are configured in Shape.</source>
-            <translation>选择 Shape 来生成图片；模型和生成服务请在 Shape 中配置。</translation>
-        </message>
-        <message>
-            <source>Shape has not been selected.</source>
-            <translation>尚未选择 Shape。</translation>
-        </message>
-        <message>
-            <source>Choose Shape…</source>
-            <translation>选择 Shape…</translation>
-        </message>
-        <message>
-            <source>Open Shape</source>
-            <translation>打开 Shape</translation>
-        </message>
-        <message>
-            <source>Shadow has not been selected.</source>
-            <translation>尚未选择 Shadow。</translation>
-        </message>
-        <message>
-            <source>Choose Shadow…</source>
-            <translation>选择 Shadow…</translation>
-        </message>
-        <message>
             <source>Done</source>
             <translation>完成</translation>
-        </message>
-        <message>
-            <source>Choose Shape application or executable</source>
-            <translation>选择 Shape 应用或可执行文件</translation>
         </message>
         <message>
             <source>Choose the Codex CLI executable</source>
@@ -4041,332 +3767,16 @@
             <source>Choose Deck's Infer Runtime credential file</source>
             <translation>选择 Deck 的 Infer Runtime 凭据文件</translation>
         </message>
-        <message>
-            <source>Choose Shadow application or executable</source>
-            <translation>选择 Shadow 应用或可执行文件</translation>
-        </message>
     </context>
     <context>
         <name>DesktopBackend</name>
         <message>
-            <source>This draft changed in another session. Copy any unsaved text, then reopen the project.</source>
-            <translation>此草稿已在另一个会话中更改。请先复制尚未保存的文本，再重新打开项目。</translation>
+            <source>Choose a local .deck project folder.</source>
+            <translation>请选择本地 .deck 项目文件夹。</translation>
         </message>
         <message>
-            <source>Card materials</source>
-            <translation>卡牌物料</translation>
-        </message>
-        <message>
-            <source>Picture book</source>
-            <translation>绘本</translation>
-        </message>
-        <message>
-            <source>Text document</source>
-            <translation>文本文档</translation>
-        </message>
-        <message>
-            <source>Raster image</source>
-            <translation>栅格图像</translation>
-        </message>
-        <message>
-            <source>Image composition</source>
-            <translation>图像合成</translation>
-        </message>
-        <message>
-            <source>Reference set</source>
-            <translation>参考集</translation>
-        </message>
-        <message>
-            <source>Audio clip</source>
-            <translation>音频片段</translation>
-        </message>
-        <message>
-            <source>Unknown artifact</source>
-            <translation>未知创作对象</translation>
-        </message>
-        <message>
-            <source>Imported origin</source>
-            <translation>导入起点</translation>
-        </message>
-        <message>
-            <source>Text revision</source>
-            <translation>文本修订</translation>
-        </message>
-        <message>
-            <source>Deterministic edit</source>
-            <translation>确定性编辑</translation>
-        </message>
-        <message>
-            <source>Generative edit</source>
-            <translation>生成式编辑</translation>
-        </message>
-        <message>
-            <source>Composite</source>
-            <translation>合成</translation>
-        </message>
-        <message>
-            <source>External round trip</source>
-            <translation>外部往返编辑</translation>
-        </message>
-        <message>
-            <source>Unknown transformation</source>
-            <translation>未知变换</translation>
-        </message>
-        <message>
-            <source>Deterministic text calibration</source>
-            <translation>确定性文本校准</translation>
-        </message>
-        <message>
-            <source>Source</source>
-            <translation>输入源</translation>
-        </message>
-        <message>
-            <source>Operator</source>
-            <translation>操作节点</translation>
-        </message>
-        <message>
-            <source>Output</source>
-            <translation>输出</translation>
-        </message>
-        <message>
-            <source>Unknown node</source>
-            <translation>未知节点</translation>
-        </message>
-        <message>
-            <source>Card composition</source>
-            <translation>卡牌编排</translation>
-        </message>
-        <message>
-            <source>Picture book composition</source>
-            <translation>绘本编排</translation>
-        </message>
-        <message>
-            <source>Edit image in Shadow</source>
-            <translation>在 Shadow 中编辑图片</translation>
-        </message>
-        <message>
-            <source>Edit audio in Echo</source>
-            <translation>在 Echo 中编辑音频</translation>
-        </message>
-        <message>
-            <source>Source input</source>
-            <translation>输入源</translation>
-        </message>
-        <message>
-            <source>Image editing</source>
-            <translation>图像编辑</translation>
-        </message>
-        <message>
-            <source>Text creation</source>
-            <translation>文本创作</translation>
-        </message>
-        <message>
-            <source>Text editing</source>
-            <translation>文本编辑</translation>
-        </message>
-        <message>
-            <source>AI text editor</source>
-            <translation>AI 文本编辑器</translation>
-        </message>
-        <message>
-            <source>Sound generation</source>
-            <translation>声音生成</translation>
-        </message>
-        <message>
-            <source>Speech synthesis</source>
-            <translation>语音合成</translation>
-        </message>
-        <message>
-            <source>AI image creation</source>
-            <translation>AI 图像创作</translation>
-        </message>
-        <message>
-            <source>Scene output</source>
-            <translation>场景输出</translation>
-        </message>
-        <message>
-            <source>Unknown operator</source>
-            <translation>未知操作</translation>
-        </message>
-        <message>
-            <source>Choose a local folder and enter a project name.</source>
-            <translation>请选择本地文件夹并输入项目名称。</translation>
-        </message>
-        <message>
-            <source>The selected project location is not a folder.</source>
-            <translation>所选项目位置不是文件夹。</translation>
-        </message>
-        <message>
-            <source>A project with this name already exists in that folder.</source>
-            <translation>该文件夹中已存在同名项目。</translation>
-        </message>
-        <message>
-            <source>Could not create the project in this location.</source>
-            <translation>无法在此位置创建项目。</translation>
-        </message>
-        <message>
-            <source>Choose a local .shape project folder.</source>
-            <translation>请选择本地 .shape 项目文件夹。</translation>
-        </message>
-        <message>
-            <source>The selected Shape project is not a folder.</source>
-            <translation>所选 Shape 项目不是文件夹。</translation>
-        </message>
-        <message>
-            <source>Could not open this Shape project.</source>
-            <translation>无法打开此 Shape 项目。</translation>
-        </message>
-        <message>
-            <source>Enter a Scene name and some starting text.</source>
-            <translation>请输入场景名称和起始文本。</translation>
-        </message>
-        <message>
-            <source>Could not create the text Scene.</source>
-            <translation>无法创建文本场景。</translation>
-        </message>
-        <message>
-            <source>Could not create the sound Scene.</source>
-            <translation>无法创建声音场景。</translation>
-        </message>
-        <message>
-            <source>Enter a description, a duration from 1 to 30 seconds, and a seed from 0 to 4294967295.</source>
-            <translation>请输入描述、1 到 30 秒的时长，以及 0 到 4294967295 的种子。</translation>
-        </message>
-        <message>
-            <source>Could not save the sound description.</source>
-            <translation>无法保存声音描述。</translation>
-        </message>
-        <message>
-            <source>Enter a Scene name, an image description, and valid dimensions.</source>
-            <translation>请输入场景名称、图像描述和有效尺寸。</translation>
-        </message>
-        <message>
-            <source>Could not create the AI image Scene.</source>
-            <translation>无法创建 AI 图像场景。</translation>
-        </message>
-        <message>
-            <source>Could not add the AI text editor node.</source>
-            <translation>无法添加 AI 文本编辑器节点。</translation>
-        </message>
-        <message>
-            <source>Could not create the writing draft.</source>
-            <translation>无法创建写作草稿。</translation>
-        </message>
-        <message>
-            <source>Edited text</source>
-            <translation>编辑后的文本</translation>
-        </message>
-        <message>
-            <source>Could not open the writing workspace.</source>
-            <translation>无法打开写稿工作区。</translation>
-        </message>
-        <message>
-            <source>Could not rename the output.</source>
-            <translation>无法重命名输出。</translation>
-        </message>
-        <message>
-            <source>Could not read the original text.</source>
-            <translation>无法读取原稿。</translation>
-        </message>
-        <message>
-            <source>Could not update the original text input.</source>
-            <translation>无法更新原稿输入。</translation>
-        </message>
-        <message>
-            <source>This draft is too large to save. Keep the draft and reference text under 48 KiB in total.</source>
-            <translation>草稿过大，暂时无法保存。草稿与参考文字合计须小于 48 KiB。</translation>
-        </message>
-        <message>
-            <source>Could not save the writing draft. Your text is still in the editor.</source>
-            <translation>无法保存写作草稿，文字仍保留在编辑器中。</translation>
-        </message>
-        <message>
-            <source>Could not read the complete text.</source>
-            <translation>无法读取完整文字。</translation>
-        </message>
-        <message>
-            <source>Check the text and script instructions before adopting this draft.</source>
-            <translation>请检查正文和脚本指令后再采用草稿。</translation>
-        </message>
-        <message>
-            <source>%1 · Audio</source>
-            <translation>%1 · 音频</translation>
-        </message>
-        <message>
-            <source>Adopt a valid script before choosing voices.</source>
-            <translation>请先采用格式有效的稿件，再选择声音。</translation>
-        </message>
-        <message>
-            <source>Choose a Scene before adding an Operator.</source>
-            <translation>添加操作节点前，请先选择场景。</translation>
-        </message>
-        <message>
-            <source>Translated text</source>
-            <translation>译文</translation>
-        </message>
-        <message>
-            <source>Summary</source>
-            <translation>摘要</translation>
-        </message>
-        <message>
-            <source>Polished text</source>
-            <translation>润色稿</translation>
-        </message>
-        <message>
-            <source>Expanded text</source>
-            <translation>扩写稿</translation>
-        </message>
-        <message>
-            <source>Outline</source>
-            <translation>大纲</translation>
-        </message>
-        <message>
-            <source>Narration script</source>
-            <translation>口播脚本</translation>
-        </message>
-        <message>
-            <source>%1 · Edited text</source>
-            <translation>%1 · 编辑稿</translation>
-        </message>
-        <message>
-            <source>This Operator cannot use the selected Scene source.</source>
-            <translation>此操作节点无法使用所选场景源。</translation>
-        </message>
-        <message>
-            <source>Could not save the Operator draft.</source>
-            <translation>无法保存操作节点草稿。</translation>
-        </message>
-        <message>
-            <source>Wait for the audio cue import to finish.</source>
-            <translation>请等待音效导入完成。</translation>
-        </message>
-        <message>
-            <source>Could not save the narration script settings.</source>
-            <translation>无法保存配音脚本设置。</translation>
-        </message>
-        <message>
-            <source>Choose a 24 kHz mono PCM16 WAV file up to 8 MiB.</source>
-            <translation>请选择不超过 8 MiB 的 24 kHz 单声道 PCM16 WAV 文件。</translation>
-        </message>
-        <message>
-            <source>The narration changed while the cue was loading. Choose the file again.</source>
-            <translation>音效加载期间配音已发生变化，请重新选择文件。</translation>
-        </message>
-        <message>
-            <source>Choose valid resize dimensions and policies.</source>
-            <translation>请选择有效的目标尺寸和调整策略。</translation>
-        </message>
-        <message>
-            <source>Enter an image description and valid dimensions.</source>
-            <translation>请输入图像描述和有效尺寸。</translation>
-        </message>
-        <message>
-            <source>Could not save the AI image draft.</source>
-            <translation>无法保存 AI 图像草稿。</translation>
-        </message>
-        <message>
-            <source>Could not remove the Operator draft.</source>
-            <translation>无法移除操作节点草稿。</translation>
+            <source>Could not open this Deck project.</source>
+            <translation>无法打开此 Deck 项目。</translation>
         </message>
         <message>
             <source>Choose a local PNG or JPEG image.</source>
@@ -4379,419 +3789,6 @@
         <message>
             <source>Could not import this image. Use an 8-bit PNG or JPEG within the local size limit.</source>
             <translation>无法导入此图像。请使用本地大小限制内的 8 位 PNG 或 JPEG 图像。</translation>
-        </message>
-        <message>
-            <source>Choose a local image, UTF-8 text, or PCM WAV file.</source>
-            <translation>请选择本地图像、UTF-8 文本或 PCM WAV 文件。</translation>
-        </message>
-        <message>
-            <source>The material needs a usable file name.</source>
-            <translation>素材需要一个可用的文件名。</translation>
-        </message>
-        <message>
-            <source>Choose a PNG, JPEG, UTF-8 text/code, or PCM WAV file.</source>
-            <translation>请选择 PNG、JPEG、UTF-8 文本或代码文件，或 PCM WAV 文件。</translation>
-        </message>
-        <message>
-            <source>Could not import this file. Check its encoding, format, and size.</source>
-            <translation>无法导入此文件。请检查编码、格式和大小。</translation>
-        </message>
-        <message>
-            <source>Open a Shape project before pasting material.</source>
-            <translation>请先打开 Shape 项目，再粘贴素材。</translation>
-        </message>
-        <message>
-            <source>Copy text or an image, then try again.</source>
-            <translation>请先复制文字或图片，再重试。</translation>
-        </message>
-        <message>
-            <source>The clipboard image is invalid or too large.</source>
-            <translation>剪贴板图片无效或过大。</translation>
-        </message>
-        <message>
-            <source>Could not encode the clipboard image within the size limit.</source>
-            <translation>无法在大小限制内编码剪贴板图片。</translation>
-        </message>
-        <message>
-            <source>Pasted image</source>
-            <translation>粘贴的图片</translation>
-        </message>
-        <message>
-            <source>Paste non-empty UTF-8 text up to 1 MiB.</source>
-            <translation>请粘贴不超过 1 MiB 的非空 UTF-8 文字。</translation>
-        </message>
-        <message>
-            <source>Pasted text</source>
-            <translation>粘贴的文字</translation>
-        </message>
-        <message>
-            <source>Could not paste this material into Shape.</source>
-            <translation>无法将该素材粘贴到 Shape。</translation>
-        </message>
-        <message>
-            <source>Choose a local file for the accepted result.</source>
-            <translation>请选择本地文件来保存已采用的结果。</translation>
-        </message>
-        <message>
-            <source>Accept a result before exporting it.</source>
-            <translation>先采用一个结果，再导出文件。</translation>
-        </message>
-        <message>
-            <source>Export text or code as a supported UTF-8 file, or an image as PNG.</source>
-            <translation>请将文本或代码导出为支持的 UTF-8 文件，图像导出为 PNG。</translation>
-        </message>
-        <message>
-            <source>Could not read the accepted result.</source>
-            <translation>无法读取已采用的结果。</translation>
-        </message>
-        <message>
-            <source>Could not save the final file.</source>
-            <translation>无法保存最终文件。</translation>
-        </message>
-        <message>
-            <source>Choose a valid crop area.</source>
-            <translation>请选择有效的裁剪区域。</translation>
-        </message>
-        <message>
-            <source>Could not create the crop candidate.</source>
-            <translation>无法创建裁剪候选。</translation>
-        </message>
-        <message>
-            <source>Open a valid Resize Operator draft.</source>
-            <translation>请打开有效的调整尺寸操作节点草稿。</translation>
-        </message>
-        <message>
-            <source>Could not create the resize candidate.</source>
-            <translation>无法创建调整尺寸候选。</translation>
-        </message>
-        <message>
-            <source>Choose a valid image transform.</source>
-            <translation>请选择有效的图像变换。</translation>
-        </message>
-        <message>
-            <source>Could not create the transform candidate.</source>
-            <translation>无法创建图像变换候选。</translation>
-        </message>
-        <message>
-            <source>Choose a blur radius from 1 to 64 pixels.</source>
-            <translation>请选择 1 到 64 像素的模糊半径。</translation>
-        </message>
-        <message>
-            <source>Could not create the blur candidate. Embedded color profiles are not supported yet.</source>
-            <translation>无法创建模糊候选。暂时还不支持带嵌入色彩配置的图像。</translation>
-        </message>
-        <message>
-            <source>Choose valid sharpen settings.</source>
-            <translation>请选择有效的锐化设置。</translation>
-        </message>
-        <message>
-            <source>Could not create the sharpen candidate. Embedded color profiles are not supported yet.</source>
-            <translation>无法创建锐化候选。暂时还不支持带嵌入色彩配置的图像。</translation>
-        </message>
-        <message>
-            <source>Choose valid drop-shadow settings.</source>
-            <translation>请选择有效的投影设置。</translation>
-        </message>
-        <message>
-            <source>Could not create the drop-shadow candidate. The image or expanded canvas may be too large.</source>
-            <translation>无法创建投影候选。图像或扩展后的画布可能过大。</translation>
-        </message>
-        <message>
-            <source>Could not load the verified image preview.</source>
-            <translation>无法载入已校验的图像预览。</translation>
-        </message>
-        <message>
-            <source>Open a project before creating a candidate.</source>
-            <translation>请先打开项目，再创建候选。</translation>
-        </message>
-        <message>
-            <source>Could not create candidate.</source>
-            <translation>无法创建候选。</translation>
-        </message>
-        <message>
-            <source>There is no candidate to accept.</source>
-            <translation>没有可以接受的候选。</translation>
-        </message>
-        <message>
-            <source>Could not accept candidate.</source>
-            <translation>无法接受候选。</translation>
-        </message>
-        <message>
-            <source>There is no candidate to branch.</source>
-            <translation>没有可以派生的候选。</translation>
-        </message>
-        <message>
-            <source>Could not branch candidate.</source>
-            <translation>无法派生候选。</translation>
-        </message>
-        <message>
-            <source>Could not discard candidate.</source>
-            <translation>无法丢弃候选方案。</translation>
-        </message>
-        <message>
-            <source>Open a project before previewing audio.</source>
-            <translation>预览音频前请先打开项目。</translation>
-        </message>
-        <message>
-            <source>Could not load the verified audio preview.</source>
-            <translation>无法加载已验证的音频预览。</translation>
-        </message>
-        <message>
-            <source>Could not refresh project.</source>
-            <translation>无法刷新项目。</translation>
-        </message>
-    </context>
-    <context>
-        <name>ExternalImageTaskController</name>
-        <message>
-            <source>This Shape application does not support Deck image tasks. Choose an updated Shape in Settings, then try again.</source>
-            <translation>此 Shape 不支持 Deck 图片任务。请在设置中选择更新后的 Shape 再重试。</translation>
-        </message>
-        <message>
-            <source>Checking Shape…</source>
-            <translation>正在检查 Shape…</translation>
-        </message>
-        <message>
-            <source>Create and accept an image in Shape, then choose Return to Deck. Your original card stays unchanged.</source>
-            <translation>请在 Shape 中生成并采用图片，再选择“返回 Deck”；原卡牌保持不变。</translation>
-        </message>
-        <message>
-            <source>Image returned. Review it, then choose Use this image.</source>
-            <translation>图片已返回。检查后选择“使用此图”。</translation>
-        </message>
-        <message>
-            <source>Return to the original card and try again.</source>
-            <translation>请返回原卡片后重试。</translation>
-        </message>
-        <message>
-            <source>A Shape image task is running for another project.</source>
-            <translation>Shape 正在处理另一个项目的图片任务。</translation>
-        </message>
-        <message>
-            <source>The original card changed. You can review the image or import its file explicitly.</source>
-            <translation>原卡片已更改。你可以查看返回的图片，或手动导入图片文件。</translation>
-        </message>
-        <message>
-            <source>A Shape image is ready to review for its original card.</source>
-            <translation>Shape 已返回图片，可在原卡片中查看。</translation>
-        </message>
-        <message>
-            <source>The previous Shape check is finishing. Try again in a moment.</source>
-            <translation>上一次 Shape 检查即将结束，请稍后重试。</translation>
-        </message>
-        <message>
-            <source>Finish or stop waiting for the current Shape task before starting another.</source>
-            <translation>请先完成当前 Shape 任务或停止等待，再开始新任务。</translation>
-        </message>
-        <message>
-            <source>Choose the Shape application in Settings before generating an image.</source>
-            <translation>生成图片前，请先在设置中选择 Shape 应用。</translation>
-        </message>
-        <message>
-            <source>Could not prepare this image task. Save the card and try again.</source>
-            <translation>无法准备图片任务，请保存卡牌后重试。</translation>
-        </message>
-        <message>
-            <source>Shape closed without returning an image. Start a new task to try again.</source>
-            <translation>Shape 已关闭，未返回图片。请新建任务重试。</translation>
-        </message>
-        <message>
-            <source>The Shape task was cancelled.</source>
-            <translation>Shape 任务已取消。</translation>
-        </message>
-        <message>
-            <source>Shape could not complete this task. Try again.</source>
-            <translation>Shape 未能完成任务，请重试。</translation>
-        </message>
-        <message>
-            <source>The returned image could not be verified. Start a new Shape task.</source>
-            <translation>无法验证返回的图片，请新建 Shape 任务。</translation>
-        </message>
-        <message>
-            <source>Could not use the returned image. Try again or import its file explicitly.</source>
-            <translation>无法使用返回的图片。请重试，或手动导入图片文件。</translation>
-        </message>
-        <message>
-            <source>Shape could not start. Choose the correct application in Settings and try again.</source>
-            <translation>Shape 无法启动。请在设置中选择正确的应用后重试。</translation>
-        </message>
-        <message>
-            <source>Image from Shape</source>
-            <translation>来自 Shape 的图片</translation>
-        </message>
-    </context>
-    <context>
-        <name>ImageCompareWorkspace</name>
-        <message>
-            <source>ACCEPTED</source>
-            <translation>已接受</translation>
-        </message>
-        <message>
-            <source>CANDIDATE</source>
-            <translation>候选</translation>
-        </message>
-    </context>
-    <context>
-        <name>MaterialEditWorkspace</name>
-        <message>
-            <source>Convert Echo PCM24 returns to PCM16 for Shape</source>
-            <translation>将 Echo 的 PCM24 返回音频转换为 Shape 所需的 PCM16</translation>
-        </message>
-        <message>
-            <source>This reduces sample precision. The original export is kept, and conversion is recorded with the adopted version.</source>
-            <translation>此操作会降低采样精度。原导出文件会保留，转换信息会记录在采用的版本中。</translation>
-        </message>
-        <message>
-            <source>Preparing edited material…</source>
-            <translation>正在准备编辑后的素材…</translation>
-        </message>
-        <message>
-            <source>Edit in Shadow, then choose Return edited image. The result will appear here for review.</source>
-            <translation>在 Shadow 中微调后，选择“返回编辑后的图像”。结果会出现在这里供你审阅。</translation>
-        </message>
-        <message>
-            <source>This stage changed. Reopen it and export a fresh working copy.</source>
-            <translation>此阶段已更改。请重新打开并导出新的工作副本。</translation>
-        </message>
-        <message>
-            <source>The returned material is unchanged. No new version was created.</source>
-            <translation>返回的素材没有变化，未创建新版本。</translation>
-        </message>
-        <message>
-            <source>The file or folder is unavailable. Choose a new writable folder or a valid file.</source>
-            <translation>文件或文件夹不可用。请选择新的可写文件夹或有效文件。</translation>
-        </message>
-        <message>
-            <source>Previous returns were cancelled. Export a fresh copy to continue.</source>
-            <translation>先前的返回结果已取消。请导出新副本以继续。</translation>
-        </message>
-        <message>
-            <source>Choose the Shadow application or executable, then try opening it again. Manual working-copy import is also available.</source>
-            <translation>请选择 Shadow 应用或可执行文件后重试，也可以手动导出工作副本并导入结果。</translation>
-        </message>
-        <message>
-            <source>Shadow closed without a completed return. Open it again to retry, or review a saved return manually.</source>
-            <translation>Shadow 已关闭，但尚未返回完成的结果。请重新打开重试，或手动审阅已保存的返回文件。</translation>
-        </message>
-        <message>
-            <source>Review the returned material, then adopt it below to continue downstream.</source>
-            <translation>请审阅返回的素材，然后在下方采用，再继续后续创作。</translation>
-        </message>
-        <message>
-            <source>Choose a folder for the working copy</source>
-            <translation>选择工作副本的存放文件夹</translation>
-        </message>
-        <message>
-            <source>Choose Shadow application or executable</source>
-            <translation>选择 Shadow 应用或可执行文件</translation>
-        </message>
-        <message>
-            <source>Choose the editing handoff</source>
-            <translation>选择编辑交接文件</translation>
-        </message>
-        <message>
-            <source>Shape handoff (handoff.json)</source>
-            <translation>Shape 交接文件 (handoff.json)</translation>
-        </message>
-        <message>
-            <source>Choose the edited material</source>
-            <translation>选择编辑后的素材</translation>
-        </message>
-        <message>
-            <source>Image editing in Shadow</source>
-            <translation>在 Shadow 中编辑图片</translation>
-        </message>
-        <message>
-            <source>Audio editing in Echo</source>
-            <translation>在 Echo 中编辑音频</translation>
-        </message>
-        <message>
-            <source>Original: %1 · Kept unchanged</source>
-            <translation>原素材：%1 · 保持不变</translation>
-        </message>
-        <message>
-            <source>Open a separate working copy in Shadow. Known sRGB profiles use identical pixels in a compatible copy. Return the edited image here for review; the original stays unchanged.</source>
-            <translation>在 Shadow 中打开独立的工作副本。已识别的 sRGB 配置会生成像素完全相同的兼容副本。返回编辑后的图像，在这里审阅；原图保持不变。</translation>
-        </message>
-        <message>
-            <source>The original has a newer version. Refresh the input explicitly before continuing.</source>
-            <translation>原素材已有新版本。请明确刷新输入后再继续。</translation>
-        </message>
-        <message>
-            <source>Open in Shadow</source>
-            <translation>在 Shadow 中打开</translation>
-        </message>
-        <message>
-            <source>Choose Shadow…</source>
-            <translation>选择 Shadow…</translation>
-        </message>
-        <message>
-            <source>Export working copy</source>
-            <translation>导出工作副本</translation>
-        </message>
-        <message>
-            <source>Choose handoff</source>
-            <translation>选择交接文件</translation>
-        </message>
-        <message>
-            <source>Choose edited file</source>
-            <translation>选择编辑后文件</translation>
-        </message>
-        <message>
-            <source>Review returned material</source>
-            <translation>审阅返回的素材</translation>
-        </message>
-        <message>
-            <source>Shadow: %1</source>
-            <translation>Shadow：%1</translation>
-        </message>
-        <message>
-            <source>Handoff: %1</source>
-            <translation>交接文件：%1</translation>
-        </message>
-        <message>
-            <source>A saved handoff lets you return to this stage after reopening Shape.</source>
-            <translation>保存交接文件后，重新打开 Shape 仍可返回此阶段。</translation>
-        </message>
-        <message>
-            <source>Returned file: %1</source>
-            <translation>返回文件：%1</translation>
-        </message>
-        <message>
-            <source>Listen to original</source>
-            <translation>试听原素材</translation>
-        </message>
-        <message>
-            <source>Listen to returned audio</source>
-            <translation>试听返回音频</translation>
-        </message>
-        <message>
-            <source>Cancel editing session</source>
-            <translation>取消编辑会话</translation>
-        </message>
-        <message>
-            <source>Refresh input</source>
-            <translation>刷新输入</translation>
-        </message>
-        <message>
-            <source>Exported copies stay on disk after cancellation.</source>
-            <translation>取消后，已导出的副本仍保留在磁盘上。</translation>
-        </message>
-        <message>
-            <source>Choose a valid WAV and this session’s handoff. Enable conversion for Echo PCM24 exports.</source>
-            <translation>请选择有效的 WAV 和本次会话的交接文件。对于 Echo 导出的 PCM24，请启用转换。</translation>
-        </message>
-        <message>
-            <source>The Shadow return is incomplete or unsupported. Use an opaque 8-bit sRGB PNG, or choose a valid manual PNG and this session’s handoff.</source>
-            <translation>Shadow 返回的结果不完整或格式不受支持。请使用不透明的 8 位 sRGB PNG，或手动选择有效的 PNG 和本次编辑的交接文件。</translation>
-        </message>
-        <message>
-            <source>Export a working copy, edit source.wav in Echo, then export a new WAV. Enable PCM24 conversion below to review Echo’s export.</source>
-            <translation>导出工作副本，在 Echo 中编辑 source.wav，再导出新的 WAV。启用下方的 PCM24 转换即可审阅 Echo 的导出结果。</translation>
-        </message>
-        <message>
-            <source>Shadow result or PNG (*.json *.png)</source>
-            <translation>Shadow 返回结果或 PNG (*.json *.png)</translation>
         </message>
     </context>
 </TS>

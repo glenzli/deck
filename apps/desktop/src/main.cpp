@@ -1,4 +1,4 @@
-//! Deck only assembles card, material handoff and print owners; no Shape workbench.
+//! Assemble Deck's card editor, local materials, native chat and print services.
 #include "card_draft_assistant.hpp"
 #include "card_kit_controller.hpp"
 #include "card_layout_preset_store.hpp"
@@ -9,13 +9,9 @@
 #include "codex_conversation_store.hpp"
 #include "deck_cli_client.hpp"
 #include "deck_document_controller.hpp"
-#include "deck_exchange_controller.hpp"
 #include "deck_native_smoke.hpp"
 #include "desktop_backend.hpp"
-#include "external_image_task_controller.hpp"
 #include "icon_image_provider.hpp"
-#include "image_preview_provider.hpp"
-#include "material_edit_controller.hpp"
 #include "pdf_command.hpp"
 #include "ui_preferences.hpp"
 #if defined(Q_OS_MACOS)
@@ -34,16 +30,8 @@
 #include <QTimer>
 #include <QUrl>
 #include <QUuid>
-#include <iostream>
 #include <string_view>
 int main(int argc, char* argv[]) {
-    // Version negotiation must work without a GUI session or opening any project.
-    if (argc == 2 && std::string_view(argv[1]) == "--handoff-capabilities") {
-        std::cout
-            << R"({"schema":"deck.handoff-capabilities/1","external_edit":"deck.external-edit/1","material_result":"deck.material-task-result/1"})"
-            << '\n';
-        return 0;
-    }
     for (int index = 1; index < argc; ++index)
         if (std::string_view(argv[index]) == "--export-pdf"
             && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
@@ -69,13 +57,8 @@ int main(int argc, char* argv[]) {
         QStringLiteral("id")
     ));
     parser.addOption(QCommandLineOption(
-        QStringList{QStringLiteral("external-edit")},
-        QStringLiteral("Open a Shape handoff"),
-        QStringLiteral("request")
-    ));
-    parser.addOption(QCommandLineOption(
         QStringList{QStringLiteral("result")},
-        QStringLiteral("Write a new result receipt"),
+        QStringLiteral("Write the PDF export receipt"),
         QStringLiteral("path")
     ));
     parser.addOption(QCommandLineOption(
@@ -137,7 +120,7 @@ int main(int argc, char* argv[]) {
     UiPreferences preferences(app, settings);
     if (!hasSavedAppearance)
         preferences.setAppearanceMode(static_cast<int>(UiPreferences::AppearanceMode::Light));
-    CardKitController cards(backend, settings, &app);
+    CardKitController cards(backend, &app);
     CardLayoutPresetStore layoutPresets(
         QDir(QFileInfo(settings).absolutePath()).filePath("card-layout-presets.json"),
         &app
@@ -147,12 +130,7 @@ int main(int argc, char* argv[]) {
     CodexArtworkController codexArtwork(backend, cards, cli, settings, &app);
     CodexChatController codexChat(settings, &app);
     CodexConversationStore conversationStore(settings, &app);
-    MaterialEditController material(backend, settings, &app);
     DeckDocumentController documents(backend, cli, settings, &app);
-    DeckExchangeController exchange(backend, cards, documents, settings, &app);
-    ExternalImageTaskController imageTask(
-        backend, cards, documents, settings, smoke ? evidence : QString{}, &app
-    );
     CardDraftAssistant assistant(cliPath, settings, &app);
     QObject::connect(
         &preferences, &UiPreferences::languageModeChanged, &codexChat, &CodexChatController::changed
@@ -169,20 +147,9 @@ int main(int argc, char* argv[]) {
         &assistant,
         &CardDraftAssistant::changed
     );
-    if (parser.isSet("external-edit")
-        && (!parser.isSet("result")
-            || !exchange.load(parser.value("external-edit"), parser.value("result"))))
-        return 1;
     QQmlApplicationEngine engine;
     preferences.attachEngine(engine);
-    engine.addImageProvider("shape-preview", new ImagePreviewProvider(backend.imagePreviewStore()));
     engine.addImageProvider("deck-icons", new DeckIconImageProvider());
-    QObject::connect(
-        &preferences,
-        &UiPreferences::languageModeChanged,
-        &backend,
-        &DesktopBackend::retranslate
-    );
     QObject::connect(
         &preferences,
         &UiPreferences::languageModeChanged,
@@ -207,18 +174,6 @@ int main(int argc, char* argv[]) {
         &documents,
         &DeckDocumentController::statusChanged
     );
-    QObject::connect(
-        &preferences,
-        &UiPreferences::languageModeChanged,
-        &exchange,
-        &DeckExchangeController::changed
-    );
-    QObject::connect(
-        &preferences,
-        &UiPreferences::languageModeChanged,
-        &imageTask,
-        &ExternalImageTaskController::changed
-    );
     engine.setInitialProperties(
         {{"backend", QVariant::fromValue(&backend)},
          {"cardKit", QVariant::fromValue(&cards)},
@@ -228,18 +183,15 @@ int main(int argc, char* argv[]) {
          {"codexArtwork", QVariant::fromValue(&codexArtwork)},
          {"codexChat", QVariant::fromValue(&codexChat)},
          {"conversationStore", QVariant::fromValue(&conversationStore)},
-         {"materialEdit", QVariant::fromValue(&material)},
          {"preferences", QVariant::fromValue(&preferences)},
          {"documents", QVariant::fromValue(&documents)},
-         {"exchange", QVariant::fromValue(&exchange)},
-         {"imageTask", QVariant::fromValue(&imageTask)},
          {"assistant", QVariant::fromValue(&assistant)},
          {"settingsLocation", QUrl::fromLocalFile(QFileInfo(settings).absoluteFilePath())},
          {"initialProject", parser.value("project")},
          {"initialKit", parser.value("kit")},
          {"smokeMode", smoke}}
     );
-    engine.loadFromModule("Shape.Desktop", "DeckWindow");
+    engine.loadFromModule("Deck.Desktop", "DeckWindow");
     if (engine.rootObjects().isEmpty())
         return 1;
 #if defined(Q_OS_MACOS)
@@ -255,9 +207,7 @@ int main(int argc, char* argv[]) {
                 backend,
                 cards,
                 print,
-                material,
                 documents,
-                imageTask,
                 preferences,
                 evidence
             );

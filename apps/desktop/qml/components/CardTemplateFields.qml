@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import Shape.Desktop
+import Deck.Desktop
 import "CardListImport.js" as CardListImport
 import "CardPalette.js" as Palette
 
@@ -13,6 +13,7 @@ ColumnLayout {
     required property var card
     required property var cards
     required property var colors
+    required property var visibilityRules
     required property string identity
     required property var savePalette
     property string error: ""
@@ -27,6 +28,8 @@ ColumnLayout {
     readonly property string paletteColor: Palette.effectiveColor(valueIn(palettes, card.palette), accentSource)
     readonly property string fieldKey: JSON.stringify((template.bindings || {}).text || [])
     readonly property var fields: JSON.parse(fieldKey)
+    readonly property string visibilityKey: JSON.stringify(visibilityRules || [])
+    readonly property var stableVisibilityRules: JSON.parse(visibilityKey)
     signal textEdited(string slot, string value)
     signal paletteSelected(string name)
     spacing: 8
@@ -39,12 +42,17 @@ ColumnLayout {
         case "number": return qsTr("Card number")
         case "name-cn": return qsTr("Chinese name")
         case "name-en": return qsTr("English name")
+        case "attribute": return qsTr("Attribute")
         case "stage": return qsTr("Stage")
         case "attacks": return qsTr("Special moves")
         default:
             if (slot === (root.template.bindings || {}).title) return qsTr("Title")
             return slot === "note" ? qsTr("Note") : slot
         }
+    }
+    function choicesFor(slot) {
+        const rule = stableVisibilityRules.find(rule => rule.field === slot)
+        return rule ? rule.cases.map(option => option.value) : []
     }
     function textError(value) {
         const bytes = CardListImport.utf8Length(value)
@@ -95,16 +103,98 @@ ColumnLayout {
         delegate: ColumnLayout {
             id: field
             required property string modelData
+            readonly property var choices: root.choicesFor(modelData)
             Layout.fillWidth: true; spacing: 4
             Label { text: root.fieldLabel(field.modelData); textFormat: Text.PlainText; color: Theme.textSoft; font.pixelSize: Theme.fontSection }
-            ShapeTextField {
-                id: input
-                objectName: "cardTemplateField-" + field.modelData
+            RowLayout {
                 Layout.fillWidth: true
-                Accessible.name: root.fieldLabel(field.modelData)
-                Accessible.description: fieldError.text
-                text: root.valueIn(root.card.template_fields, field.modelData)
-                onTextEdited: root.textEdited(field.modelData, text)
+                spacing: 4
+                ShapeTextField {
+                    id: input
+                    objectName: "cardTemplateField-" + field.modelData
+                    Layout.fillWidth: true
+                    Accessible.name: root.fieldLabel(field.modelData)
+                    Accessible.description: fieldError.text
+                    text: root.valueIn(root.card.template_fields, field.modelData)
+                    onTextEdited: root.textEdited(field.modelData, text)
+                }
+                ShapeIconButton {
+                    id: choiceButton
+                    objectName: "cardTemplateChoices-" + field.modelData
+                    visible: field.choices.length > 0
+                    enabled: root.identity.length > 0
+                    selected: choicePicker.visible
+                    readonly property bool pickerOpened: choicePicker.opened
+                    source: "../../icons/chevron-down.svg"
+                    buttonSize: input.implicitHeight
+                    toolTipText: qsTr("Choose a field value")
+                    onClicked: {
+                        choicePicker.targetIdentity = root.identity
+                        choicePicker.open()
+                    }
+                }
+            }
+            Popup {
+                id: choicePicker
+                objectName: "cardTemplateChoiceMenu-" + field.modelData
+                parent: choiceButton
+                popupType: Popup.Item
+                x: choiceButton.width - width; y: choiceButton.height + 4
+                width: 236; padding: 6; margins: 8
+                focus: true
+                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                background: Rectangle { radius: Theme.panelRadius; color: Theme.panelRaised; border.color: Theme.borderStrong }
+                property string targetIdentity: ""
+                function choose(value) {
+                    if (targetIdentity === root.identity) root.textEdited(field.modelData, value)
+                    close()
+                }
+                onOpened: {
+                    choiceList.currentIndex = Math.max(0, field.choices.indexOf(input.text))
+                    choiceList.forceActiveFocus()
+                }
+                Connections {
+                    target: root
+                    function onIdentityChanged() { if (choicePicker.visible) choicePicker.close() }
+                }
+                contentItem: ListView {
+                    id: choiceList
+                    implicitHeight: Math.max(1, Math.min(6, count)) * (Theme.compactControlHeight + spacing)
+                    model: field.choices
+                    clip: true; spacing: 2
+                    keyNavigationEnabled: true
+                    ScrollBar.vertical: ScrollBar {}
+                    Keys.onReturnPressed: if (currentIndex >= 0) choicePicker.choose(field.choices[currentIndex])
+                    Keys.onEnterPressed: if (currentIndex >= 0) choicePicker.choose(field.choices[currentIndex])
+                    delegate: ItemDelegate {
+                        id: choice
+                        required property string modelData
+                        objectName: "cardTemplateChoice-" + field.modelData + "-" + choice.modelData
+                        width: ListView.view.width
+                        implicitHeight: Theme.compactControlHeight
+                        highlighted: choice.ListView.isCurrentItem || input.text === choice.modelData
+                        text: choice.modelData === "" ? qsTr("Empty") : choice.modelData
+                        Accessible.name: text
+                        contentItem: RowLayout {
+                            spacing: 9
+                            Label {
+                                Layout.preferredWidth: 18
+                                text: input.text === choice.modelData ? "✓" : ""
+                                color: Theme.text
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: choice.text; textFormat: Text.PlainText
+                                font: choice.font; color: Theme.text; elide: Text.ElideRight
+                            }
+                        }
+                        background: Rectangle {
+                            radius: Theme.compactControlRadius
+                            color: choice.highlighted ? Theme.accentSoft : choice.hovered || choice.visualFocus ? Theme.surfaceSubtle : "transparent"
+                        }
+                        onClicked: choicePicker.choose(choice.modelData)
+                    }
+                }
             }
             Label {
                 id: fieldError

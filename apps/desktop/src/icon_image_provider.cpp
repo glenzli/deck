@@ -15,7 +15,7 @@ DeckIconImageProvider::requestImage(const QString& id, QSize* size, const QSize&
     const QColor color(query.queryItemValue("color", QUrl::FullyDecoded));
     if (size)
         *size = {};
-    if (source.scheme() != "qrc" || !source.path().startsWith("/qt/qml/Shape/Desktop/icons/")
+    if (source.scheme() != "qrc" || !source.path().startsWith("/qt/qml/Deck/Desktop/icons/")
         || !source.path().endsWith(".svg") || !color.isValid())
         return {};
     QSvgRenderer renderer(":" + source.path());

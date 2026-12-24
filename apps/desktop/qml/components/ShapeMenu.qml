@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import Shape.Desktop
+import Deck.Desktop
 
 Menu {
     id: control

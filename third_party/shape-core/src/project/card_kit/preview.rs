@@ -214,8 +214,11 @@ impl ShapeProject {
             "stale_inputs":stale_inputs,"output_kind":"card_material_kit","print_ready":false});
         if let Some(template) = template {
             let [width, height] = template.artwork_size();
-            value["template"] =
-                json!({"colors":template.colors,"artwork_window":{"width":width,"height":height}});
+            value["template"] = json!({"source":request.front_template.as_ref().map(|front| front.source),
+                "colors":template.colors,"artwork_window":{"width":width,"height":height}});
+            if let Some(rules) = template.visibility_rules() {
+                value["template"]["visibility"] = rules;
+            }
             if let Some([width, height]) = template.print_size_mm() {
                 value["template"]["print_size_mm"] = json!({"width":width,"height":height});
             }

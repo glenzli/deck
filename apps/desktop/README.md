@@ -1,36 +1,29 @@
 # Deck desktop
 
-Deck owns one direct card-editing window, project admission, local settings, Shape handoffs and
-explicit output return. It does not load Shape's graph, picture-book or audio product shell.
+Deck owns the card editor, project admission, settings, native chat, and print output.
 
 The card face occupies the main canvas. A compact card list and one Add menu sit on the left;
 the right inspector switches between content and layout without leaving the card. Image-only
 cards start with their image and copy count; preserved hidden text stays expandable. Whole-set
 proportions, defaults and creative direction are edited in the same inspector. The top bar keeps
 printing prominent, while project, version, inspection and archive actions live in named menus.
-Drafts save automatically. Choosing a version or an external image remains an explicit action.
+Drafts save automatically. Adopting a version or a chat-generated image is an explicit action.
 Interactive opens inspect a single requested project in the background. Cancelling the inspection
 leaves the current document open. Removing a recent entry changes local settings only.
 Both layout inspectors put the layout type before the collapsible preset browser. Built-in layouts
 expand from six to twelve. The personal library only creates tiles for the current page.
 
-## Reused owners
+## Built-in components
 
-The source revision is fixed by Cargo to `983022bf35bcfda332ef57aeab81d8015cf5f280`.
-`scripts/locate_shape_source.py` locates that exact `shape-desktop-bridge` package through Cargo
-metadata. CMake compiles the original desktop backend, card authoring controller, image cache and Shadow
-working-copy controller from that source. Generated CXX headers come only from the current Cargo
-build-script output. A developer Shape checkout is not a dependency.
+Cargo builds the local engine, store and CXX bridge from this checkout. CMake links the bridge
+into the desktop and packages the companion Deck CLI from the same Cargo invocation.
+The bridge exposes project sessions, CardKit operations and local raster intake. Its catalog
+carries exact accepted material IDs and revision pins.
 
-`third_party/shape-ui/sources.json` records original hashes for the supplied MIT card UI and PDF
-owner. The local card workspace is a Page; it retains stable IDs, recoverable drafts, flexible and
-legacy card layouts, batch intake and explicit version acceptance. Direct Infer controls are
-replaced by a real Shape image task. Shadow retains its original independent process and strict
-candidate-return contract. Source provenance is not a claim that adapted files remain byte-identical.
-
-The complete physical print controller, contract and painter are retained in `src/card_print_export.*`. GUI previews and
-PDFs use the same plan, SVG resources and geometry. Both `.deck` and `.shape` project destinations
-are excluded from PDF publication. Exports and receipts use new files without overwriting.
+The [source record](../../third_party/shape-cardkit-provenance.json) and
+[UI source record](../../third_party/shape-ui/sources.json) retain the original MIT attribution
+and the exact imported revision. Preview and PDF share the painter in src/card_print_export.*.
+Exports and receipts are written to new files outside project bundles.
 
 ## Build and run
 
@@ -65,20 +58,10 @@ the app extracted from the final archive before uploading it.
 
 ## Application entry points
 
-- `--project <bundle> --kit <id>` opens a specific Deck card set after read-only content admission.
-  Mixed Shape projects must be transferred explicitly; extension alone is never authority.
-- `--external-edit <request.json> --result <new-result.json>` receives a Shape card transfer or
-  an associated Deck project. Only explicit PDF/ZIP exports followed by Return outputs complete
-  the handoff. Closing returns cancellation and preserves saved work.
+- `--project <project.deck> --kit <id>` opens a selected Deck card set after read-only content admission.
 - `--export-pdf <request.json> --result <new-result.json>` is file-only and uses the same Qt painter.
-  Its request schema is `deck.pdf-export/1`; omitted options use the core defaults. The packaged
-  CLI independently verifies the completed PDF receipt and bytes.
-- `--handoff-capabilities` prints protocol versions without opening a GUI or project.
-
-Shape image tasks run the actual selected Shape application with its own generation credentials.
-Protocol negotiation is bounded; human editing has no short timeout. Results carry request hashes
-and captured card identity. Import validates the complete image return through Deck's public CLI;
-Use this image is a separate explicit card binding. Changing other cards does not retarget a task.
+  Its request schema is `deck.pdf-export/1`. The packaged CLI independently verifies the completed
+  PDF bytes and receipt.
 
 ## Localization and verification
 
@@ -87,12 +70,11 @@ Deck-owned Simplified Chinese catalog. `scripts/check_translations.py` rejects u
 The linked `--smoke-native` consumer creates and reopens real projects, checks a Unicode/space/#
 path, saves/accepts cards, produces multi-page PDFs through GUI and CLI, and captures 1280px,
 1120px and 980px English/Chinese workbenches. Actual pointer interactions cover adding, stable-ID row
-reordering/removal, inline layout scopes, image-task and project menus, hidden text and printing.
+reordering/removal, inline layout scopes, artwork chat and project menus, hidden text and printing.
 It also exercises keyboard paging of personal layouts, late imports, preview recovery, UTF-8 field
 limits, candidate and image batch undo, superseded print checks and page requests, removal from
-recent projects, and cancelled or unsupported Shape probes.
-`DECK_SHADOW_BINARY` opts into the real isolated Shadow pipeline consumer; no user profile or
-inference credentials are used by the default smoke. Evidence is written outside the checkout.
+recent projects, and rejection of external project folders. The default smoke uses isolated
+settings and a simulated Codex App Server. Evidence is written outside the checkout.
 
 ## Application icon
 

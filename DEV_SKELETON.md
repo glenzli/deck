@@ -1,8 +1,7 @@
 # Deck source boundaries
 
-Deck is a dedicated card authoring and print-layout application. The first extraction reuses
-Shape's accepted CardKit implementation at a fixed source revision instead of rewriting its
-layout, material-version checks or PDF painter.
+Deck is a dedicated card authoring and print-layout application. The locally maintained core
+owns its layout, material-version checks, project format and PDF geometry.
 
 The README describes verified user-facing behavior. Source, adjacent tests and build evidence
 own implementation facts. This initial repository is under active development.
@@ -14,8 +13,7 @@ own implementation facts. This initial repository is under active development.
   tinting; it is independent of the card artwork preview and print owners.
   The document controller owns recent paths and a single cancellable admission check for interactive
   opens. The shell rechecks pending edits before switching sessions. Removing a recent entry touches
-  only local settings. A terminal Shape task error belongs to its original project while live tasks
-  and reviewable returns retain their captured targets.
+  only local settings. Closing a project releases the native session after the draft is saved.
 - `CardLayoutPresetStore` owns the personal layout library beside application settings, with
   bounded JSON, atomic writes and a short file lock. Presets contain resolved layout settings,
   never card text or material pins. Workspace batch application uses stable card IDs and one
@@ -27,16 +25,15 @@ own implementation facts. This initial repository is under active development.
   to card fields rather than copying content. The domain validates geometry and styles, and the
   core renders both the authoring SVG and physical PDF faces. The QML editor owns selection,
   transient gestures and guarded commits; it does not introduce another card renderer or store.
-- The pinned CardKit domain/core owners, adapted under `third_party/shape-domain` and
-  `third_party/shape-core`, own card data, recoverable drafts, preview, accepted versions and
-  card-face/print geometry. The reused Qt print owner paints both preview and PDF.
+- The local CardKit domain and core own card data, recoverable drafts, preview, accepted versions and
+  card-face and sheet geometry. The Qt print owner paints both preview and PDF.
 - `CardPreviewController` browses the saved draft off the interface thread. The selected face and
   viewport thumbnails have independent queues. The main canvas uses the full face preview.
   A separate read slot preloads up to two neighboring faces into the bounded exact-draft cache.
   Thumbnail reuse depends on the card's exact pins, frame and effective palette. Browsing never
   creates the full review used to accept a version.
-  Deck stages the pinned Shape desktop adapter in the build tree. CardKit owns the saved graph,
-  and draft edits refresh its projection. When opening a project, the desktop reuses the material
+  The local CXX bridge exposes the Deck session and CardKit owns the saved graph.
+  The session projects the project identity and accepted catalog. When opening a project, the desktop reuses the material
   identities and pinned heads from its read-only admission check. The native session still owns
   reads and writes, and can resolve detailed material history when needed. A separate desktop
   session checks or accepts an exact draft for the toolbar and print dialog. An edit invalidates
@@ -45,7 +42,11 @@ own implementation facts. This initial repository is under active development.
 - The CardKit template owner validates passive SVGs, binds card fields and named palettes, and
   supplies the same SVG face to preview and print. A kit pins one exact template revision with its
   per-card artwork. Deck CLI stages portable source folders through the existing project publisher.
-  The document controller calls that service and the workspace edits the same saved draft.
+  Optional field-driven visibility rules live in a versioned SVG description and select local
+  drawable elements during the same render; exact text fields own the selection and palettes own
+  paints. The preview exposes the rule choices with its exact frame pin. The workspace caches that
+  metadata by frame identity for both the field inspector and scoped chat; both edit the same
+  saved field without a second icon state. The document controller calls the portable source service.
 - The Codex artwork controller owns a single local App Server task, validated temporary
   images and the explicit apply action for manual and chat requests. Chat can reference
   the card's pinned original or a selected image. The CLI previews one candidate through
@@ -78,14 +79,11 @@ own implementation facts. This initial repository is under active development.
   response carries data for Deck to validate. Only Deck can save a card, start artwork
   generation, adopt a version or export a file. Keep file selection and attachment decoding
   separate from model-proposed operations.
-- Explicit integration adapters exchange selected material snapshots and receipts with Shape and
-  Shadow. A connection must not become a second writable owner of either application's project.
 - CLI/AI actions use the same card services as the desktop. Actual PDF export must consume the
   existing print plan and writer; a plan or material ZIP is not a PDF.
-- Upstream dependency pins, imported source provenance and licenses remain reviewable. The
-  vendored owners retain their complete crate boundaries and MIT licenses; `shape-cardkit-provenance.json`
-  lists base file hashes and intentional adaptations. CLI and native bridge resolve the same Cargo
-  patches. Image placeholders are authoring aids; missing artwork still blocks printing.
+- The engine, storage and native bridge compile from local Cargo packages. The original
+  MIT attribution, file hashes and adaptations are in `shape-cardkit-provenance.json`.
+  Missing artwork can show a placeholder during authoring and blocks printing.
 - Deck's sheet choices are admitted by the CLI print owner. The desktop remembers each set's last
   valid layout in local settings. Draft preflight uses the same copy selection, geometry and
   artwork budget as accepted print jobs. The core planner fits a chosen grid and supplies shared dashed cut guides for
@@ -118,7 +116,7 @@ own implementation facts. This initial repository is under active development.
 
 Flexible text, image and field-bound block cards; quantities; image/table intake; card-size settings;
 home-print sheets with shared cut guides; personal presets and batch layouts; shared image or
-solid card backs with adjustable back bleed; single-sided or duplex PDF; independent open/save; selected-material integration;
+solid card backs with adjustable back bleed; single-sided or duplex PDF; local open/save and portable source folders;
 machine-readable actions and output verification.
 
 Front bleed, mixed-size packing, per-card backs, a game engine, a general plugin SDK and a professional
@@ -127,6 +125,7 @@ the PDF workflow does not operate printers or guarantee their mechanical alignme
 
 ## Compatibility
 
-Keep old Shape card projects readable. Any extraction or migration must carry referenced image
-bytes, unaccepted work and relevant identities, and must leave the original project intact.
+Deck reads existing .deck bundles with their image bytes, material pins, and unaccepted drafts.
+Legacy artwork provenance remains readable in the project store. CardKit remains the editing
+authority for cards. A project containing unsupported workflows is rejected during inspection.
 Do not reinterpret historical layouts or rewrite accepted revisions during ordinary opening.

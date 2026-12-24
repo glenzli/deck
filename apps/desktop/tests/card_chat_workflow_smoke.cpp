@@ -420,6 +420,26 @@ void verifyContextBudget(QObject& actions) {
         "large all-card context keeps its complete card projection and newest receipts under the "
         "transport limit"
     );
+
+    const auto visibilityBudget = QJsonDocument::fromJson(evaluate(actions, R"js(
+        const ids = Array.from({length:64}, (_, i) => 'card-' + i);
+        const cards = ids.map(id => ({id, template_fields:{attribute:'Active', note:'a'.repeat(820)}}));
+        const cases = Array.from({length:100}, (_, i) => ({value:'case-' + i + '-'+ 'x'.repeat(900), show:['icon-'+i]}));
+        cases.push({value:'Active',show:['current-icon']});
+        const context = {cards, scope:'all', recent_actions:[], recent_questions:[],
+            template:{visibility:[{field:'attribute',cases,otherwise:['fallback-icon']}]}};
+        const request = {scope:'all', ids, referenceId:ids[0], scopeKey:JSON.stringify(['all',ids.slice().sort(),ids[0]])};
+        const required = JSON.stringify(cards);
+        addConversationContext(context, request);
+        JSON.stringify({size:JSON.stringify(context).length, intact:JSON.stringify(context.cards) === required,
+            truncated:context.template.visibility_truncated,
+            active:context.template.visibility[0].cases.some(c => c.value === 'Active'),
+            retained:context.template.visibility[0].cases.length})
+    )js").toByteArray()).object();
+    require(visibilityBudget.value("size").toInt() < 128 * 1024
+                && visibilityBudget.value("intact").toBool() && visibilityBudget.value("truncated").toBool()
+                && visibilityBudget.value("active").toBool() && visibilityBudget.value("retained").toInt() < 101,
+            "large condition metadata preserves the complete card context and active case under the transport limit");
 }
 
 void verifySharedBack(
@@ -1238,6 +1258,12 @@ void verifyTemplate(
 <rect width="630" height="880" fill="#E0BA86"/>
 <image id="artwork" x="35" y="35" width="560" height="610" preserveAspectRatio="xMidYMid meet"/>
 <text id="name" x="35" y="720" font-size="40" fill="#202020">Sample</text>
+<desc id="deck-visibility">{"schema":"deck.svg-visibility/1","switches":[{"field":"attribute","cases":[{"value":"Vaccine","show":["shield-mark"]},{"value":"Data","show":["grid-mark"]},{"value":"Virus","show":["virus-mark"]}],"otherwise":["empty-mark"]}]}</desc>
+<g id="shield-mark" display="none"><path d="M510 670H560V695L535 715L510 695Z" fill="#FFFFFF"/></g>
+<g id="grid-mark" display="none"><rect x="510" y="670" width="20" height="20" fill="#FFFFFF"/></g>
+<g id="virus-mark" display="none"><path d="M510 670L560 674L535 715Z" fill="#FFFFFF"/></g>
+<circle id="empty-mark" display="none" cx="535" cy="690" r="16" fill="#FFFFFF"/>
+<text id="attribute" x="420" y="755" font-size="25" fill="#202020">Vaccine</text>
 </svg>)svg"
     );
     QImage art(64, 64, QImage::Format_RGB32);
@@ -1247,8 +1273,8 @@ void verifyTemplate(
     write(
         manifest,
         R"json({"schema":"deck.template-project/1","name":"Pocket field notes","template":"chat-frame.svg",
-"palettes":{"Dune":{"#E0BA86":"#EACC99"}},"cards":[{"id":"a","artwork":"artifact.png","palette":"Dune","fields":{"name":"Marsh lamp"}},
-{"id":"b","artwork":"artifact.png","palette":"Dune","fields":{"name":"Reed owl"}}]})json"
+"palettes":{"Dune":{"#E0BA86":"#EACC99"}},"cards":[{"id":"a","artwork":"artifact.png","palette":"Dune","fields":{"name":"Marsh lamp","attribute":"Vaccine"}},
+{"id":"b","artwork":"artifact.png","palette":"Dune","fields":{"name":"Reed owl","attribute":"Data"}}]})json"
     );
     require(
         documents.importTemplate(
@@ -1262,13 +1288,37 @@ void verifyTemplate(
     evaluate(workbench, "revealCard('a'); showCardContent()");
     require(
         waitUntil([&] {
-            return evaluate(workbench, "!!(previewSnapshot.template || {}).colors").toBool();
+            return evaluate(workbench, "!!templateMetadata.colors && templateMetadata.visibility.length === 1").toBool();
         }),
-        "current template preview exposes the exact SVG color slots"
+        "current template preview exposes its exact SVG colors and conditional choices"
     );
     const auto baseline = cards.draft();
     const auto artwork = card(cards, "a").value("artwork");
+    const auto untouchedConditionalPeer = card(cards, "b");
     require(!artwork.toMap().isEmpty(), "template fixture carries a material pin");
+    const auto showsMark = [&](const char* id) {
+        return evaluate(workbench, QString("browseDraftCurrent && previewSnapshot.selected_card_id === 'a' && String(previewSnapshot.svg || '').includes('id=\"%1\"')").arg(id)).toBool();
+    };
+    require(waitUntil([&] { return showsMark("shield-mark"); }), "the initial field selects the shield in the actual card preview");
+    auto& attributeChoice = control(workbench, "cardTemplateChoices-attribute");
+    require(attributeChoice.isVisible() && attributeChoice.isEnabled(), "conditional fields expose their choices in the content inspector");
+    click(window, attributeChoice);
+    require(waitUntil([&] {
+                auto* item = visualChild(*window.contentItem(), "cardTemplateChoice-attribute-Virus");
+                return attributeChoice.property("pickerOpened").toBool() && item && item->isVisible();
+            }), "the field choice menu offers the exact authored case values");
+    require(window.grabWindow().save(directory.filePath("conditional-field-picker.png")), "conditional field choice visual evidence");
+    click(window, control(*window.contentItem(), "cardTemplateChoice-attribute-Virus"));
+    require(waitUntil([&] { return evaluate(workbench, "currentCard.template_fields.attribute").toString() == "Virus"; }),
+            "choosing an authored case updates the editable field");
+    require(evaluate(workbench, "flush()").toBool()
+                && card(cards, "a").value("template_fields").toMap().value("attribute") == "Virus"
+                && card(cards, "a").value("palette") == "Dune" && card(cards, "b") == untouchedConditionalPeer,
+            "choosing a field value saves only that field and preserves the palette and peer card");
+    require(waitUntil([&] { return showsMark("virus-mark"); }) && !showsMark("shield-mark"),
+            "the saved manual field selection switches the vector graphic independently of palette");
+    require(evaluate(workbench, "restoreDraft(false)").toBool() && cards.draft() == baseline,
+            "undo restores the manual conditional field selection");
     require(
         evaluate(
             actions,
@@ -1282,6 +1332,10 @@ void verifyTemplate(
         templateScope.value("source_colors").toList().contains("#E0BA86")
             && templateScope.value("active_palettes").toMap().value("Dune").toMap().value("#E0BA86")
                    == "#EACC99"
+            && templateScope.value("visibility").toList().size() == 1
+            && templateScope.value("visibility").toList().first().toMap().value("field") == "attribute"
+            && templateScope.value("visibility").toList().first().toMap().value("cases").toList().size() == 3
+            && transport.developerInstructions.contains("field-driven icon")
             && transport.context.value("cards")
                        .toList()
                        .value(0)
@@ -1343,6 +1397,23 @@ void verifyTemplate(
         "one scoped undo restores the original SVG draft and palette map"
     );
 
+    require(evaluate(actions, "submit('Change the lamp attribute to Data.', 'current', [], [])").toBool(),
+            "send scoped conditional graphic change through chat");
+    transport.complete(QJsonArray{QJsonObject{
+        {"type", "edit_cards"}, {"card_ids", QJsonArray{"a"}}, {"fields", QJsonArray{}},
+        {"template_fields", QJsonArray{QJsonObject{{"slot", "attribute"}, {"value", "Data"}}}},
+        {"quantity", QJsonValue::Null}
+    }});
+    require(waitUntil([&] { return showsMark("grid-mark"); }) && !showsMark("shield-mark")
+                && card(cards, "a").value("template_fields").toMap().value("attribute") == "Data"
+                && card(cards, "a").value("palette") == "Dune"
+                && card(cards, "a").value("artwork") == artwork && card(cards, "b") == untouchedConditionalPeer,
+            "the AI response changes the bound field, draw and nothing outside the scoped card");
+    require(evaluate(actions, "submit('Undo the attribute change.', 'current', [], [])").toBool(), "send conditional field undo");
+    transport.complete(QJsonArray{action("undo")});
+    require(cards.draft() == baseline && waitUntil([&] { return showsMark("shield-mark"); }),
+            "AI undo restores the prior field and vector graphic");
+
     const auto artworkPlan = [](const QString& cardId, const QString& prompt, const QString& ref) {
         return QJsonObject{
             {"type", "generate_artwork"},
@@ -1353,10 +1424,9 @@ void verifyTemplate(
     };
     const auto brief = QStringLiteral("An original hand-painted marsh lamp at dusk.");
     auto* codex = window.property("codexArtwork").value<CodexArtworkController*>();
-    auto* artworkDialog = window.findChild<QObject*>("deckCodexArtworkDialog");
     require(
-        codex && artworkDialog && !artworkDialog->property("visible").toBool(),
-        "the workspace owns the native artwork controller and manual dialog"
+        codex && !window.findChild<QObject*>("deckCodexArtworkDialog"),
+        "the workspace handles Codex artwork through the conversation"
     );
     const auto submitArtwork = [&] {
         require(
@@ -1376,7 +1446,7 @@ void verifyTemplate(
     transport.complete({}, brief);
     require(
         cards.draft() == baseline && lastMessage(actions).value("text") == brief
-            && codex->chatRequestId().isEmpty() && !artworkDialog->property("visible").toBool(),
+            && codex->chatRequestId().isEmpty(),
         "writing a prompt only produces a chat answer"
     );
 
@@ -1484,9 +1554,8 @@ void verifyTemplate(
             waitUntil([&] { return codex->ready() && !codex->busy(); })
                 && codex->chatRequestId() == transport.requestId && cards.draft() == baseline
                 && cards.source() == accepted && backend.artifacts() == materials
-                && !artworkDialog->property("visible").toBool()
                 && QSvgRenderer(codex->cardSource().toLocalFile()).isValid(),
-            "chat generates an in-frame candidate while leaving the modal, draft, version and "
+            "chat generates an in-frame candidate while leaving the draft, version and "
             "material catalog untouched"
         );
     };
@@ -2150,7 +2219,7 @@ QJsonObject verify(
                    "controller.plan.rows === 3 && controller.pageSide === 'back' && "
                    "controller.plan.imposition.back_bleed_mm === 1 && backBleed === 1 && "
                    "controller.plan.total_copies === cardChoices.length + 3 && "
-                   "!controller.exportedPdf.toString().length && !pendingExportPath.length"
+                   "!controller.exportedPdf.toString().length && !controller.running"
             )
                    .toBool(),
         "the chat click adopts once and opens real backs-only sheets with the checked paper, grid "
@@ -2252,7 +2321,7 @@ QJsonObject verify(
                    "controller.savedLayout(layoutIdentity).backBleed === 1.5 && "
                    "controller.savedLayout(layoutIdentity).backOffsetX === 0.2 && "
                    "controller.savedLayout(layoutIdentity).backOffsetY === -0.3 && "
-                   "!controller.exportedPdf.toString().length && !pendingExportPath.length"
+                   "!controller.exportedPdf.toString().length && !controller.running"
             )
                    .toBool(),
         "the single-card preview uses the newly checked bleed, exact target, copies and signed "

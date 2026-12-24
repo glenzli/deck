@@ -7,15 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[features]
-desktop = ["dep:shape-desktop-bridge"]
-
 [dependencies]
 base64 = "0.22.1"
 shape-core.workspace = true
 shape-domain.workspace = true
-shape-execution.workspace = true
-shape-desktop-bridge = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 blake3.workspace = true

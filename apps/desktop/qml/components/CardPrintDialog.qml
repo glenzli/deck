@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
-import Shape.Desktop
+import Deck.Desktop
 
 ShapeDialog {
     id: root
@@ -11,10 +11,7 @@ ShapeDialog {
     required property DesktopBackend backend
     required property CardPrintController controller
     required property var acceptDraft
-    signal fileExported(string path, var source)
     signal editCardRequested(string cardId)
-    property string pendingExportPath: ""
-    property var pendingExportSource: ({})
     property var sourcePin: ({})
     property var pendingDraft: null
     property var draftPreflight: null
@@ -61,7 +58,7 @@ ShapeDialog {
         layoutIdentity = ""
         refreshTimer.stop()
         pendingDraft = null; draftPreflight = null; draftAcceptance = null; draftError = ""
-        clearPendingExport(); destination.close()
+        destination.close()
         controller.closePreview()
     }
     function printOptions() {
@@ -145,7 +142,7 @@ ShapeDialog {
     function openLayout(source, draft, defaults, cards, selectedId, physicalSize, preflight) {
         if (busy) return false
         rememberLayout()
-        destination.close(); clearPendingExport()
+        destination.close()
         sourcePin = source ? JSON.parse(JSON.stringify(source)) : ({})
         pendingDraft = draft ? JSON.parse(JSON.stringify(draft)) : null
         draftPreflight = null
@@ -181,9 +178,6 @@ ShapeDialog {
     function closeLayout() {
         if (busy) return false
         close(); return true
-    }
-    function clearPendingExport() {
-        pendingExportPath = ""; pendingExportSource = ({})
     }
     function queueRefresh() {
         if (busy || !visible) return
@@ -262,7 +256,6 @@ ShapeDialog {
         target: root.backend
         function onProjectChanged() {
             if (!root.currentProject) {
-                root.clearPendingExport()
                 destination.close(); root.close()
             }
         }
@@ -289,11 +282,6 @@ ShapeDialog {
                 root.rememberLayout(true)
             } else root.rejectLayout()
         }
-        function onFinished(success) {
-            if (success && root.pendingExportPath.length)
-                root.fileExported(root.pendingExportPath, root.pendingExportSource)
-            root.clearPendingExport()
-        }
     }
     FileDialog {
         id: destination
@@ -306,9 +294,7 @@ ShapeDialog {
         onAccepted: {
             if (!root.visible || !root.currentProject || root.busy || planVersion !== root.controller.version)
                 return
-            root.pendingExportPath = selectedFile.toString()
-            root.pendingExportSource = JSON.parse(JSON.stringify(root.sourcePin))
-            if (!root.controller.exportPdf(selectedFile, planVersion)) root.clearPendingExport()
+            root.controller.exportPdf(selectedFile, planVersion)
         }
     }
     contentItem: ColumnLayout {

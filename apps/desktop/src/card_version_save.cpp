@@ -4,7 +4,6 @@
 #include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QSettings>
 #include <QtConcurrentRun>
 #include <optional>
 #include <stdexcept>
@@ -16,10 +15,10 @@ struct CardVersionResult {
     QString review_digest;
     QString preview_source;
     QString error;
-    std::optional<shape::desktop::ProjectSnapshotWire> snapshot;
+    std::optional<deck::desktop::ProjectSnapshotWire> snapshot;
 };
 
-QJsonObject request(shape::desktop::DesktopSession& session, const QJsonObject& action) {
+QJsonObject request(deck::desktop::DesktopSession& session, const QJsonObject& action) {
     const auto json = QJsonDocument(action).toJson(QJsonDocument::Compact);
     const auto response = session.session_card_kit_action_json(
         rust::Str(json.constData(), static_cast<size_t>(json.size()))
@@ -44,7 +43,7 @@ std::shared_ptr<CardVersionResult> runVersionTask(
     try {
         // A separate session keeps artwork verification and catalog I/O off the GUI thread.
         const auto path = bundle.toUtf8();
-        auto session = shape::desktop::open_desktop_session(
+        auto session = deck::desktop::open_desktop_session(
             rust::Str(path.constData(), static_cast<size_t>(path.size()))
         );
         const QJsonObject target{{"artifact_id", artifactId}, {"draft_digest", draftDigest}};

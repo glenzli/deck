@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import Shape.Desktop
+import Deck.Desktop
 
 Dialog {
     id: control

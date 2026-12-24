@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 pub fn report() -> Value {
     json!({
-        "schema":"deck.capabilities/1","shape_revision":crate::project::SHAPE_REVISION,
+        "schema":"deck.capabilities/1",
         "commands":{
             "assist":{"argv":["deck-cli","assist","<request.json>"],"request":{"schema":"deck.assistant/1","operation":"probe|start|cancel","prompt":"Card topic","count":6,"language":"en","response_id":"<cancel only>"},
                 "credential":"DECK_INFER_CREDENTIAL_FILE: Deck-owned owner-only token file","routing":"official SDK, discovery, text.edit, local_only, no fallback, zero cost",
@@ -41,11 +41,6 @@ pub fn report() -> Value {
                 "request":{"artifact_id":"<kit UUID>","draft_digest":"<current draft digest>","template":"<local frame.svg>"},"effect":"validate existing bindings and palettes, then save a new draft with the new template"},
             "export-template":{"argv":["deck-cli","export-template","<project.deck>","<request.json>"],
                 "request":{"artifact_id":"<kit UUID>","draft_digest":"<current draft digest>","destination":"<new directory>"},"effect":"publish a portable source project with cards.json, frame.svg, and artwork"},
-            "import-transfer":{"argv":["deck-cli","import-transfer","<new.deck>","<manifest.json>","--expected-blake3","<exact manifest hash>"],
-                "schema":"deck.card-transfer/1","effect":"atomic new project; exact retry recovers same IDs; foreign pins become local pins"},
-            "import-material-return":{"argv":["deck-cli","import-material-return","<project.deck>","<request.json>"],
-                "request":{"task_path":"<original deck.material-task/1 JSON>","result_path":"<Shape terminal result JSON>","expected_request_blake3":"<captured exact task hash>","name":"Returned artwork"},
-                "effect":"verify original card snapshot and returned PNG; import a local material, without binding a card or accepting a kit"},
             "print-pdf":{"argv":["deck-cli","print-pdf","<project.deck>","<request.json>","--desktop","<deck-desktop executable>"],
                 "request_schema":"deck.pdf-export/1",
                 "request":{"schema":"deck.pdf-export/1","project":"<absolute project path>","source":{"artifact_id":"<accepted kit UUID>","revision_id":"<accepted kit revision UUID>"},"options":{"paper":"a4"},"destination":"<absolute new PDF path>"},
@@ -53,11 +48,16 @@ pub fn report() -> Value {
                 "effect":"same native Qt PDF writer, followed by independent CLI byte/hash readback"},
             "hash-file":{"argv":["deck-cli","hash-file","<regular file>"],"read_only":true,"returns":"result.path, result.byte_length, result.blake3"}
         },
-        "flow":["create or import-transfer","status; use draft load request","patch loaded composition; draft_save with its digest","preview; inspect ready_to_export, card issues, back.ready_to_print when printing backs and returned review_digest","explicit accept","read/export/print_plan with returned exact source"],
-        "handoff":{"gui_capabilities_argv":["<Deck desktop executable>","--handoff-capabilities"],"open_argv":["<Deck desktop executable>","--project","<absolute Deck project>","--kit","<Deck kit UUID>"],
-            "external_edit_argv":["<Deck desktop executable>","--external-edit","<deck.external-edit/1 request.json>","--result","<new result.json>"],
-            "shape_capabilities_argv":["<Shape executable>","--handoff-capabilities"],"shape_material_argv":["<Shape executable>","--deck-material-task","<deck.material-task/1 task.json>","--result","<new result.json>"],
-            "human_review_required":true,"headless_image_generation":false},
+        "flow":["create or import-template","status; use draft load request","patch loaded composition; draft_save with its digest","preview; inspect ready_to_export, card issues, back.ready_to_print when printing backs and returned review_digest","explicit accept","read/export/print_plan with returned exact source"],
+        "svg_visibility":{"schema":"deck.svg-visibility/1","source":"root-level SVG desc with id=deck-visibility containing this JSON descriptor",
+            "example":{"schema":"deck.svg-visibility/1","switches":[{"field":"attribute","cases":[{"value":"Vaccine","show":["shield"]},{"value":"Data","show":["grid"]}],"otherwise":["empty-badge"]}],"legacy":["legacy-badge"]},
+            "targets":"unique existing passive drawable IDs with display=none in the source; selected elements are emitted without that attribute; shared artwork and definitions cannot be conditional",
+            "matching":"exact case-sensitive bound text field value; absent value is the empty string; unmatched cases use otherwise or show nothing. Nested elements honor parent visibility.",
+            "preview":"result.preview.template.visibility lists the field switches and cases; template.source identifies the exact frame",
+            "edit":"set the bound field using the normal exact-digest draft_save or scoped chat edit_cards; palettes replace SVG paints independently",
+            "compatibility":"optional desc leaves project format and existing SVG sources unchanged; legacy drawable IDs can provide a static fallback for older SVG consumers"},
+        "desktop":{"open_argv":["<Deck desktop executable>","--project","<absolute project.deck>","--kit","<Deck kit UUID>"],
+            "artwork":"import a local image or review a candidate from the native Deck Codex chat"},
         "card_layout_extensions":{"schema":"deck.card-layout/1","mode":["auto","image","text","image_text","classic","blocks"],"image_position":["auto","top","bottom","left","right","background"],"image_share_percent":"20..80","text_vertical_align":["auto","top","center","bottom"],"text_offset_x_percent":"-30..30 of canvas width","text_offset_y_percent":"-30..30 of canvas height","placeholder_is_printable":false,"older_consumers":"use exported PDF/card images for extended layouts"},
         "card_blocks":{"layout_mode":"blocks","layout_field":"blocks","maximum":16,
             "required_fields":["id","field","x","y","width","height","text_scale_percent","text_align","text_vertical_align","bold","italic","text_color","image_fit"],"unknown_fields":"rejected",
@@ -104,9 +104,9 @@ pub fn report() -> Value {
                 "render":"paint the shared SVG upright into the centered aspect-preserving back_render_rect_mm, clipped to back_ink_rect_mm",
                 "crop_marks":"retain reflected guides for preview; omit back-side guides from the exported PDF when bleed is positive"},
             "legacy":"front-only plans may omit side, sheet_index, face, resource_id, total_placements and sheet_count; placements equal total_copies, sheets equal page_count"},
-        "limits":{"cards":64,"materials":64,"transfer_materials":64,"material_limit_scope":"selected-kit transfer inputs","transfer_material_bytes":134_217_728,"print_copies":4096,"print_placements":8192,"print_sheets":256,"print_pages":512,"print_pages_per_side":256,"print_slots_per_page":512,"print_resources":{"fronts":64,"duplex":65,"backs":1}},
+        "limits":{"cards":64,"print_copies":4096,"print_placements":8192,"print_sheets":256,"print_pages":512,"print_pages_per_side":256,"print_slots_per_page":512,"print_resources":{"fronts":64,"duplex":65,"backs":1}},
         "boundaries":{"accepted_history":"immutable","acceptance":"explicit_action","incomplete_checklists":"save and accept permitted; export readiness is checked separately",
-            "print_plan_is_pdf":false,"ai_image_generation":"through Shape or imported material; no borrowed Shape credentials",
-            "runtime_checked":false,"other_session_candidates":"not_observed","mixed_shape_projects":"complete selected-kit transfer required"}
+            "print_plan_is_pdf":false,"ai_image_generation":"native Deck Codex chat",
+            "runtime_checked":false,"other_session_candidates":"not_observed"}
     })
 }

@@ -79,8 +79,8 @@ and scope before sending. Write the intended changes in the message itself.
 The model picker reads the CLI catalog. Refresh it from the chat menu after an account
 change. Hidden entries can be displayed separately. A catalog entry does not establish
 account access. Deck checks the model and effort when the thread starts and rejects a
-reported model change. The same artwork service handles generation from chat and from
-the manual artwork dialog. It prefers GPT-6.2 Sol with High effort when available for
+reported model change. The artwork service is available through Chat.
+It prefers GPT-6.2 Sol with High effort when available for
 image requests. The image generation tool receives the image brief and the artwork
 reference when needed.
 
@@ -113,7 +113,7 @@ offsets, a follow-up changing only the bleed, the checked preview and the export
 
 `deck-cli assist request.json` uses the official Infer Runtime SDK at the existing locked
 revision `c74c503a27b74d76ab01bc1d9990d56e21c45969`. It discovers the dated Consumer Core and
-Responses capability; no hard-coded endpoint, provider credentials or Shape token is used.
+Responses capability and uses Deck’s own credential.
 Set `DECK_INFER_CREDENTIAL_FILE` to Deck's own owner-only token file. The desktop selects this
 file in Settings or discovers `infer.token` beside its own settings file. Configure an independent
 Deck identity in Infer Runtime Apps & Access with `text.edit`, local-only placement, no fallback,
@@ -138,18 +138,11 @@ appends fresh card IDs only after explicit review while that snapshot is still c
 card data and accepted history remain owned by the CardKit draft service. AI callers likewise
 apply reviewed text through the normal exact-digest `draft_save` action.
 
-**Create image in Shape…** uses the Shape handoff and Shape's Infer Runtime access.
-**Refine in Shadow…** opens the specialist image editor.
-
 ## Card authoring and printing
 
-Deck's CLI is a real consumer of the same pinned CardKit services used by the desktop. It does not
-reimplement card layout, silently accept a proposal, use another application's inference credentials,
-or inspect another desktop session's transient Candidates.
-
-The dependency is Shape commit `983022bf35bcfda332ef57aeab81d8015cf5f280`. Cargo uses the public
-Git dependency and Deck's lockfile, never a developer's absolute Shape checkout. Native builds locate
-that same source through Cargo metadata and reuse its CXX bridge and Qt print painter.
+Deck's CLI and the desktop use the same locally maintained CardKit and project store.
+The Qt painter consumes the core's admitted print geometry. Source and license
+provenance is recorded in [the CardKit manifest](../third_party/shape-cardkit-provenance.json).
 
 ## Discover before acting
 
@@ -169,11 +162,9 @@ project and kit identities, exact accepted source pins, saved draft digests, all
 pins/current heads, version blockers and concrete load/check requests. `observed` explicitly says
 that Runtime readiness, material bytes and other sessions' Candidates were not checked.
 
-Before the desktop opens a project, it must inspect `result.open_guard.allowed`. Unsupported
-artifact families or operators produce `allowed: false, needs_transfer: true`, with their exact
-identities. This checks content, not a file extension. A mixed Shape project must be exported by
-Shape as one complete selected-kit transfer; Deck must not open it through a mutable DesktopSession
-or copy a live SQLite database/WAL. A card-only compatible project remains compatible.
+Deck first checks the .deck bundle path, then inspects the saved content. Unsupported artifact
+families or operators produce `result.open_guard.allowed: false` and identify the unsupported
+items. Older Deck projects keep their authored layouts, accepted material pins and saved drafts.
 
 ## Create, patch, review and explicitly accept
 
@@ -188,9 +179,8 @@ deck-cli create /absolute/words.deck create.json
 deck-cli status /absolute/words.deck
 ```
 
-Creation atomically publishes a new project and saved draft. It does not create an accepted kit.
-Existing destinations are never overwritten. New compositions cannot contain foreign material pins;
-use import-transfer or import materials first.
+Creation atomically publishes a new project and saved draft, and requires a new destination.
+To use artwork, import the local image and bind its returned pin in a saved draft.
 
 Use `result.kits[].draft.requests.load` from status as a `card-kit` request:
 
@@ -327,6 +317,44 @@ This cards.json reads frame.svg from the same directory and the two illustration
 - Source paths stay within the folder and cannot traverse symbolic links. The existing CardKit
   limits apply, including 64 records, 64 material pins and 128 MiB of template and artwork together.
 
+### Field-driven vector visibility
+
+A shared frame can select local vector shapes, groups or text from the value of an existing bound
+text slot. Put a `deck.svg-visibility/1` JSON descriptor inside a root-level SVG `desc` with the ID
+`deck-visibility`. For example, an `attribute` field can select a different badge drawing:
+
+```xml
+<desc id="deck-visibility">{
+  "schema":"deck.svg-visibility/1",
+  "switches":[{"field":"attribute","cases":[
+    {"value":"Vaccine","show":["shield-icon"]},
+    {"value":"Data","show":["grid-icon"]}
+  ],"otherwise":["empty-icon"]}]
+}</desc>
+<g id="shield-icon" display="none"><path d="M510 30H540V48L525 62L510 48Z" fill="#FFFFFF"/></g>
+<g id="grid-icon" display="none"><rect x="510" y="30" width="30" height="30" fill="#FFFFFF"/></g>
+<circle id="empty-icon" display="none" cx="525" cy="45" r="12" fill="#FFFFFF"/>
+<text id="attribute" x="552" y="52">Vaccine</text>
+```
+
+- `field` names one declared plain-text slot. Cases use exact, case-sensitive field values. A
+  missing field is equivalent to an empty string, and an unmatched value selects `otherwise` if
+  supplied. An empty `show` or omitted `otherwise` displays no conditional element.
+- Name each controlled drawable with a unique existing SVG ID and put `display="none"` on the
+  controlled element. A case can select multiple IDs and an element can be reused across cases of
+  the same field. Independent switches can select nested groups, subject to parent visibility.
+  Place shared definitions and the artwork slot outside conditional elements.
+- Optionally add `"legacy":["fallback-id"]` at the descriptor root for a separate static fallback
+  drawing. Current Deck suppresses these elements and renders the selected case; older consumers
+  can continue to display the static fallback. Conditions are stored with the exact SVG source,
+  and older templates without a descriptor retain their rendering.
+- `result.preview.template.visibility` lists the validated switches, and `template.source`
+  identifies the exact frame. Deck's Content inspector offers the authored case values beside the
+  ordinary field. The chat context carries the same rules: a request to change a badge updates
+  the corresponding field via `edit_cards`, with no separate icon or palette mutation. CLI clients
+  use the normal exact-draft `draft_save` action before reviewing the new rendering. The same rule
+  selects the graphics for thumbnails, accepted previews, export and PDF printing.
+
 ```sh
 deck-cli import-template /absolute/trail.deck /absolute/trail/cards.json
 deck-cli import-template /absolute/blank.deck /absolute/trail/frame.svg --name "Trail cards"
@@ -429,7 +457,7 @@ Columns and rows must both be supplied (1–8 each), or both omitted for fixed-s
 packing. An explicit grid proportionally fits the accepted canvas and overrides the optional card
 dimensions. `content` is `quantities` (default), `one_each`, or `repeat`. Repeat requires `card_id`
 from that exact accepted version; optional `copies` is 1–4096, and omission fills one sheet.
-Printed fronts still pass Shape's resource/readability checks. Deck translates its admitted
+Printed fronts pass the core's resource and readability checks. Deck translates its admitted
 slot/crop template and reuses its SVGs; accepted quantities, drafts and history never change.
 
 For a shared back, `imposition.sides` is `fronts` (default), `duplex`, or `backs`. `flip_edge` is
@@ -490,7 +518,7 @@ PDF pages (256 for a single side). Up to 64 front SVGs and one shared back SVG a
 with at most 512 slots per page.
 
 The plan includes normalized `imposition` settings with its physical geometry, including the effective
-bleed for back pages. Omitting `sides` keeps front-only behavior. Legacy requests without `imposition` return the unchanged Shape
+bleed for back pages. Omitting `sides` keeps front-only behavior. Legacy requests without `imposition` return the legacy
 plan; old plans can omit the new side/resource/count fields. For those plans, placements equal
 `total_copies`, and sheets equal `page_count`.
 
@@ -506,90 +534,15 @@ and returns `independently_verified: true`. This verifies the published bytes; n
 own visual correctness. Select the writer with `--desktop`, `DECK_DESKTOP_EXECUTABLE`, or a packaged
 sibling executable. No separate Rust PDF renderer is used.
 
-## Import local artwork and complete transfers
+## Import local artwork
 
 `deck-cli import-raster PROJECT REQUEST` takes
 `{"name":"Finished face","path":"/absolute/face.png"}` (PNG or JPEG). It returns a new local accepted
 material `source` and revision. It neither binds a card nor accepts a kit. Bind the exact returned pin
 with an explicit draft_save. Core owns any canonical PNG materialization.
 
-```sh
-deck-cli import-transfer /absolute/new.deck /absolute/transfer/manifest.json --expected-blake3 HEX
-```
-
-Transfer schema is `deck.card-transfer/1`:
-`schema, request_id, origin, composition, materials`. Origin identifies the foreign Shape project,
-kit, expected head and saved draft digest. Each material has foreign `source`, `content` (existing
-ContentRef), `contract` (null is allowed for legacy text), and `relative_path`. ContentRef.digest is
-the existing array of 32 byte values; separate *_blake3 fields are hexadecimal strings.
-
-Materials must cover every composition input exactly once, including hidden artwork/text and the
-shared back's image pin. Reused pins appear once. Bounds
-are 64 cards/materials, 20 MiB per PNG, 8 KiB per text and 128 MiB total material bytes. Paths remain
-inside the transfer directory and cannot traverse parents or symbolic links. Unknown schemas,
-missing/extra/duplicate material records, changed bytes or mismatched contracts fail before a target
-project is published. A random staging directory is removed on failure.
-
-Deck imports new local material identities, rewrites only those pins and preserves card ids,
-unfinished text, prompts, hidden fields, legacy layout absence and all other authored settings.
-`result.mappings` records source/local content and contracts, including any image canonicalization.
-The imported kit remains an unaccepted draft. A local `deck-transfer.json` receipt is published
-atomically with the project.
-
-Retrying the same destination and exact manifest returns the same project/kit with
-`already_imported: true`. It never resets edits made after import. `draft` is the original import
-receipt; `current` is the newly inspected state on retries. Load the current draft before editing.
-Another manifest cannot replace that destination.
-
-## Shape image generation and human handoffs
-
-Discover real GUI routes first:
-
-```sh
-/path/to/deck-desktop --handoff-capabilities
-/path/to/shape-desktop --handoff-capabilities
-```
-
-Deck opens its own document with `--project ABSOLUTE_PROJECT --kit KIT_ID`. Shape can request an
-interactive Deck edit with `--external-edit REQUEST --result NEWRESULT` using
-`deck.external-edit/1`. Only explicit exported outputs and a terminal receipt establish completion;
-launching, saving, or generating a preview does not. PDF/ZIP returns are verified links in Shape,
-not fabricated image artifacts or foreign local pins.
-
-For one new image, Deck launches Shape's real
-`--deck-material-task TASK --result NEWRESULT` entry point. Shape owns its inference authorization,
-Candidates, explicit image acceptance and Return to Deck. This is an interactive handoff, not
-headless image generation, and handshake availability is not model readiness.
-
-A task uses `deck.material-task/1` with `request_id`,
-`target:{project_id,kit_id,card_id,draft_digest,artwork,card_snapshot?}`, `prompt`, and
-`canvas:{width,height}`. New callers include the complete captured CardKitCard as card_snapshot;
-it is bounded to 24 KiB and must agree with the original card id/artwork. The draft digest remains
-the original request context. Other cards can be edited or reordered while waiting. Changing the
-original card prevents silent binding. Older tasks without a card snapshot use the stricter whole
-saved-draft digest check.
-
-When Shape explicitly returns an image, this real CLI action verifies it:
-
-```json
-{"task_path":"/absolute/task.json","result_path":"/absolute/result.json","expected_request_blake3":"<exact original task hash>","name":"Returned artwork"}
-```
-
-```sh
-deck-cli import-material-return /absolute/words.deck import-return.json
-```
-
-The result must be `deck.material-task-result/1`, completed for the same request id/hash, with an
-actual PNG, exact byte length/BLAKE3 and a complete raster contract. PNGs are bounded to 20 MiB,
-4096 per axis and 16,777,216 pixels; the original importer verifies their interpretation before
-the live project is mutated. Deck also rechecks the original project, kit and card snapshot.
-It returns a new local accepted material pin with `bound_to_card:false, accepted_kit:false`.
-The foreign Shape source remains provenance only. The desktop offers explicit **Use this image**;
-AI callers explicitly bind the returned local pin through draft_save, then review/accept the kit
-separately. Stale returns remain available as files for an explicit manual import.
-
-The full request/result and transfer contracts are documented in Shape's
-[Deck handoff contract](https://github.com/glenzli/shape/blob/main/docs/DECK_HANDOFF.md).
+Use **Content → Generate in chat…** to start an artwork request for the current card. Deck
+shows the generated candidate in Chat. **Use artwork** applies it to the captured draft target.
 
 ## Deck card-layout extensions
 
@@ -602,9 +555,8 @@ renders draft previews, accepted card files and physical sheets. A missing-image
 exists only in authoring previews; it never substitutes for accepted artwork in a PDF.
 
 Absent fields preserve old layout behavior and serialization. Editable compositions using these
-new options require Deck or another consumer implementing these extensions; older Shape builds
-can consume exported PDFs/card images. Opening old projects never adds these fields or rewrites
-accepted revisions. Local adaptations and exact upstream hashes are in
+new options are saved by Deck. PDF and card images are the portable rendering outputs.
+Opening old Deck projects retains the existing fields and accepted revisions. Local adaptations and exact upstream hashes are in
 `third_party/shape-cardkit-provenance.json`.
 
 ## Field-bound card blocks

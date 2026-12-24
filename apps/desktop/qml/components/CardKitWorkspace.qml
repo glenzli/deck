@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
-import Shape.Desktop
+import Deck.Desktop
 import "CardListImport.js" as CardListImport
 
 Page {
@@ -17,9 +17,6 @@ Page {
     required property CodexChatController codexChat
     required property CodexConversationStore conversationStore
     property bool chatReturnSends: true
-    required property ExternalImageTaskController imageTask
-    required property MaterialEditController materialEdit
-    required property AudioPreviewController audioPreview
     required property CardLayoutPresetStore layoutPresets
     property var composition: ({cards: []})
     property string selectedCardId: ""
@@ -27,16 +24,6 @@ Page {
     property string sessionProject: ""
     property string sessionPath: ""
     property string localError: ""
-    property string artworkCardId: ""
-    property string artworkProject: ""
-    property string artworkPath: ""
-    property string artworkKitId: ""
-    property string artworkArtifactId: ""
-    property string artworkDraftId: ""
-    property string artworkCandidateId: ""
-    property var artworkOriginal: null
-    property var editingStage: ({})
-    property bool editingArtwork: false
     readonly property var cards: composition.cards || []
     readonly property int totalCopies: cards.reduce((sum, card) => sum + (card.quantity || 1), 0)
     readonly property bool narrowWorkbench: width < 1180
@@ -78,6 +65,11 @@ Page {
     onVisibleRowsChanged: thumbnailTimer.restart()
     readonly property var currentCard: cards.find(c => c.id === selectedCardId) || null
     readonly property var frontTemplate: composition.front_template || null
+    property var cachedTemplateMetadata: ({})
+    readonly property var templateMetadata: templateMetadataMatches(previewSnapshot && previewSnapshot.template)
+        ? previewSnapshot.template : templateMetadataMatches(cachedTemplateMetadata) ? cachedTemplateMetadata : ({})
+    onPreviewSnapshotChanged: rememberTemplateMetadata()
+    onFrontTemplateChanged: rememberTemplateMetadata()
     readonly property var imageIntakeCards: frontTemplate ? cards : CardListImport.effectiveCards(composition)
     readonly property bool hasProjectImages: backend.artifacts.some(a => a.kindKey === "image_raster" && a.hasAcceptedRevision)
     readonly property var savedKits: {
@@ -92,18 +84,6 @@ Page {
                 result.push({name: item.name, id: item.id})
         return result
     }
-    readonly property var artworkCandidate: backend.candidates.find(c =>
-        c.id === artworkCandidateId && c.artifactId === artworkArtifactId) || null
-    readonly property bool artworkTargetExists: artworkProject === backend.projectId
-        && artworkPath === backend.bundlePath
-        && artworkKitId === (controller.draft.artifact_id || "")
-        && cards.some(c => c.id === artworkCardId)
-    readonly property bool artworkStageCurrent: !editingArtwork || (artworkOriginal !== null
-        && backend.artifacts.some(a => a.id === artworkOriginal.artifact_id && a.acceptedRevisionId === artworkOriginal.revision_id)
-        && backend.operatorDrafts.some(d => d.id === artworkDraftId && d.contextArtifactId === artworkArtifactId
-            && d.operatorTypeKey === "image.external_edit" && d.inputArtifactId === artworkOriginal.artifact_id
-            && d.inputRevisionId === artworkOriginal.revision_id))
-    property string artworkCandidateSource: ""
     property bool listApplied: false
     property string appendSaveError: ""
     required property CardDraftAssistant assistant
@@ -113,8 +93,8 @@ Page {
     readonly property bool chatOpen: chatAvailable && chatPanel.open
     readonly property bool chatPromptFocused: chatPanel.promptFocused
     readonly property bool chatPromptComposing: chatPanel.promptComposing
-    readonly property bool chatPresentationBusy: printDialog.visible || codexDialog.visible || projectSettings.visible
-        || shapeTaskDialog.visible || refinementDialog.visible || assistantDialog.visible
+    readonly property bool chatPresentationBusy: printDialog.visible || projectSettings.visible
+        || assistantDialog.visible
     readonly property var visibleChatCardIds: chatOpen ? visibleRows.map(row => row.card.id) : []
     readonly property int hiddenChatSelectionCount: chatOpen
         ? chatPanel.selectedCardIds.filter(id => !visibleChatCardIds.includes(id)).length : 0
@@ -164,7 +144,6 @@ Page {
     signal newChatProjectRequested()
     signal openChatProjectRequested()
     signal copyProjectPathRequested()
-    signal fileExported(string path, string kind, var source)
     signal opened()
     signal closeRequested()
     function open() { opened(); return true }
@@ -275,6 +254,14 @@ Page {
     }
 
     function menuIdentity(includeCard) { return JSON.stringify([backend.projectId, backend.bundlePath, controller.draft.artifact_id || "", includeCard ? selectedCardId : ""]) }
+    function templateMetadataMatches(metadata) {
+        const source = frontTemplate && frontTemplate.source
+        return !!(source && metadata && metadata.source
+            && source.artifact_id === metadata.source.artifact_id && source.revision_id === metadata.source.revision_id)
+    }
+    function rememberTemplateMetadata() {
+        if (templateMetadataMatches(previewSnapshot && previewSnapshot.template)) cachedTemplateMetadata = previewSnapshot.template
+    }
     function copy(value) { return JSON.parse(JSON.stringify(value)) }
     function pin(item) { return {artifact_id: item.id, revision_id: item.acceptedRevisionId} }
     function synchronize() {
@@ -491,7 +478,7 @@ Page {
         clearCardFilter(); checkedDigest = ""; pendingReview = null
         if (sessionProject !== backend.projectId || sessionPath !== backend.bundlePath) {
             sessionProject = backend.projectId; sessionPath = backend.bundlePath; dirty = false; composition = ({cards: []})
-            selectedCardId = ""; clearArtwork(); history.clear()
+            selectedCardId = ""; history.clear()
         }
         if (!flush()) return
         controller.refresh()
@@ -500,7 +487,7 @@ Page {
         } else if (!controller.draft.artifact_id) {
             if (!loadKit(savedKits.length > 1 ? savedKits[1].id : "")) return
         } else {
-            synchronize(); resumeArtworkEdit(); showLoadedCard()
+            synchronize(); showLoadedCard()
         }
         open()
     }
@@ -520,7 +507,7 @@ Page {
         const loaded = artifactId ? controller.load(artifactId) : controller.beginNew()
         if (loaded) {
             history.clear(); layoutBatchUndo = null; checkedDigest = ""
-            clearArtwork(); synchronize(); resumeArtworkEdit()
+            synchronize()
         }
         loadingKit = false
         if (loaded) showLoadedCard()
@@ -675,8 +662,6 @@ Page {
     }
     function cardState(card) {
         if (!card) return ""
-        if (artworkTargetExists && editingArtwork && card.id === artworkCardId)
-            return artworkCandidate ? qsTr("Review returned artwork") : qsTr("Artwork edit in progress")
         const state = dirty ? null : previewCardsById[card.id]
         const issues = state ? state.issues || [] : []
         if (issues.indexOf("image_crop_limit") >= 0) return qsTr("Use the full image or artwork with different proportions")
@@ -753,9 +738,7 @@ Page {
     }
     function removeArtwork() {
         if (!currentCard || !currentCard.artwork) return false
-        const cardId = selectedCardId
         setCardField("artwork", null)
-        if (artworkCardId === cardId) { clearArtwork(); controller.forgetArtworkEdit(cardId) }
         return flush()
     }
     function setCanvas(width, height) {
@@ -894,11 +877,6 @@ Page {
         if (index < 0) return false
         next.cards[index].artwork = source; changed(next); return flush()
     }
-    function clearArtwork() {
-        artworkCardId = ""; artworkProject = ""; artworkPath = ""; artworkKitId = ""; artworkArtifactId = ""
-        artworkDraftId = ""; artworkCandidateId = ""; artworkCandidateSource = ""
-        artworkOriginal = null; editingStage = ({}); editingArtwork = false
-    }
     function previewRasterSize(viewWidth, viewHeight, canvasSize, ratio) {
         const scale = Math.min(viewWidth / canvasSize.width, viewHeight / canvasSize.height) * ratio
         return Qt.size(Math.max(1, Math.ceil(canvasSize.width * scale)),
@@ -949,18 +927,6 @@ Page {
         localError = qsTr("The image was imported. Choose it from accepted artwork to add it to this card.")
         return false
     }
-    function openArtworkGeneration() {
-        if (!currentCard || !flush()) return false
-        shapePrompt.text = imageTask.target.card_id === selectedCardId && imageTask.target.kit_id === controller.draft.artifact_id
-            && imageTask.target.project_id === backend.projectId && imageTask.prompt.length ? imageTask.prompt
-            : artworkBrief()
-        shapeTaskDialog.cardId = selectedCardId
-        shapeTaskDialog.projectId = backend.projectId
-        shapeTaskDialog.projectPath = backend.bundlePath
-        shapeTaskDialog.kitId = controller.draft.artifact_id
-        shapeTaskDialog.open()
-        return true
-    }
     function artworkBrief() {
         const fields = currentCard.template_fields || ({})
         const artworkWindow = (previewSnapshot.template || {}).artwork_window
@@ -969,9 +935,14 @@ Page {
             stage: fields.stage || "", brief: composition.brief || "", style: composition.style || "",
             direction: currentCard.art_prompt || "", window: artworkWindow})
     }
-    function focusCodexChat() {
+    function focusCodexChat(currentCardOnly = false) {
         if (!chatAvailable || chatPresentationBusy || largePreview.visible) return
-        if (chatPanel.restoredDraftNeedsTarget) {
+        if (currentCardOnly) {
+            if (!currentCard) return
+            chatPanel.restoredDraftNeedsTarget = false
+            chatPanel.scope = "current"
+            chatPanel.notice = ""
+        } else if (chatPanel.restoredDraftNeedsTarget) {
             chatPanel.restoredDraftNeedsTarget = false
             restoreChatTarget(chatPanel.restoredDraftTarget)
         }
@@ -1008,19 +979,6 @@ Page {
             focusCodexChat()
         }
     }
-    function openCodexArtwork() {
-        if (codexArtwork.chatRequestId.length && (codexArtwork.busy || codexArtwork.ready)) {
-            focusCodexChat()
-            return false
-        }
-        if (!currentCard || !flush() || (!currentCardPreviewSource && !controller.showCard(selectedCardId))) return false
-        if (currentPreview.artwork_visible === false) {
-            localError = qsTr("Choose a layout that shows artwork before generating an image.")
-            return false
-        }
-        return codexDialog.openFor(selectedCardId, cardName(currentCard), artworkBrief(),
-            currentCardPreviewSource, previewCanvasSize)
-    }
     function applyCodexArtwork() {
         if (!flush() || !codexArtwork.canApply) return false
         const before = composition, cardId = selectedCardId
@@ -1030,72 +988,6 @@ Page {
         previewTimer.restart()
         return true
     }
-    function useShapeImage() {
-        const target = imageTask.target
-        if (!flush() || !imageTask.resultReady || !imageTask.targetCurrent
-            || target.project_id !== backend.projectId || target.kit_id !== controller.draft.artifact_id
-            || target.card_id !== selectedCardId) return false
-        const source = imageTask.importReturnedImage()
-        if (!source.artifact_id || !bindArtwork(target.card_id, source)) return false
-        imageTask.consumed(); shapeTaskDialog.close(); return true
-    }
-
-
-    function beginArtworkEdit() {
-        if (!currentCard || !currentCard.artwork || !flush()) return false
-        const image = backend.artifacts.find(a => a.id === currentCard.artwork.artifact_id)
-        if (!image || image.acceptedRevisionId !== currentCard.artwork.revision_id) {
-            localError = qsTr("Choose the current accepted artwork explicitly before editing it."); return false
-        }
-        if (!editingArtwork || artworkCardId !== selectedCardId || !artworkTargetExists
-            || JSON.stringify(artworkOriginal) !== JSON.stringify(currentCard.artwork)) {
-            if (!restoreArtworkEdit(selectedCardId)) {
-                const id = backend.beginOperatorDraft(image.id, "image.external_edit")
-                const draft = backend.operatorDrafts.find(d => d.id === id)
-                if (!draft || draft.inputRevisionId !== image.acceptedRevisionId) return false
-                clearArtwork(); artworkCardId = selectedCardId; artworkProject = backend.projectId; artworkPath = backend.bundlePath; artworkKitId = controller.draft.artifact_id
-                artworkOriginal = copy(currentCard.artwork); artworkArtifactId = draft.contextArtifactId
-                artworkDraftId = id; editingStage = draft; editingArtwork = true
-                if (!controller.rememberArtworkEdit(artworkCardId, artworkOriginal, draft))
-                    localError = qsTr("The working copy is open. Its return location could not be saved for reopening Deck.")
-            }
-        }
-        materialEdit.restoreShadowSession(backend.bundlePath, artworkArtifactId)
-        refinementDialog.open(); return true
-    }
-    function restoreArtworkEdit(cardId) {
-        const record = controller.recoverArtworkEdit(cardId)
-        if (!record.stage || !record.stage.id) return false
-        clearArtwork(); artworkCardId = cardId; artworkProject = backend.projectId; artworkPath = backend.bundlePath; artworkKitId = controller.draft.artifact_id
-        artworkOriginal = copy(record.source); artworkArtifactId = record.stage.contextArtifactId
-        artworkDraftId = record.stage.id; editingStage = record.stage; editingArtwork = true
-        const candidate = backend.candidates.find(c => c.artifactId === artworkArtifactId)
-        artworkCandidateId = candidate ? candidate.id : ""
-        materialEdit.restoreShadowSession(backend.bundlePath, artworkArtifactId)
-        return true
-    }
-    function resumeArtworkEdit() {
-        for (const card of cards) {
-            if (restoreArtworkEdit(card.id)) return revealCard(card.id)
-        }
-        return false
-    }
-    function useArtwork() {
-        if (!artworkTargetExists || !artworkStageCurrent || !artworkCandidate || materialEdit.running || materialEdit.shadowActive) return false
-        const target = cards.find(c => c.id === artworkCardId)
-        if (editingArtwork && JSON.stringify(target.artwork) !== JSON.stringify(artworkOriginal)) return false
-        if (!backend.acceptCandidate(artworkCandidate.id)) return false
-        const accepted = backend.artifacts.find(a => a.id === artworkArtifactId && a.hasAcceptedRevision)
-        if (!accepted || !bindArtwork(artworkCardId, pin(accepted))) return false
-        if (editingArtwork) controller.forgetArtworkEdit(artworkCardId)
-        revealCard(artworkCardId); refinementDialog.close(); clearArtwork(); return true
-    }
-    function updateArtworkPreview() {
-        if (artworkTargetExists && artworkCandidate && backend.prepareImagePreviews(artworkArtifactId, artworkCandidate.id))
-            artworkCandidateSource = backend.candidateImageSource
-        else artworkCandidateSource = ""
-    }
-    onArtworkCandidateChanged: updateArtworkPreview()
     onDirtyChanged: {
         if (dirty) { pendingReview = null; checkedDigest = "" }
         else if (attentionOnly) Qt.callLater(revealRepairedCard)
@@ -1145,7 +1037,6 @@ Page {
             if (root.sessionProject !== root.backend.projectId || root.sessionPath !== root.backend.bundlePath) {
                 addMenu.close(); imageMenu.close(); cardActions.close()
                 saveTimer.stop(); previewTimer.stop(); root.dirty = false; root.close()
-                shapeTaskDialog.close(); codexDialog.close(); refinementDialog.close(); root.clearArtwork()
                 assistantDialog.close(); root.assistant.discard()
                 presetSave.close(); batchLayout.close(); backImport.close(); root.layoutBatchUndo = null; root.cardRemoval = null
                 history.clear()
@@ -1157,13 +1048,6 @@ Page {
         }
     }
 
-    Connections {
-        target: root.materialEdit
-        function onCandidateCreated(candidateId, artifactId) {
-            if (root.artworkTargetExists && root.editingArtwork && artifactId === root.artworkArtifactId)
-                root.artworkCandidateId = candidateId
-        }
-    }
     CardDraftHistory { id: history }
     CardChatActions {
         id: chatActions
@@ -1674,10 +1558,11 @@ Page {
                                         ShapeButton {
                                             objectName: "deckGenerateWithCodex"
                                             compact: true; iconSize: 15
-                                            iconSource: "../../icons/sparkle.svg"; text: qsTr("Codex…")
+                                            iconSource: "../../icons/sparkle.svg"; text: qsTr("Generate in chat…")
                                             Accessible.name: qsTr("Generate artwork with Codex")
-                                            enabled: root.currentCard !== null && root.currentPreview.artwork_visible !== false
-                                            onClicked: root.openCodexArtwork()
+                                            enabled: root.chatAvailable && root.currentCard !== null
+                                                && root.currentPreview.artwork_visible !== false
+                                            onClicked: root.focusCodexChat(true)
                                         }
                                     }
                                     ShapeDisclosure { objectName: "cardKitImageInstructionToggle"; disclosed: root.showArtPrompt; text: qsTr("Image instruction"); onClicked: root.showArtPrompt = !root.showArtPrompt }
@@ -1729,7 +1614,8 @@ Page {
                                     template: root.frontTemplate || ({})
                                     card: root.currentCard || ({})
                                     cards: root.cards
-                                    colors: (root.previewSnapshot.template || {}).colors || []
+                                    colors: root.templateMetadata.colors || []
+                                    visibilityRules: root.templateMetadata.visibility || []
                                     identity: root.chatOpen ? "" : root.menuIdentity(true)
                                     savePalette: (name, swatches, identity) => root.saveTemplatePalette(name, swatches, identity)
                                     error: root.controller.error
@@ -2071,14 +1957,6 @@ Page {
             leftPadding: 20; rightPadding: 20; bottomPadding: 20
         }
     }
-    CodexArtworkDialog {
-        id: codexDialog
-        codex: root.codexArtwork
-        generate: (cardId, prompt, reference) => root.flush() && root.selectedCardId === cardId
-            && root.codexArtwork.start(cardId, prompt, reference)
-        applyCandidate: () => root.applyCodexArtwork()
-        onSettingsRequested: root.codexSettingsRequested()
-    }
     ShapeMenu {
         popupType: Popup.Item
         id: imageMenu; objectName: "deckImageMenu"
@@ -2086,7 +1964,14 @@ Page {
         readonly property bool targetCurrent: targetIdentity === root.menuIdentity(true)
         function openFor(button) { targetIdentity = root.menuIdentity(true); popup(button, 0, button.height) }
         ShapeMenuItem { objectName: "cardKitImportArtwork"; icon.source: "../../icons/open.svg"; icon.color: Theme.text; text: qsTr("Import image…"); enabled: imageMenu.targetCurrent; onTriggered: if (imageMenu.targetCurrent) root.beginImageImport() }
-        ShapeMenuItem { objectName: "cardKitGenerateArtwork"; icon.source: "../../icons/sparkle.svg"; icon.color: Theme.text; text: qsTr("Create image in Shape…"); enabled: imageMenu.targetCurrent; onTriggered: if (imageMenu.targetCurrent) root.openArtworkGeneration() }
+        ShapeMenuItem {
+            objectName: "cardKitGenerateArtwork"
+            icon.source: "../../icons/sparkle.svg"; icon.color: Theme.text
+            text: qsTr("Generate in chat…")
+            enabled: imageMenu.targetCurrent && root.chatAvailable && !!root.currentCard
+                && root.currentPreview.artwork_visible !== false
+            onTriggered: if (imageMenu.targetCurrent) root.focusCodexChat(true)
+        }
         ShapeMenuItem {
             objectName: "cardKitArtworkPicker"; text: qsTr("Images in this project") + "…"
             enabled: imageMenu.targetCurrent && root.hasProjectImages
@@ -2096,7 +1981,6 @@ Page {
                 imagePicker.open()
             }
         }
-        ShapeMenuItem { objectName: "cardKitRefineArtwork"; text: root.artworkTargetExists && root.editingArtwork && root.artworkCardId === root.selectedCardId ? qsTr("Continue in Shadow…") : qsTr("Refine in Shadow…"); enabled: imageMenu.targetCurrent && root.currentCard !== null && !!root.currentCard.artwork; onTriggered: if (imageMenu.targetCurrent) root.beginArtworkEdit() }
         ShapeMenuSeparator {}
         ShapeMenuItem { objectName: "cardKitRemoveImage"; destructive: true; icon.source: "../../icons/trash.svg"; icon.color: Theme.text; text: qsTr("Remove image"); enabled: imageMenu.targetCurrent && root.currentCard !== null && !!root.currentCard.artwork; onTriggered: if (imageMenu.targetCurrent) root.removeArtwork() }
     }
@@ -2182,16 +2066,13 @@ Page {
     function exportKitFiles(file, projectId, projectPath, sourcePin) {
         if (projectId !== backend.projectId || projectPath !== backend.bundlePath
             || JSON.stringify(sourcePin) !== JSON.stringify(controller.source)) return false
-        const success = controller.exportFiles(file)
-        if (success) fileExported(file.toString(), "zip", sourcePin)
-        return success
+        return controller.exportFiles(file)
     }
     CardPrintDialog {
         id: printDialog
         backend: root.backend; controller: root.cardPrint
         acceptDraft: target => root.adoptPrintDraft(target)
         onEditCardRequested: cardId => { if (root.revealCard(cardId)) { root.showCardContent(); root.localError = "" } }
-        onFileExported: (path, source) => root.fileExported(path, "pdf", source)
     }
     CardImageIntakeDialog {
         id: imageIntake
@@ -2360,80 +2241,6 @@ Page {
                 ShapeButton { objectName: "cardKitListCancel"; text: qsTr("Cancel"); onClicked: listDialog.close() }
                 Item { Layout.fillWidth: true }
                 ShapeButton { objectName: "cardKitListApply"; text: root.listPreview.rows.length === 1 ? qsTr("Add card") : qsTr("Add %1 cards").arg(root.listPreview.rows.length); primary: true; enabled: !root.listApplied && !root.listPreview.error.length && root.listPreview.rows.length > 0; onClicked: root.appendCardList() }
-            }
-        }
-    }
-
-    ShapeDialog {
-        id: shapeTaskDialog
-        objectName: "deckShapeImageDialog"
-        property string cardId: ""
-        property string projectId: ""
-        property string projectPath: ""
-        property string kitId: ""
-        readonly property bool currentTarget: projectId === root.backend.projectId && projectPath === root.backend.bundlePath
-            && kitId === root.controller.draft.artifact_id && cardId === root.selectedCardId
-        readonly property bool ownsResult: root.imageTask.target.card_id === cardId && root.imageTask.target.kit_id === kitId
-            && root.imageTask.target.project_id === projectId
-        parent: Overlay.overlay; anchors.centerIn: parent
-        width: parent ? Math.min(960, parent.width - 48) : 940
-        height: parent ? Math.min(720, parent.height - 48) : 680
-        modal: true; closePolicy: Popup.CloseOnEscape
-        title: qsTr("Generate an image in Shape")
-        contentItem: ColumnLayout {
-            spacing: 12
-            Label { Layout.fillWidth: true; text: qsTr("Shape opens with this instruction and uses its own image-generation access. Accept a result there, then choose Return to Deck. You decide when to use it on this card."); color: Theme.muted; wrapMode: Text.WordWrap }
-            RowLayout {
-                Layout.fillWidth: true; Layout.fillHeight: true; spacing: 16
-                ColumnLayout {
-                    Layout.preferredWidth: 340; Layout.fillHeight: true
-                    ShapeTextEditor { id: shapePrompt; objectName: "deckShapePrompt"; Layout.fillWidth: true; Layout.fillHeight: true; wrapMode: TextEdit.Wrap; readOnly: root.imageTask.running || root.imageTask.resultReady }
-                    ShapeButton { objectName: "deckGenerateInShape"; Layout.fillWidth: true; text: root.imageTask.running ? qsTr("Waiting for Shape…") : qsTr("Generate image in Shape"); primary: true
-                        enabled: shapeTaskDialog.currentTarget && !root.imageTask.running && !root.imageTask.resultReady && shapePrompt.text.trim().length > 0
-                        onClicked: if (root.flush()) root.imageTask.begin(shapePrompt.text, root.composition.canvas_width || 750, root.composition.canvas_height || 1050, shapeTaskDialog.cardId) }
-                    ShapeButton { Layout.fillWidth: true; visible: root.imageTask.running || root.imageTask.resultReady; text: qsTr("Stop waiting / discard return"); onClicked: root.imageTask.stopWaiting() }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true; Layout.fillHeight: true
-                    Rectangle {
-                        Layout.fillWidth: true; Layout.fillHeight: true; color: Theme.panelInset; radius: Theme.panelRadius
-                        Image { objectName: "deckShapeReturnedImage"; anchors.fill: parent; anchors.margins: 8; source: shapeTaskDialog.ownsResult ? root.imageTask.previewSource : ""; fillMode: Image.PreserveAspectFit }
-                    }
-                    ShapeButton { objectName: "deckOpenReturnedImage"; Layout.fillWidth: true; visible: shapeTaskDialog.ownsResult && root.imageTask.resultReady; text: qsTr("Open returned image file"); onClicked: Qt.openUrlExternally(root.imageTask.previewSource) }
-                    ShapeButton { Layout.fillWidth: true; visible: shapeTaskDialog.ownsResult && root.imageTask.resultReady && !root.imageTask.targetCurrent; text: qsTr("Choose an image to import explicitly…"); onClicked: root.beginImageImport() }
-                    ShapeButton { objectName: "deckUseShapeImage"; Layout.fillWidth: true; text: qsTr("Use this image"); primary: true; enabled: shapeTaskDialog.currentTarget && shapeTaskDialog.ownsResult && root.imageTask.resultReady && root.imageTask.targetCurrent; onClicked: root.useShapeImage() }
-                }
-            }
-            Label { Layout.fillWidth: true; text: root.imageTask.error || root.imageTask.status; color: root.imageTask.error.length ? Theme.danger : Theme.muted; wrapMode: Text.WordWrap }
-            ShapeButton { objectName: "deckShapeBack"; Layout.alignment: Qt.AlignRight; quiet: true; text: qsTr("Back to cards"); onClicked: shapeTaskDialog.close() }
-        }
-    }
-    ShapeDialog {
-        id: refinementDialog
-        objectName: "cardArtworkRefinementDialog"
-        parent: Overlay.overlay; anchors.centerIn: parent
-        width: parent ? parent.width - 60 : 1180; height: parent ? parent.height - 60 : 760
-        modal: true; title: qsTr("Refine card artwork"); closePolicy: Popup.NoAutoClose
-        contentItem: ColumnLayout {
-            MaterialEditWorkspace {
-                Layout.fillWidth: true; Layout.fillHeight: true
-                backend: root.backend; controller: root.materialEdit; audioPreview: root.audioPreview
-                projectPath: root.backend.bundlePath
-                outputArtifactId: root.editingStage.contextArtifactId || ""
-                operatorDraftId: root.editingStage.id || ""
-                inputArtifactId: root.editingStage.inputArtifactId || ""
-                inputRevisionId: root.editingStage.inputRevisionId || ""
-                imageMode: true
-                inputCurrent: root.artworkStageCurrent
-                sourceName: (root.cards.find(c => c.id === root.artworkCardId) || {}).title || ""
-                candidate: root.artworkCandidate
-                acceptedImageSource: root.editingStage.contextArtifactId ? root.backend.materialSourceImage(root.editingStage.contextArtifactId) : ""
-                candidateImageSource: root.artworkCandidateSource
-            }
-            RowLayout {
-                ShapeButton { objectName: "cardArtworkBack"; quiet: true; text: qsTr("Back to cards"); onClicked: refinementDialog.close() }
-                Item { Layout.fillWidth: true }
-                ShapeButton { objectName: "cardArtworkUseRefined"; text: qsTr("Use this artwork for the card"); primary: true; enabled: root.artworkTargetExists && root.artworkStageCurrent && root.artworkCandidate !== null && !root.materialEdit.running && !root.materialEdit.shadowActive; onClicked: root.useArtwork() }
             }
         }
     }

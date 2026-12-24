@@ -15,10 +15,7 @@
 #include "codex_conversation_store_smoke.hpp"
 #include "deck_cli_client.hpp"
 #include "deck_document_controller.hpp"
-#include "deck_exchange_controller.hpp"
 #include "desktop_backend.hpp"
-#include "external_image_task_controller.hpp"
-#include "material_edit_controller.hpp"
 #include "ui_preferences.hpp"
 #include <QBuffer>
 #include <QCoreApplication>
@@ -38,6 +35,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProcess>
@@ -50,6 +48,10 @@
 #include <QStandardPaths>
 #include <QSvgRenderer>
 #include <QTimer>
+#include <QtGui/qtestsupport_gui.h>
+#if __has_include(<QtTest/qtestkeyboard.h>)
+#include <QtTest/qtestkeyboard.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -287,7 +289,7 @@ void write(const QString& path, const QJsonObject& object) {
 #if defined(Q_OS_UNIX)
 void verifyCodexArtwork(
     QObject& root, QQuickWindow& window, CodexArtworkController& codex,
-    CardKitController& cards, DesktopBackend& backend, const QDir& folder
+    CardKitController& cards, DesktopBackend& backend, const DeckCliClient& cli, const QDir& folder
 ) {
     QFile server(folder.filePath("codex-fixture"));
     const QByteArray script = R"python(#!/usr/bin/env python3
@@ -421,45 +423,63 @@ for line in sys.stdin:
     const auto before = cards.draft();
     const auto accepted = cards.source();
     auto materials = backend.artifacts();
-    auto& dialog = child(root, "deckCodexArtworkDialog");
-    auto& prompt = child(root, "deckCodexPrompt");
-    auto& generate = child(root, "deckCodexGenerate");
-    auto& apply = child(root, "deckCodexApply");
-    auto& launch = child(root, "deckGenerateWithCodex");
-    click(window, launch);
-    require(dialog.property("opened").toBool() && prompt.property("text").toString().contains("山 & 河")
-                && prompt.property("text").toString().contains("68–72%")
-                && prompt.property("text").toString().contains("570")
-                && prompt.property("text").toString().contains("620"),
-            "Codex opens with the bound title, stage and actual artwork ratio");
-    prompt.setProperty("text", "return damaged image");
-    click(window, generate);
+    auto& workspace = child(root, "cardKitWorkspace");
+    auto& conversation = child(root, "deckCodexChatPanel");
+    auto& prompt = child(root, "deckCodexChatPrompt");
+    const auto firstCard = before.value("composition").toMap().value("cards").toList().first().toMap();
+    const auto cardId = firstCard.value("id").toString();
+    conversation.setProperty("scope", "all");
+    prompt.setProperty("text", "Keep this unsent artwork direction.");
+    click(window, child(root, "deckGenerateWithCodex"));
+    require(wait([&] { return conversation.property("promptFocused").toBool(); }, 2000)
+                && conversation.property("open").toBool() && conversation.property("scope") == "current"
+                && conversation.property("currentCardId") == cardId
+                && prompt.property("text") == "Keep this unsent artwork direction."
+                && !codex.busy() && cards.draft() == before
+                && !root.findChild<QObject*>("deckCodexArtworkDialog"),
+            "the artwork button targets the current card in Chat without sending or replacing the composer");
+    prompt.setProperty("text", "");
+    evaluate(workspace, "toggleCodexChat()");
+    const auto brief = evaluate(workspace, "artworkBrief()").toString();
+    require(brief.contains("山 & 河") && brief.contains("68–72%")
+                && brief.contains("570") && brief.contains("620"),
+            "the artwork brief still includes the bound title and actual artwork ratio");
+    require(codex.start(cardId, "return damaged image", {}), "start the damaged-image fixture");
     require(wait([&] {
-                return !codex.busy() && generate.property("enabled").toBool()
-                       && codex.error().contains("readable PNG");
+                return !codex.busy() && codex.error().contains("readable PNG");
             }, 5000)
                 && !codex.ready() && cards.draft() == before && backend.artifacts() == materials,
             "damaged results cannot become card candidates or project materials");
-    prompt.setProperty("text", "wait for cancel");
-    click(window, generate);
+    require(codex.start(cardId, "wait for cancel", {}), "start the cancellation fixture");
     require(wait([&] { return codex.status().contains("generating", Qt::CaseInsensitive); }, 5000),
             "the App Server turn reaches image generation");
-    click(window, child(root, "deckCodexCancel"));
+    codex.cancel();
     require(wait([&] { return !codex.busy(); }, 5000) && !codex.ready() && codex.error().isEmpty()
                 && cards.draft() == before,
             "interrupting a generation never updates the draft");
-
-    click(window, child(root, "deckCodexClose"));
-    require(!dialog.property("opened").toBool(), "close the manual prompt before testing the chat entry");
-    const auto firstCard = before.value("composition").toMap().value("cards").toList().first().toMap();
-    const auto cardId = firstCard.value("id").toString();
     const auto oldPin = firstCard.value("artwork").toMap();
     const auto asset = oldPin.value("artifact_id").toString();
     const auto digest = before.value("draft_digest").toString();
-    require(backend.exportAcceptedMaterial(asset, QUrl::fromLocalFile(folder.filePath("pinned-reference.png")))
-                && backend.proposeRasterCrop(asset, 0, 0, 80, 70)
-                && backend.acceptCandidate(backend.candidateId()),
-            "capture the exact original artwork then advance the material head");
+    const auto referenceRequest = folder.filePath("codex-historical-artwork.json");
+    write(referenceRequest, {
+        {"project_id", backend.projectId()},
+        {"target", QJsonObject{{"artifact_id", before.value("artifact_id").toString()},
+                               {"draft_digest", digest}, {"card_id", cardId}}}
+    });
+    const auto png = QByteArray::fromBase64(
+        cli.run({"artwork-reference", backend.bundlePath(), referenceRequest})["png"].toString().toLatin1()
+    );
+    QFile reference(folder.filePath("pinned-reference.png"));
+    require(!png.isEmpty() && reference.open(QIODevice::WriteOnly) && reference.write(png) == png.size(),
+            "capture the exact historical artwork bytes");
+    reference.close();
+    {
+        auto session = deck::desktop::open_desktop_session(backend.bundlePath().toStdString());
+        session->session_crop_raster(asset.toStdString(), oldPin.value("revision_id").toString().toStdString(),
+                                     0, 0, 80, 70);
+    }
+    require(backend.openProject(QUrl::fromLocalFile(backend.bundlePath())),
+            "refresh the accepted material head from the Deck session");
     materials = backend.artifacts();
     require(std::any_of(materials.cbegin(), materials.cend(), [&asset, &oldPin](const QVariant& entry) {
                 const auto material = entry.toMap();
@@ -508,22 +528,19 @@ for line in sys.stdin:
     require(QFile::remove(foreignSource), "clear the unverified thread fixture");
     codex.discard();
 
-    click(window, launch);
-    require(dialog.property("opened").toBool(), "the manual entry still opens after chat artwork");
-    prompt.setProperty("text", "generate one woodland illustration");
-    dialog.setProperty("reference", QUrl::fromLocalFile(folder.filePath("art-c.png")));
-    click(window, generate);
+    require(codex.start(cardId, "generate one woodland illustration",
+                        QUrl::fromLocalFile(folder.filePath("art-c.png"))),
+            "start an illustration with the exact local reference");
     require(wait([&] { return codex.ready(); }, 5000), "a matching PNG and completed turn yield a candidate");
     require(cards.draft() == before && cards.source() == accepted && backend.artifacts() == materials
-                && QSvgRenderer(codex.cardSource().toLocalFile()).isValid() && apply.property("enabled").toBool(),
+                && QSvgRenderer(codex.cardSource().toLocalFile()).isValid() && codex.canApply(),
             "the in-frame candidate renders with no project changes before confirmation");
-    window.grabWindow().save(folder.filePath("codex-candidate.png"));
-    click(window, apply);
+    require(evaluate(workspace, "applyCodexArtwork()").toBool(), "apply through the card workspace");
     const auto previous = before.value("composition").toMap().value("cards").toList();
     const auto updated = cards.draft().value("composition").toMap().value("cards").toList();
     require(cards.source() == accepted && !cards.currentAccepted() && previous[1] == updated[1]
                 && previous[0].toMap().value("artwork") != updated[0].toMap().value("artwork")
-                && backend.artifacts().size() == materials.size() + 1 && !dialog.property("opened").toBool(),
+                && backend.artifacts().size() == materials.size() + 1,
             "explicit confirmation imports one material and saves only the selected card draft");
     const auto applied = cards.draft().value("composition");
     const auto afterImport = backend.artifacts();
@@ -640,7 +657,8 @@ bool verifyLiveProjectChat(
     auto* chat = root.property("codexChat").value<CodexChatController*>();
     require(window && chat, "live Deck window and native Codex controller");
     const bool bleedDemo = qEnvironmentVariableIntValue("DECK_LIVE_CHAT_BLEED") == 1;
-    preferences.setLanguageMode(bleedDemo ? "zh_CN" : "en");
+    const bool visibilityDemo = qEnvironmentVariableIntValue("DECK_LIVE_CHAT_VISIBILITY") == 1;
+    preferences.setLanguageMode(bleedDemo || visibilityDemo ? "zh_CN" : "en");
     window->resize(1280, 840);
     const auto settingsPath = root.property("settingsLocation").toUrl().toLocalFile();
     QSettings settings(settingsPath, QSettings::IniFormat);
@@ -657,6 +675,7 @@ bool verifyLiveProjectChat(
     const auto resumePath = qEnvironmentVariable("DECK_LIVE_CHAT_RESUME_REPORT");
     const bool reopening = !resumePath.isEmpty();
     require(!bleedDemo || !reopening, "the live bleed workflow starts in an isolated new project");
+    require(!visibilityDemo || (!reopening && !bleedDemo), "the visibility proof uses its own fixture project");
     QJsonObject first;
     const QString brief = QStringLiteral(
         "Create exactly three text-only field-note cards in this empty set, filling the "
@@ -664,7 +683,14 @@ bool verifyLiveProjectChat(
         "card has one short English nature-observation note in its rules field and quantity "
         "one. Keep the notes concise and choose a text-only layout."
     );
-    if (reopening) {
+    if (visibilityDemo) {
+        require(backend.projectOpen() && !cards.draft().value("artifact_id").toString().isEmpty(),
+                "open the isolated conditional SVG fixture before the real chat turn");
+        evaluate(workspace, "revealCard('a'); focusCodexChat()");
+        require(wait([&] { return panel.property("open").toBool()
+                    && evaluate(workspace, "(templateMetadata.visibility || []).length === 1").toBool(); }, 10000),
+                "the real conversation is scoped to a card with the authored visibility choices");
+    } else if (reopening) {
         QFile previous(resumePath);
         require(previous.open(QIODevice::ReadOnly), "previous live conversation report");
         first = QJsonDocument::fromJson(previous.readAll()).object();
@@ -774,6 +800,56 @@ bool verifyLiveProjectChat(
         );
         turnStates.append(chat->sessionState());
     };
+    if (visibilityDemo) {
+        const auto original = cardList();
+        require(original.size() == 2 && original.first().toObject().value("id") == "a",
+                "the isolated proof has two fictional cards");
+        panel.setProperty("scope", "current");
+        require(captureCard("01-before.png"), "initial real conditional graphic preview");
+        send("只将当前卡的属性字段改成病毒种，让右上角图标自动切换。保持现有配色、其他文字、立绘和另一张卡不变。", "started");
+        auto expected = original.first().toObject();
+        auto fields = expected.value("template_fields").toObject();
+        fields["attribute"] = QStringLiteral("病毒种");
+        expected["template_fields"] = fields;
+        require(cardList().size() == 2 && cardList().first() == expected && cardList().last() == original.last(),
+                "the live model changes only the controlling field and keeps the other card and palette");
+        require(wait([&] { return evaluate(workspace,
+                    "browseDraftCurrent && String(previewSnapshot.svg || '').includes('id=\"attribute-virus\"')"
+                    " && !String(previewSnapshot.svg || '').includes('id=\"attribute-vaccine\"')").toBool(); }, 15000)
+                    && captureCard("02-field-switch.png"),
+                "the actual native preview selects the virus graphic after the real AI turn");
+        require(evaluate(workspace, "saveVersion()").toBool()
+                    && wait([&] { return !cards.versionSaving() && cards.currentAccepted(); }),
+                "accept the exact live edited synthetic kit through Deck");
+        require(evaluate(workspace, "acceptAndPrint()").toBool()
+                    && wait([&] { return printing.ready() && !printing.preparing(); }),
+                "prepare native printing for the same field-driven SVG");
+        const auto planRequest = evidence.filePath("conditional-print-request.json");
+        write(planRequest, {{"action", "print_plan"},
+                             {"source", QJsonObject::fromVariantMap(cards.source())},
+                             {"options", QJsonObject::fromVariantMap(printing.plan().value("options").toMap())}});
+        const auto fullPlan = documents.cli().printPlan(backend.bundlePath(), planRequest);
+        bool virusOnSheet = false;
+        for (const auto& value : fullPlan.value("cards").toArray()) {
+            const auto resource = value.toObject();
+            if (resource.value("id") == "a")
+                virusOnSheet = resource.value("svg").toString().contains("id=\"attribute-virus\"");
+        }
+        require(virusOnSheet, "the actual print plan includes the field-selected virus graphic");
+        const auto pdfPath = evidence.filePath("conditional-visibility.pdf");
+        require(printing.exportPdf(QUrl::fromLocalFile(pdfPath), printing.version())
+                    && wait([&] { return !printing.running(); }) && printing.error().isEmpty(),
+                "export actual PDF with the selected conditional graphic");
+        QFile pdf(pdfPath);
+        require(pdf.open(QIODevice::ReadOnly) && pdf.read(4) == "%PDF", "conditional proof PDF signature");
+        write(evidence.filePath("report.json"),
+              {{"status", "passed"}, {"model", chat->model()}, {"effort", chat->effort()},
+               {"project", backend.bundlePath()}, {"field_only", true}, {"peer_preserved", true},
+               {"palette_preserved", true}, {"selected_graphic", "attribute-virus"},
+               {"turn_states", turnStates}, {"pdf", pdfPath}, {"pdf_sha256", sha256(pdfPath)}});
+        qInfo().noquote() << "Live conditional visibility conversation passed:" << directory;
+        return true;
+    }
     if (bleedDemo) {
         // Seed only fictional front content. The live model must perform the shared-back
         // edit and every print configuration through the regular conversation action path.
@@ -1044,9 +1120,7 @@ bool deck_native_smoke::verify(
     DesktopBackend& backend,
     CardKitController& cards,
     CardPrintController& printing,
-    MaterialEditController& material,
     DeckDocumentController& documents,
-    ExternalImageTaskController& imageTask,
     UiPreferences& preferences,
     const QString& directory
 ) {
@@ -1443,10 +1517,11 @@ bool deck_native_smoke::verify(
         click(*window, child(root, "deckImageMenuButton"));
         click(*window, child(root, "cardKitGenerateArtwork"));
         require(
-            child(root, "deckShapeImageDialog").property("visible").toBool(),
-            "image menu reaches real Shape task UI"
+            child(root, "deckCodexChatPanel").property("open").toBool()
+                && child(root, "deckCodexChatPanel").property("scope") == "current",
+            "image menu opens the native conversation scoped to the current card"
         );
-        click(*window, child(root, "deckShapeBack"));
+        evaluate(workspace, "toggleCodexChat()");
         click(*window, child(root, "deckProjectMenuButton"));
         click(*window, child(root, "deckSettings"));
         require(
@@ -1586,8 +1661,8 @@ bool deck_native_smoke::verify(
                         "title toolbar has a compact single row"
                     );
                     for (const auto* name :
-                         {"deckTitleWordmark", "deckProjectMenuButton", "deckProjectHeading",
-                          "deckProjectSettingsButton", "deckUndoDraft", "deckRedoDraft",
+                         {"deckTitleWordmark", "deckProjectMenuButton", "deckProjectHeading", "deckCardSetButton",
+                          "deckUndoDraft", "deckRedoDraft",
                           "deckLanguageButton", "deckAppearanceButton",
                           "deckSettingsButton", "deckSaveStatus", "cardKitAccept", "cardKitPrint",
                           "deckMoreMenuButton"}) {
@@ -1768,7 +1843,7 @@ bool deck_native_smoke::verify(
         evaluate(workspace, "selectedCardId = 'landscape'");
         evaluate(child(root, "cardKitGenerateArtwork"), "triggered()");
         require(
-            !child(root, "deckShapeImageDialog").property("visible").toBool()
+            !child(root, "deckCodexChatPanel").property("open").toBool()
                 && workspace.property("selectedCardId").toString() == "landscape",
             "late image-menu action cannot retarget another card"
         );
@@ -2408,96 +2483,17 @@ bool deck_native_smoke::verify(
             evaluate(printDialog, "closeLayout()");
             settle(100);
         }
-        const auto exchangeSettings = QDir(directory).filePath("exchange-settings.ini");
-        const auto externalRequest = QDir(directory).filePath("external-request.json");
-        const auto externalResult = QDir(directory).filePath("external-result.json");
-        const QJsonObject origin{
-            {"producer", "shape"},
-            {"project_id", backend.projectId()},
-            {"kit_id", kit},
-            {"expected_head", QJsonValue::Null},
-            {"draft_digest", cards.draft().value("draft_digest").toString()}
-        };
-        write(
-            externalRequest,
-            {{"schema", "deck.external-edit/1"},
-             {"request_id", "native-exchange"},
-             {"origin", origin},
-             {"input",
-              QJsonObject{
-                  {"kind", "project"},
-                  {"project_path", project},
-                  {"project_id", backend.projectId()},
-                  {"kit_id", kit}
-              }}}
-        );
+        const auto foreignDeck = QDir(directory).filePath("foreign-source.deck");
+        const auto foreignProject = QDir(directory).filePath("foreign-source.shape");
         {
-            DeckExchangeController exchange(backend, cards, documents, exchangeSettings);
-            require(
-                exchange.load(externalRequest, externalResult) && exchange.bindCurrent(kit),
-                "strict external project request"
-            );
-            require(
-                exchange.recordOutput(pdf, "pdf", source),
-                "explicit PDF becomes eligible output"
-            );
-            require(exchange.finish(source), "explicit return publishes completed receipt");
-        }
-        {
-            DeckExchangeController resumed(backend, cards, documents, exchangeSettings);
-            require(
-                resumed.load(
-                    externalRequest,
-                    QDir(directory).filePath("external-retry-result.json")
-                ) && resumed.projectPath() == project
-                    && resumed.kitId() == kit,
-                "same exact handoff recovers own saved project without importing again"
-            );
-            require(!resumed.finish(source), "opening or saving alone never completes a return");
-            require(resumed.cancel(), "explicit cancel preserves own project identity");
-        }
-        auto changed = composition;
-        auto changedCards = changed["cards"].toArray();
-        auto changedCard = changedCards[0].toObject();
-        changedCard["title"] = "Changed draft";
-        changedCards[0] = changedCard;
-        changed["cards"] = changedCards;
-        {
-            DeckExchangeController stale(backend, cards, documents, exchangeSettings);
-            const auto staleResult = QDir(directory).filePath("external-stale-result.json");
-            require(
-                stale.load(externalRequest, staleResult) && stale.bindCurrent(kit)
-                    && stale.recordOutput(pdf, "pdf", source),
-                "known accepted output recorded"
-            );
-            require(
-                cards.save(changed.toVariantMap()) && !cards.currentAccepted(),
-                "saved changed draft is not accepted"
-            );
-            require(
-                !stale.finish(source) && !QFileInfo::exists(staleResult),
-                "changed visible draft cannot return old accepted outputs"
-            );
-            require(stale.cancel(), "stale return can be cancelled without losing draft");
-        }
-        require(cards.save(composition.toVariantMap()), "restore original test draft");
-        const auto mixedPath = QDir(directory).filePath("mixed-source.shape");
-        {
-            DesktopBackend mixed(
-                shape::desktop::create_desktop_project(
-                    mixedPath.toStdString(),
-                    std::string("Mixed test project")
-                )
-            );
-            require(
-                mixed.createSoundScene("Unrelated sound"),
-                "mixed project fixture without provider execution"
+            const auto fixture = deck::desktop::create_desktop_project(
+                foreignDeck.toStdString(), std::string("Foreign project fixture")
             );
         }
+        require(QDir().rename(foreignDeck, foreignProject), "prepare an unsupported project folder");
         require(
-            !documents.openLocalProject(mixedPath) && backend.bundlePath() == project,
-            "desktop rejects mixed project before opening a mutable session and preserves current "
-            "document"
+            !documents.openLocalProject(foreignProject) && backend.bundlePath() == project,
+            "opening a companion project is rejected and leaves the active Deck document intact"
         );
         const auto catalogIdentities = [&] {
             QVariantMap identities;
@@ -2525,243 +2521,6 @@ bool deck_native_smoke::verify(
         );
         require(backend.artifactCount() == before + 1, "old kit callback creates no image orphan");
         require(cards.load(kit), "return to original kit");
-        evaluate(workspace, "selectedCardId = 'landscape'");
-        click(*window, child(root, "deckImageMenuButton"));
-        click(*window, child(root, "cardKitRefineArtwork"));
-        const auto stage = value(workspace, "editingStage").toMap();
-        require(
-            !stage["contextArtifactId"].toString().isEmpty(),
-            "Shadow stage targets original card image"
-        );
-        const auto originalPin = pin(backend, artwork["artifact_id"].toString());
-        const auto shadow = qEnvironmentVariable("DECK_SHADOW_BINARY");
-        if (!shadow.isEmpty()) {
-            require(
-                material.setShadowExecutable(QUrl::fromLocalFile(shadow)),
-                "selected real Shadow executable"
-            );
-            qputenv("SHADOW_PIPELINE_SMOKE_ACTION", "complete");
-            qputenv(
-                "SHADOW_DESKTOP_DATA_ROOT",
-                QDir(directory).filePath("shadow-profile").toUtf8()
-            );
-            qputenv(
-                "SHADOW_PAINT_BRUSH_SETTINGS_FILE",
-                QDir(directory).filePath("shadow-brush.ini").toUtf8()
-            );
-            material.openShadow(project, stage["contextArtifactId"].toString());
-            require(
-                wait([&] { return !material.running() && !material.shadowActive(); })
-                    && material.errorCode().isEmpty(),
-                "real Shadow process returned a verified candidate"
-            );
-            require(
-                pin(backend, artwork["artifact_id"].toString()) == originalPin,
-                "Shadow leaves original source unchanged"
-            );
-            require(
-                !value(workspace, "artworkCandidate").toMap().isEmpty(),
-                "returned Shadow candidate visible in original card context"
-            );
-            click(*window, child(root, "cardArtworkUseRefined"));
-            const auto revised =
-                QJsonObject::fromVariantMap(cards.draft().value("composition").toMap())["cards"]
-                    .toArray()[1]
-                    .toObject()["artwork"]
-                    .toObject();
-            require(
-                revised != artwork
-                    && pin(backend, artwork["artifact_id"].toString()) == originalPin,
-                "only explicit Use binds changed image to original card"
-            );
-        } else {
-            click(*window, child(root, "cardArtworkBack"));
-        }
-#ifdef Q_OS_UNIX
-        {
-            const auto taskRoot = QDir(directory).filePath("restored-image-task");
-            require(QDir().mkpath(taskRoot), "restored task fixture directory");
-            const auto request = QDir(taskRoot).filePath("request.json");
-            write(request, {{"schema", "deck.material-task/1"}, {"request_id", "restored-task"},
-                            {"target", QJsonObject{{"project_id", backend.projectId()},
-                                                   {"kit_id", kit}, {"card_id", "spring"}}}});
-            QProcess external;
-            external.start("/bin/sleep", {"10"});
-            require(external.waitForStarted(1000), "real external-process fixture starts");
-            const auto taskSettings = QDir(taskRoot).filePath("task.ini");
-            QSettings stored(taskSettings, QSettings::IniFormat);
-            const QJsonObject record{
-                {"request", request},
-                {"result", QDir(taskRoot).filePath("result.json")},
-                {"digest", documents.cli().hashFile(request)["blake3"]},
-                {"project", project},
-                {"executable", "/bin/sleep"},
-                {"pid", external.processId()},
-                {"waiting", true}
-            };
-            stored.setValue(
-                "deck/material_task",
-                QJsonDocument(record).toJson(QJsonDocument::Compact)
-            );
-            stored.sync();
-            ExternalImageTaskController resumed(backend, cards, documents, taskSettings, directory);
-            require(resumed.running(), "restored controller resumes a live external process");
-            external.terminate();
-            require(external.waitForFinished(1000), "external process exits without a result");
-            require(
-                wait([&] { return !resumed.running(); }, 2000) && !resumed.error().isEmpty()
-                    && !resumed.resultReady(),
-                "restored task stops waiting when its process exits without returning"
-            );
-            stored.sync();
-            require(
-                !QJsonDocument::fromJson(stored.value("deck/material_task").toByteArray())
-                     .object()["waiting"]
-                     .toBool(),
-                "terminal restored-task state is persisted"
-            );
-        }
-        {
-            const auto aliasRoot = QDir(directory).filePath("shape-debug-alias");
-            const auto alias = QDir(aliasRoot).filePath("current-debug");
-            const auto applicationSuffix =
-                QStringLiteral("/Shape.app/Contents/MacOS/shape-desktop");
-            QStringList releases;
-            for (const auto& name : {QStringLiteral("first"), QStringLiteral("second")}) {
-                const auto release = QDir(aliasRoot).filePath(name);
-                const auto executable = release + applicationSuffix;
-                require(
-                    QDir().mkpath(QFileInfo(executable).absolutePath()),
-                    "alias release folder"
-                );
-                QFile file(executable);
-                require(file.open(QIODevice::WriteOnly), "alias executable fixture");
-                file.write(
-                    "#!/bin/sh\nif [ \"$1\" = \"--handoff-capabilities\" ]; then\n"
-                    "/bin/sleep 0.1\nprintf '%s\\n' "
-                    "'{\"schema\":\"shape.handoff-capabilities/1\","
-                    "\"deck_material_task\":\"deck.material-task/1\","
-                    "\"deck_material_result\":\"deck.material-task-result/1\"}'\nelse\n"
-                );
-                file.write(
-                    "printf '%s' '" + name.toUtf8() + "' > \"${2%/*}/launched-release\"\nfi\n"
-                );
-                file.close();
-                require(
-                    file.setPermissions(
-                        QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
-                    ),
-                    "executable fixture permissions"
-                );
-                releases.push_back(QFileInfo(release).canonicalFilePath());
-            }
-            const auto pointTo = [&](int index) {
-                if (QFileInfo(alias).isSymLink())
-                    require(QFile::remove(alias), "replace debug alias");
-                std::filesystem::create_directory_symlink(
-                    releases[index].toStdString(),
-                    alias.toStdString()
-                );
-            };
-            pointTo(0);
-            const auto settingsPath = QDir(aliasRoot).filePath("documents.ini");
-            DeckDocumentController selected(backend, documents.cli(), settingsPath);
-#ifdef Q_OS_MACOS
-            const auto chosen = alias + "/Shape.app";
-#else
-            const auto chosen = alias + applicationSuffix;
-#endif
-            require(
-                selected.setShapeExecutable(QUrl::fromLocalFile(chosen)),
-                "select current debug application"
-            );
-            require(
-                selected.shapeExecutable() == releases[0] + applicationSuffix,
-                "selected alias resolves first release"
-            );
-            QSettings stored(settingsPath, QSettings::IniFormat);
-            require(
-                stored.value("deck/shape_executable").toString() == alias + applicationSuffix,
-                "settings preserve selected alias"
-            );
-            const auto taskSettings = QDir(aliasRoot).filePath("task.ini");
-            ExternalImageTaskController captured(backend, cards, selected, taskSettings, directory);
-            require(
-                captured.begin("A spring tree", 750, 1050, "spring"),
-                "capture first executable before promotion"
-            );
-            QSettings taskStored(taskSettings, QSettings::IniFormat);
-            const auto record =
-                QJsonDocument::fromJson(taskStored.value("deck/material_task").toByteArray())
-                    .object();
-            pointTo(1);
-            require(
-                selected.shapeExecutable() == releases[1] + applicationSuffix,
-                "existing selection follows promoted debug alias"
-            );
-            DeckDocumentController reopened(backend, documents.cli(), settingsPath);
-            require(
-                reopened.shapeExecutable() == releases[1] + applicationSuffix,
-                "reopened settings follow promoted alias"
-            );
-            require(
-                wait([&] { return !captured.running(); }, 6000),
-                "captured task completes after alias promotion"
-            );
-            require(
-                record["executable"].toString() == releases[0] + applicationSuffix,
-                "active task retains captured executable identity"
-            );
-            QFile launched(
-                QFileInfo(record["request"].toString()).dir().filePath("launched-release")
-            );
-            require(
-                launched.open(QIODevice::ReadOnly) && launched.readAll() == "first",
-                "probe and editor launch use captured old release"
-            );
-            require(
-                selected.setShapeExecutable(QUrl::fromLocalFile(releases[1] + applicationSuffix)),
-                "second executable selection"
-            );
-            require(
-                selected.shapeExecutable() == releases[1] + applicationSuffix,
-                "second selection resolves chosen executable"
-            );
-        }
-#endif
-        require(
-            documents.setShapeExecutable(QUrl::fromLocalFile("/usr/bin/true")),
-            "legacy executable fixture"
-        );
-        evaluate(workspace, "selectedCardId = 'spring'; flush()");
-        require(
-            imageTask.begin("A spring tree", 750, 1050, "spring"),
-            "Shape check starts asynchronously"
-        );
-        imageTask.stopWaiting();
-        require(!imageTask.running(), "stop during probe immediately stops waiting");
-        require(wait([&] { return !imageTask.running(); }, 5000), "cancelled probe settles");
-        settle(300);
-        require(
-            imageTask.error().isEmpty() && !imageTask.resultReady(),
-            "cancelled probe cannot surface stale card error or image"
-        );
-        require(
-            imageTask.begin("A spring tree", 750, 1050, "spring"),
-            "another Shape capability check"
-        );
-        require(
-            wait([&] { return !imageTask.running(); }, 6000) && !imageTask.error().isEmpty(),
-            "old executable rejected before image launch"
-        );
-        require(!child(root, "deckOpenImageTarget").property("visible").toBool(),
-                "failed Shape probes do not offer to open an obsolete result");
-        click(*window, child(root, "deckDismissImageTaskError"));
-        require(imageTask.error().isEmpty() && !imageTask.resultReady(),
-                "dismiss a terminal task error without reopening the document");
-        require(imageTask.begin("A spring tree", 750, 1050, "spring")
-                    && wait([&] { return !imageTask.running(); }, 6000) && !imageTask.error().isEmpty(),
-                "an independent Shape error remains scoped to its original project");
         click(*window, child(root, "cardKitAddMenuButton"));
         require(child(root, "cardKitAddMenu").property("visible").toBool(),
                 "the card list Add menu offers the Infer workflow");
@@ -2794,7 +2553,10 @@ bool deck_native_smoke::verify(
                             && settings.property("height").toDouble() < window->height() - 40,
                         "preferences open from the toolbar and fit their content");
                 const char* settingsActions[] = {"deckInferCredential", "deckInferCheck",
-                    "deckChooseCodex", "deckDetectCodex", "deckChooseShape", "deckOpenShape", "deckChooseShadow"};
+                    "deckChooseCodex", "deckDetectCodex"};
+                require(!root.findChild<QObject*>("deckChooseShape")
+                            && !root.findChild<QObject*>("deckChooseShadow"),
+                        "Deck preferences expose only the built-in workflows");
                 for (const auto* name : settingsActions) {
                     const auto& action = child(root, name);
                     require(action.property("compact").toBool() && !action.property("quiet").toBool()
@@ -2805,12 +2567,10 @@ bool deck_native_smoke::verify(
                 }
                 const auto leftAction = workbenchBounds("deckInferCredential");
                 const auto rightAction = workbenchBounds("deckInferCheck");
-                for (const auto* name : {"deckChooseCodex", "deckChooseShape", "deckChooseShadow"})
-                    require(std::abs(workbenchBounds(name).left() - leftAction.left()) <= 0.5,
-                            "selection actions share a column");
-                for (const auto* name : {"deckDetectCodex", "deckOpenShape"})
-                    require(std::abs(workbenchBounds(name).left() - rightAction.left()) <= 0.5,
-                            "secondary settings actions align across sections");
+                require(std::abs(workbenchBounds("deckChooseCodex").left() - leftAction.left()) <= 0.5,
+                        "selection actions share a column");
+                require(std::abs(workbenchBounds("deckDetectCodex").left() - rightAction.left()) <= 0.5,
+                        "secondary settings actions align across sections");
                 auto& done = child(root, "deckSettingsDone");
                 require(done.property("primary").toBool() && workbenchBounds("deckSettingsDone").height() == 28,
                         "the settings footer has one compact primary action");
@@ -3036,10 +2796,6 @@ bool deck_native_smoke::verify(
                 "an unselected thumbnail uses its own pinned artwork and SVG frame"
             );
             const auto draftBeforeLayout = cards.draft();
-            require(imageTask.error().isEmpty()
-                        && !child(root, "deckDismissImageTaskError").property("visible").toBool()
-                        && !child(root, "deckOpenImageTarget").property("visible").toBool(),
-                    "a different project has no previous Shape error or inert navigation");
             require(wait([&] { return !workspace.property("currentCardPreviewSource").toString().isEmpty(); }, 4000),
                     "the selected SVG face arrives independently of thumbnails");
             {
@@ -3135,7 +2891,8 @@ bool deck_native_smoke::verify(
                         "retry reloads the same draft without changing it");
                 require(cards.save(before), "restore the initial template draft after retry");
             }
-            click(*window, child(root, "deckProjectSettingsButton"));
+            click(*window, child(root, "deckProjectMenuButton"));
+            click(*window, child(root, "deckProjectSettingsAction"));
             require(
                 child(root, "deckProjectSettingsDialog").property("opened").toBool()
                     && child(root, "cardKitName").property("visible").toBool(),
@@ -3421,7 +3178,7 @@ bool deck_native_smoke::verify(
             auto* codex = qobject_cast<CodexArtworkController*>(root.property("codexArtwork").value<QObject*>());
             require(codex != nullptr, "Deck owns the Codex artwork controller");
             preferences.setLanguageMode("en");
-            verifyCodexArtwork(root, *window, *codex, cards, backend, folder);
+            verifyCodexArtwork(root, *window, *codex, cards, backend, documents.cli(), folder);
 #endif
             verifyImageBatchHistory(root, *window, cards, backend, folder);
             const auto currentProject = backend.bundlePath();
@@ -3460,6 +3217,83 @@ bool deck_native_smoke::verify(
             root, backend, cards, documents, QDir(directory).filePath("chat-workflow"),
             chatCatalogDirectory.absoluteFilePath("codex-fixture")
         );
+        {
+            require(evaluate(workspace, "flush()").toBool()
+                        && documents.createProject(QUrl::fromLocalFile(directory), "海岸图鉴"),
+                    "open an isolated project for navigation");
+            evaluate(workspace, "openWorkspace(''); setField('name', '潮间带'); flush()");
+            const auto first = cards.draft().value("artifact_id").toString();
+            auto& setButton = child(root, "deckCardSetButton");
+            auto& setMenu = child(root, "deckCardSetMenu");
+            click(*window, setButton);
+            click(*window, child(root, "cardKitNew"));
+            evaluate(workspace, "setField('name', '沿海林地'); flush()");
+            const auto second = cards.draft().value("artifact_id").toString();
+            require(!first.isEmpty() && !second.isEmpty() && first != second,
+                    "the top bar chooser creates a separate saved card set");
+
+            window->resize(980, 680);
+            preferences.setAppearanceMode(1);
+            preferences.setLanguageMode("zh_CN");
+            settle();
+            const auto option = [&](const QString& id) -> QObject& {
+                return child(root, qPrintable("deckCardSetOption-" + id));
+            };
+            click(*window, setButton);
+            require(setMenu.property("opened").toBool()
+                        && setButton.property("text").toString() == QStringLiteral("卡组 · 沿海林地")
+                        && option(second).property("checked").toBool()
+                        && !option(first).property("checked").toBool(),
+                    "the narrow Chinese toolbar opens all card sets and identifies the current set");
+            require(window->grabWindow().save(QDir(directory).filePath("card-set-chooser.png")),
+                    "actual narrow card set chooser screenshot");
+            click(*window, option(first));
+            require(cards.draft().value("artifact_id") == first
+                        && setButton.property("text").toString() == QStringLiteral("卡组 · 潮间带"),
+                    "clicking a top-level option switches to its exact set");
+            const auto navigationProject = backend.bundlePath();
+            click(*window, child(root, "deckProjectMenuButton"));
+            auto& closeAction = child(root, "deckCloseProject");
+            require(closeAction.property("text").toString() == QStringLiteral("关闭项目"),
+                    "Close project is a visible localized action in the first-level project menu");
+            require(window->grabWindow().save(QDir(directory).filePath("project-close-menu.png")),
+                    "actual project menu screenshot");
+            evaluate(workspace, "setField('brief', 'A draft survives closing.')");
+            require(workspace.property("dirty").toBool(), "a pending edit is still in the editor");
+            click(*window, closeAction, 0);
+            require(wait([&] { return !backend.projectOpen(); })
+                        && window->isVisible() && child(root, "deckWelcomePage").property("visible").toBool()
+                        && cards.draft().isEmpty() && backend.artifacts().isEmpty()
+                        && documents.recentProjects().value(0) == navigationProject,
+                    "closing flushes the draft, releases the session, and returns to the welcome page");
+            auto* recentList = qobject_cast<QQuickItem*>(&child(root, "deckWelcomeRecent"));
+            auto* recent = visualChild(recentList, "deckRecentProjectOpen");
+            require(recent, "the closed project can be reopened from the welcome list");
+            click(*window, *recent);
+            require(wait([&] { return !documents.openingProject() && backend.bundlePath() == navigationProject; }),
+                    "the same project opens from the recent entry");
+            if (cards.draft().value("artifact_id") != first) {
+                click(*window, setButton);
+                click(*window, option(first));
+            }
+            require(cards.draft().value("artifact_id") == first
+                        && cards.draft().value("composition").toMap().value("brief") == "A draft survives closing."
+                        && !cards.currentAccepted(),
+                    "reopening recovers the draft at the same card set without adopting a version");
+
+            const auto& shortcut = child(root, "deckCloseProjectShortcut");
+            require(shortcut.property("enabled").toBool() && !shortcut.property("nativeText").toString().isEmpty(),
+                    "Close project has an enabled native shortcut");
+#if __has_include(<QtTest/qtestkeyboard.h>)
+            window->requestActivate();
+            require(QTest::qWaitForWindowActive(window, 3000), "activate Deck for shortcut delivery");
+            const auto closeKey = QKeySequence(QKeySequence::Close)[0];
+            qt_handleKeyEvent(window, QEvent::KeyPress, closeKey.key(), closeKey.keyboardModifiers());
+            qt_handleKeyEvent(window, QEvent::KeyRelease, closeKey.key(), closeKey.keyboardModifiers());
+            require(wait([&] { return !backend.projectOpen(); }, 3000) && window->isVisible(),
+                    "the standard keyboard shortcut closes only the project");
+#endif
+        }
         write(
             QDir(directory).filePath("report.json"),
             {{"status", "passed"},
@@ -3470,7 +3304,6 @@ bool deck_native_smoke::verify(
              {"source", QJsonObject::fromVariantMap(source)},
              {"gui_pdf", pdf},
              {"cli_pdf", exported},
-             {"native_shadow", !shadow.isEmpty()},
              {"codex_conversation_store", true},
              {"dedicated_main_page", true},
              {"bilingual_1120", true},
@@ -3504,6 +3337,7 @@ bool deck_native_smoke::verify(
              {"sheet_session_choices_retained", true},
              {"sheet_session_follows_new_card_revision", true},
              {"sheet_session_card_set_isolation", true},
+             {"project_menu_close_and_card_set_chooser", true},
              {"pdf_filename_collision_suggestion", true},
              {"pdf_open_exact_successful_destination", true},
              {"pdf_missing_or_stale_destination_rejected", true},

@@ -180,3 +180,188 @@ fn template_intake_rejects_invalid_sources_before_publishing_and_starts_from_an_
     assert_eq!(preview["preview"]["ready_to_export"], false);
     assert_eq!(preview["preview"]["missing_artwork_ids"], json!(["card-1"]));
 }
+
+fn visibility_descriptor() -> Value {
+    json!({"schema":"deck.svg-visibility/1","switches":[
+        {"field":"attribute","cases":[
+            {"value":"疫苗种","show":["shield","accent-mark"]},
+            {"value":"数据种","show":["grid"]},
+            {"value":"","show":["empty-icon"]},
+            {"value":"hide","show":[]}
+        ],"otherwise":["empty-icon"]},
+        {"field":"rarity","cases":[{"value":"rare","show":["rare-detail","rare-border"]}]}
+    ],"legacy":["old-icon"]})
+}
+
+fn conditional_frame(descriptor: &Value) -> String {
+    let metadata = serde_json::to_string(descriptor)
+        .unwrap()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;");
+    FRAME.replace(
+        "</svg>",
+        &format!(
+            r#"
+<desc id="deck-visibility">{metadata}</desc>
+<g id="old-icon"><circle cx="550" cy="700" r="15"/></g>
+<g id="shield" display="none"><path d="M500 660H530V682L515 697L500 682Z"/>
+  <g id="rare-detail" display="none"><circle cx="515" cy="676" r="5"/></g>
+</g>
+<g id="grid" display="none"><rect x="500" y="660" width="20" height="20"/></g>
+<circle id="accent-mark" display="none" cx="582" cy="710" r="9"/>
+<circle id="empty-icon" display="none" cx="520" cy="675" r="8"/>
+<rect id="rare-border" display="none" x="465" y="640" width="130" height="65"/>
+<text id="attribute" x="410" y="725">疫苗种</text>
+<text id="rarity" x="410" y="755">common</text>
+</svg>"#
+        ),
+    )
+}
+
+fn conditional_catalog(fixture: &Fixture) -> Value {
+    let mut catalog = manifest(fixture);
+    catalog["cards"][0]["fields"]["attribute"] = json!("疫苗种");
+    catalog["cards"][0]["fields"]["rarity"] = json!("rare");
+    catalog["cards"][0]["palette"] = json!("Lake");
+    catalog["cards"][1]["fields"]["attribute"] = json!("数据种");
+    catalog["cards"][1]["fields"]["rarity"] = json!("rare");
+    catalog
+}
+
+fn has_element(svg: &Value, id: &str) -> bool {
+    svg.as_str().unwrap().contains(&format!("id=\"{id}\""))
+}
+
+#[test]
+fn bound_values_select_vector_groups_in_browsing_print_and_portable_sources() {
+    let fixture = Fixture::new();
+    let catalog = conditional_catalog(&fixture);
+    let source = fixture.write("cards.json", &catalog);
+    let frame = conditional_frame(&visibility_descriptor());
+    fs::write(fixture.root.join("frame.svg"), &frame).unwrap();
+    let imported = import(&fixture, &fixture.project, &source, true);
+    let draft = &imported["draft"];
+    let a = preview(&fixture, draft, "one");
+    let b = preview(&fixture, draft, "two");
+    let av = &a["preview"]["svg"];
+    let bv = &b["preview"]["svg"];
+    assert!(
+        has_element(av, "shield")
+            && has_element(av, "accent-mark")
+            && has_element(av, "rare-detail")
+    );
+    assert!(
+        has_element(bv, "grid") && !has_element(bv, "shield") && !has_element(bv, "rare-detail")
+    );
+    assert!(has_element(av, "rare-border") && has_element(bv, "rare-border"));
+    assert!(
+        !has_element(av, "old-icon")
+            && !has_element(bv, "old-icon")
+            && !has_element(av, "deck-visibility")
+    );
+    assert!(!av.as_str().unwrap().contains("display=\"none\""));
+    assert_eq!(
+        a["preview"]["template"]["visibility"],
+        visibility_descriptor()["switches"]
+    );
+    assert_eq!(
+        a["preview"]["template"]["source"],
+        draft["composition"]["front_template"]["source"]
+    );
+    let browsed = fixture.run("card-kit", Some(&json!({"action":"preview_draft_card","artifact_id":draft["artifact_id"],"draft_digest":draft["draft_digest"],"card_id":"one"})), true);
+    assert_eq!(browsed["preview"]["svg"], *av);
+    let thumbs = fixture.run("card-kit", Some(&json!({"action":"preview_thumbnails","artifact_id":draft["artifact_id"],"draft_digest":draft["draft_digest"],"card_ids":["one","two"]})), true);
+    assert!(
+        has_element(&thumbs["thumbnails"]["one"], "shield")
+            && has_element(&thumbs["thumbnails"]["two"], "grid")
+    );
+
+    let accepted = fixture.run("card-kit", Some(&json!({"action":"accept","artifact_id":draft["artifact_id"],"draft_digest":draft["draft_digest"],"review_digest":a["review_digest"]})), true);
+    let old_print = json!({"action":"print_plan","source":accepted["source"]});
+    let first_print = fixture.run("card-kit", Some(&old_print), true);
+    assert_eq!(first_print["print_plan"]["cards"][0]["svg"], *av);
+
+    let mut current = accepted["draft"].clone();
+    for (value, expected) in [
+        ("unrecognized", Some("empty-icon")),
+        ("", Some("empty-icon")),
+        ("hide", None),
+        ("数据种", Some("grid")),
+    ] {
+        let mut composition = current["composition"].clone();
+        composition["cards"][0]["template_fields"]["attribute"] = json!(value);
+        current = fixture.run("card-kit", Some(&json!({"action":"draft_save","artifact_id":current["artifact_id"],"draft_digest":current["draft_digest"],"composition":composition})), true)["draft"].clone();
+        let view = preview(&fixture, &current, "one");
+        let svg = &view["preview"]["svg"];
+        assert!(!has_element(svg, "shield") && !has_element(svg, "old-icon"));
+        assert_eq!(
+            has_element(svg, "empty-icon"),
+            expected == Some("empty-icon")
+        );
+        assert_eq!(has_element(svg, "grid"), expected == Some("grid"));
+        assert_eq!(current["composition"]["cards"][0]["palette"], "Lake");
+        assert_eq!(
+            current["composition"]["cards"][1],
+            draft["composition"]["cards"][1]
+        );
+    }
+    let changed_preview = preview(&fixture, &current, "one");
+    let latest = fixture.run("card-kit", Some(&json!({"action":"accept","artifact_id":current["artifact_id"],"draft_digest":current["draft_digest"],"review_digest":changed_preview["review_digest"]})), true);
+    let latest_plan = fixture.run(
+        "card-kit",
+        Some(&json!({"action":"print_plan","source":latest["source"]})),
+        true,
+    );
+    assert_eq!(
+        latest_plan["print_plan"]["cards"][0]["svg"],
+        changed_preview["preview"]["svg"]
+    );
+    assert_eq!(fixture.run("card-kit", Some(&old_print), true), first_print);
+
+    let portable = fixture.root.join("conditional-portable");
+    fixture.run("export-template", Some(&json!({"artifact_id":latest["draft"]["artifact_id"],"draft_digest":latest["draft"]["draft_digest"],"destination":portable})), true);
+    assert_eq!(
+        fs::read_to_string(portable.join("frame.svg")).unwrap(),
+        frame
+    );
+    let second = fixture.root.join("conditional-reimport.deck");
+    let restored = import(&fixture, &second, &portable.join("cards.json"), true);
+    assert_eq!(
+        restored["draft"]["composition"]["cards"][0]["template_fields"],
+        latest["draft"]["composition"]["cards"][0]["template_fields"]
+    );
+    assert_eq!(
+        restored["draft"]["composition"]["front_template"]["palettes"],
+        latest["draft"]["composition"]["front_template"]["palettes"]
+    );
+}
+
+#[test]
+fn malformed_visibility_rules_reject_import_and_replacement_without_mutating_project() {
+    let fixture = Fixture::new();
+    let catalog = conditional_catalog(&fixture);
+    let source = fixture.write("cards.json", &catalog);
+    let frame_path = fixture.root.join("frame.svg");
+    for invalid in [
+        json!({"schema":"deck.svg-visibility/2","switches":[]}),
+        json!({"schema":"deck.svg-visibility/1","switches":[{"field":"unknown","cases":[{"value":"x","show":["shield"]}]}]}),
+        json!({"schema":"deck.svg-visibility/1","switches":[{"field":"attribute","cases":[{"value":"x","show":["missing-id"]}]}]}),
+        json!({"schema":"deck.svg-visibility/1","switches":[{"field":"attribute","cases":[{"value":"x","show":["old-icon"]}]}]}),
+        json!({"schema":"deck.svg-visibility/1","switches":[{"field":"attribute","cases":[{"value":"x","show":["artwork"]}]}]}),
+        json!({"schema":"deck.svg-visibility/1","switches":[{"field":"attribute","cases":[{"value":"x","show":["shield"]},{"value":"x","show":["grid"]}]}]}),
+        json!({"schema":"deck.svg-visibility/1","switches":[{"field":"attribute","cases":[{"value":"x","show":["shield"]}]},{"field":"rarity","cases":[{"value":"x","show":["shield"]}]}]}),
+        json!({"schema":"deck.svg-visibility/1","switches":[{"field":"attribute","cases":[{"value":"x","show":["shield"]}]}],"legacy":["rare-detail"]}),
+    ] {
+        fs::write(&frame_path, conditional_frame(&invalid)).unwrap();
+        import(&fixture, &fixture.project, &source, false);
+        assert!(!fixture.project.exists());
+    }
+    fs::write(&frame_path, conditional_frame(&visibility_descriptor())).unwrap();
+    let draft = import(&fixture, &fixture.project, &source, true)["draft"].clone();
+    let before = fixture.run("status", None, true);
+    let mut invalid = visibility_descriptor();
+    invalid["switches"][0]["cases"][0]["show"] = json!(["missing-id"]);
+    fs::write(&frame_path, conditional_frame(&invalid)).unwrap();
+    fixture.run("replace-template", Some(&json!({"artifact_id":draft["artifact_id"],"draft_digest":draft["draft_digest"],"template":frame_path})), false);
+    assert_eq!(fixture.run("status", None, true), before);
+}

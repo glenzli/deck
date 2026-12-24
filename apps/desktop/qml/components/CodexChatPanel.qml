@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Window
-import Shape.Desktop
+import Deck.Desktop
 
 Item {
     id: root

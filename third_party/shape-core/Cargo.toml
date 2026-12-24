@@ -1,12 +1,15 @@
 [package]
-name = "shape-core"
-description = "Application use cases for Shape creative projects"
-version = "0.1.0"
+name = "deck-core"
+description = "Deck card authoring and project use cases"
+version.workspace = true
 edition = "2024"
 rust-version = "1.96"
 authors = ["Shape contributors"]
 license = "MIT"
 publish = false
+
+[lib]
+name = "shape_core"
 
 [dependencies]
 base64 = "0.22.1"
@@ -20,9 +23,9 @@ sha2 = "0.10.9"
 rustix = { version = "1.1.4", features = ["fs", "process"] }
 roxmltree = "0.21.1"
 serde_json = "1.0.150"
-shape-domain = { path = "../shape-domain" }
-shape-execution = { git = "https://github.com/glenzli/shape.git", rev = "983022bf35bcfda332ef57aeab81d8015cf5f280" }
-shape-store = { git = "https://github.com/glenzli/shape.git", rev = "983022bf35bcfda332ef57aeab81d8015cf5f280" }
+shape-domain.workspace = true
+shape-execution.workspace = true
+shape-store.workspace = true
 thiserror = "2.0.18"
 
 [lints.rust]

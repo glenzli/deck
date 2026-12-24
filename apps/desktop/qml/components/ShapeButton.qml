@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import Shape.Desktop
+import Deck.Desktop
 
 Button {
     id: control

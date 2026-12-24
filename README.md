@@ -9,7 +9,7 @@
 Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观察卡、照片说明、游戏卡，
 也可以自由组合文字与图片。编辑卡面、设置张数，再将多张卡片排到同一张纸上，导出带裁切线的 PDF。
 
-项目仍在积极开发中。下载包适用于运行 macOS 26 或更高版本的 Apple Silicon Mac。[下载 Deck](https://github.com/glenzli/deck/releases/latest)
+Deck 0.2.0 的下载包适用于运行 macOS 26 或更高版本的 Apple Silicon Mac。[下载 Deck](https://github.com/glenzli/deck/releases/latest)
 
 ### 界面预览
 
@@ -38,7 +38,8 @@ Deck 会恢复本机会话记录，并在卡片仍存在时恢复上次的编辑
 ### 从制作到打印
 
 1. **新建或打开 `.deck` 项目。** 首页可以从空白、图片、文字清单或模板开始，也可以打开最近项目。
-   打开前可取消项目检查。从最近项目中移除一条记录会保留磁盘上的文件。
+   打开前可取消项目检查。打开后，在标题栏点「卡组」可切换卡组，在项目名菜单中选「关闭项目」可回到首页。
+   从最近项目中移除一条记录会保留磁盘上的文件。
 2. **编辑“内容”和“版式”。** 用 ⌘F 或 Ctrl+F 搜索卡片，按 Esc 清空搜索。“检查卡片”会在后台检查整组，定位待处理项。
    中间查看卡面，右侧修改文字、图片、张数和布局。若预览暂时不可用，可在画布上重试。
    可以设置整组默认版式，也可以单独调整某张卡。移除卡片后，可在当前卡组撤销最近一次移除。
@@ -54,7 +55,8 @@ Deck 会恢复本机会话记录，并在卡片仍存在时恢复上次的编辑
 ### 卡面设计
 
 - **共享外框。** 选择“从模板创建…”，让整组卡片共用一个外框，每张卡都可以有自己的文字、配色和图片。
-  [模板导入与导出](docs/AI.md#svg-template-projects)
+  SVG 外框可按卡片字段的值切换矢量图形，例如根据类别显示不同徽标。会话修改该字段后，徽标会随卡面更新。
+  [模板导入与导出](docs/AI.md#svg-template-projects) · [按字段显示矢量图形](docs/AI.md#field-driven-vector-visibility)
 - 支持纯文字、完整卡面图片、图文组合；游戏卡字段按需展开。卡片可按名称、编号、阶段或技能查找。
   项目图片选择器可按名称搜索，显示当前立绘、卡组中已使用的素材及重名图片的版本尾号。
 - 提供 **12 种可视预设**，包括重点卡、学习笔记、引语、图片、照片、说明、边框卡、
@@ -110,25 +112,19 @@ Deck 会恢复本机会话记录，并在卡片仍存在时恢复上次的编辑
 
 **会话**通过本机 App Server 使用已有的 Codex 登录。模型和推理强度可在输入框旁选择，
 目录支持时默认使用 GPT-6.2 Sol High。回车默认发送，Shift+回车换行，快捷键可在偏好设置里调整。
-聊天和生图可能使用相应额度。也可以从「内容 → 用 Codex 生成…」单独编辑一张卡的插图描述和参考图。
+聊天和生图可能使用相应额度。「内容 → 在会话中生成…」会把目标设为当前卡片，可直接发送图片要求和参考图。
 选择「全部卡片」后，可在会话中设置统一纯色卡背，并要求双面拼版预检，例如「A4，2 列 3 行，卡背每边出血 1.5 毫米」。
 预检通过后可从会话打开实际拼版，继续调整出血量或对齐偏移再导出。
-[Codex 对话使用说明](docs/AI.md#edit-cards-in-codex-chat) · [单卡插图对话框](docs/AI.md#codex-artwork-in-deck)
+[Codex 会话与插画使用说明](docs/AI.md#edit-cards-in-codex-chat)
 
-### 可选应用协作
+### 项目与素材
 
-| 连接 | 使用流程 |
-| --- | --- |
-| [Shape](https://github.com/glenzli/shape) → Deck | 将已保存的卡片集及引用素材带入独立 Deck 项目，之后明确导出 PDF／ZIP 返回。含其他内容的 Shape 项目通过选定卡片集转移。 |
-| Deck → Shape | 将某张卡的图片描述发送到独立 Shape 任务；在 Shape 中生成、采用并返回图片，再回到 Deck 检查并用于原卡片。生成权限在 Shape 中配置。 |
-| Deck → [Shadow](https://github.com/glenzli/shadow) | 在独立图片编辑器中修改副本，再明确使用返回结果，原图保留。 |
-
-需要时在设置中选择已安装的应用。各应用分别管理自己的项目状态；不支持的交接接口会报错。
-旧版 Shape 可能无法识别 Deck 扩展的版式设置，与旧版协作时请使用导出的 PDF 或卡面图片。
+Deck 独立打开和保存 .deck 项目。图片可从本地导入，也可在会话中生成后经确认采用。
+需要分享时可导出模板源文件、卡面 ZIP 或拼版 PDF。
 
 ### 构建与开发
 
-需要 **Rust 1.96+**、**Qt 6.9+**（Quick、Quick Controls、Concurrent、Multimedia、SVG、
+需要 **Rust 1.96+**、**Qt 6.9+**（Quick、Quick Controls、Concurrent、SVG、
 Linguist 工具）、**CMake 3.28+**、**Ninja** 和 **Python 3**。
 请将 Qt 工具加入 PATH，或配置 `CMAKE_PREFIX_PATH`。首次构建需要获取锁定的 Cargo 依赖。
 
@@ -157,13 +153,12 @@ deck-cli status /absolute/path/cards.deck
 ```
 
 请求示例和真实 PDF 导出见 [AI 与 CLI 文档](docs/AI.md)；
-职责划分见[源码边界](DEV_SKELETON.md)和[应用协作边界](docs/BOUNDARIES.md)。
+职责划分见[源码边界](DEV_SKELETON.md)和[应用边界](docs/BOUNDARIES.md)。
 
 ### 许可与来源
 
 Deck 使用 [MIT 许可证](LICENSE)。CardKit、素材服务和 Qt PDF 实现源自固定版本的
-[Shape](https://github.com/glenzli/shape)。为扩展版式，Deck 内置完整 domain/core crate；
-其他共享职责由锁定的源码依赖提供，无需另备 Shape 工作目录。
+[Shape](https://github.com/glenzli/shape)。制卡、存储和 Qt 桥接源码随 Deck 仓库维护与编译。
 署名、原始文件摘要和有意修改分别记录在 [CardKit 来源清单](third_party/shape-cardkit-provenance.json)
 和 [UI 来源清单](third_party/shape-ui/sources.json) 中。
 
@@ -173,7 +168,7 @@ Deck is a desktop workspace for making and printing cards: flashcards, observati
 photo captions, game cards, or your own mix of words and pictures. Edit the card face, choose
 how many copies you need, and arrange them on a printable sheet with crop marks.
 
-Deck is under active development. The download supports Apple silicon Macs running macOS 26 or later. [Download Deck](https://github.com/glenzli/deck/releases/latest)
+The Deck 0.2.0 download supports Apple silicon Macs running macOS 26 or later. [Download Deck](https://github.com/glenzli/deck/releases/latest)
 
 ### Inside Deck
 
@@ -207,7 +202,8 @@ preflight to see the sheet. Export the PDF with cut guides and print at actual s
 ### From a card to a printed sheet
 
 1. **Create or open a `.deck` project.** The start page opens recent projects or starts a set from
-   a blank card, images, a text list or a template. You can cancel the project check.
+   a blank card, images, a text list or a template. You can cancel the project check. Use **Card set**
+   in the title bar to switch sets, or **Close project** in the project name menu to return to the start page.
    Removing an entry from Recent projects leaves its files on disk.
 2. **Edit Content and Layout.** Press ⌘F or Ctrl+F to search and Esc to clear the search.
    **Check cards** scans the set in the background and locates cards that need attention.
@@ -228,7 +224,9 @@ label or empty title-bar space to move the window.
 ### Card design
 
 - **Shared frames.** Choose **Create from template…** to use one frame across the set. Each card
-  can have its own text, colors and artwork. [Template import and export](docs/AI.md#svg-template-projects)
+  can have its own text, colors and artwork. An SVG frame can show vector elements based on a card field,
+  such as a badge that follows the card's category when you edit that field in Chat.
+  [Template import and export](docs/AI.md#svg-template-projects) · [Field-driven vector visibility](docs/AI.md#field-driven-vector-visibility)
 - Text-only cards, complete card images, and combined image/text cards. Find cards by name, number,
   stage or move. Search project images by name and see usage and version suffixes for duplicate names.
 - Twelve visual presets covering focus cards, study notes, quotes, pictures, photos, captions,
@@ -294,27 +292,20 @@ the target project or draft require a new generation. Basic editing and printing
 Choose the model and reasoning effort beside the message box. Deck defaults to GPT-6.2 Sol High
 when the catalog supports it. Return sends by default, Shift+Return adds a line break, and the
 shortcut can be changed in preferences. Chat and image generation may use their respective quotas.
-For a separate illustration prompt and reference picker, choose **Content → Codex…**.
+Choose **Content → Generate in chat…** to address the current card, then send the brief and any reference images.
 Select **All cards** to set a shared solid back in Chat, then request a duplex preflight such as
 “A4, two columns by three rows, with 1.5 mm of back bleed per edge.” Open the checked print layout
 from the response and adjust bleed or alignment before exporting.
-[Codex chat guide](docs/AI.md#edit-cards-in-codex-chat) · [Illustration dialog](docs/AI.md#codex-artwork-in-deck)
+[Codex chat and artwork guide](docs/AI.md#edit-cards-in-codex-chat)
 
-### Optional application connections
+### Projects and materials
 
-| Connection | Workflow |
-| --- | --- |
-| [Shape](https://github.com/glenzli/shape) → Deck | Continue a saved card set with its referenced materials in an independent Deck project; explicitly export PDF/ZIP outputs to return. Mixed Shape projects use this selected-card transfer. |
-| Deck → Shape | Send a card's image instruction to a separate Shape task. Accept and return the image there, then review and use it on the original card in Deck. Generation access is configured in Shape. |
-| Deck → [Shadow](https://github.com/glenzli/shadow) | Refine a copy in the independent image editor, then explicitly use the returned result. The original image is retained. |
-
-Choose the installed applications in Settings when needed. Each application owns its own project
-state. Unsupported handoff interfaces report an error. Older Shape versions may not understand
-Deck's extended layout controls; use exported PDFs or card images with those versions.
+Deck opens and saves its own .deck projects. Import local images or review artwork candidates in
+Chat before applying them. Share portable template sources, card-face ZIPs, or print PDFs.
 
 ### Build and development
 
-Requirements: **Rust 1.96+**, **Qt 6.9+** with Quick, Quick Controls, Concurrent, Multimedia, SVG
+Requirements: **Rust 1.96+**, **Qt 6.9+** with Quick, Quick Controls, Concurrent, SVG
 and Linguist tools, **CMake 3.28+**, **Ninja** and **Python 3**. Put Qt's tools on your PATH or
 configure `CMAKE_PREFIX_PATH`. The first build needs access to the locked Cargo dependencies.
 
@@ -345,13 +336,12 @@ deck-cli status /absolute/path/cards.deck
 ```
 
 See [AI and CLI usage](docs/AI.md) for requests and actual native PDF export,
-[source boundaries](DEV_SKELETON.md) and [application connections](docs/BOUNDARIES.md) for ownership.
+[source boundaries](DEV_SKELETON.md) and [application boundaries](docs/BOUNDARIES.md) for ownership.
 
 ### License and source provenance
 
 Deck is [MIT licensed](LICENSE). Its CardKit, material services and Qt PDF implementation derive
-from a fixed [Shape](https://github.com/glenzli/shape) revision. The complete domain/core crates are
-vendored for Deck's layout extensions; other shared owners come from the locked source dependency.
-A separate Shape checkout is unnecessary. Attribution, base hashes and deliberate adaptations are
+from a fixed [Shape](https://github.com/glenzli/shape) revision. The card engine, persistence and Qt bridge are built from sources in this repository.
+Attribution, base hashes and deliberate adaptations are
 recorded in [CardKit provenance](third_party/shape-cardkit-provenance.json) and
 [UI provenance](third_party/shape-ui/sources.json).

@@ -445,6 +445,29 @@ QtObject {
             delete context.previous_execution.card_ids
         }
         if (contextBytes() > limit) delete context.previous_execution
+        if (contextBytes() > limit && context.template && context.template.visibility?.length) {
+            // A large valid SVG can have more condition metadata than the chat transport can
+            // carry. Keep every field identity and as many exact case values as fit, preferring
+            // values already in the scoped cards. The renderer still has the complete rules.
+            const rules = context.template.visibility
+            const compact = rules.map(rule => ({field: rule.field, cases: [],
+                has_otherwise: !!(rule.otherwise || []).length}))
+            context.template.visibility = compact
+            context.template.visibility_truncated = true
+            let budget = limit - contextBytes() - 1
+            for (const [index, rule] of rules.entries()) {
+                const active = new Set(context.cards.map(card => card.template_fields?.[rule.field] || ""))
+                const cases = rule.cases.slice().sort((a, b) => Number(active.has(b.value)) - Number(active.has(a.value)))
+                for (const choice of cases) {
+                    const entry = {value: choice.value}
+                    const bytes = CardListImport.utf8Length(JSON.stringify(entry)) + 1
+                    if (bytes > budget) continue
+                    compact[index].cases.push(entry)
+                    budget -= bytes
+                }
+            }
+            if (contextBytes() > limit) context.template.visibility = []
+        }
         const history = []
         let remaining = Math.min(12 * 1024, limit - contextBytes() - 512)
         for (const turn of recovery.slice().reverse()) {
@@ -507,7 +530,11 @@ QtObject {
         request.artworkReferences = files.filter(file => /^file:\/\/\/.*\.(png|jpe?g)$/i.test(String(file)))
         const preview = snapshotPreview()
         const rows = Plan.byId(preview.cards || [])
-        request.sourceColors = (preview.template || {}).colors || []
+        const templateMetadata = workspace.templateMetadata
+        if (workspace.frontTemplate && !templateMetadata.source)
+            return fail(qsTr("The current card face is still updating. Wait for its preview and send again."))
+        request.sourceColors = templateMetadata.colors || []
+        request.visibility = templateMetadata.visibility || []
         const context = Plan.context(workspace.composition, request, rows, request.sourceColors,
             !!historySnapshot(false, request), !!historySnapshot(true, request),
             recentContext(request), previousQuestions(request))

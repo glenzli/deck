@@ -109,6 +109,7 @@ impl Intake<'_> {
 }
 
 pub fn import(destination: &Path, source: &Path, override_name: Option<&str>) -> Result<Value> {
+    crate::project::require_deck_bundle(destination)?;
     let root = source
         .parent()
         .filter(|path| !path.as_os_str().is_empty())

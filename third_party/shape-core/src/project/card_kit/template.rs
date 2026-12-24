@@ -1,4 +1,6 @@
 //! Passive SVG sources and field binding shared by the authoring, export, and print paths.
+mod visibility;
+
 use super::{CardKitError, Material, invalid, layout, preview::escape};
 use roxmltree::{Document, Node, ParsingOptions};
 use shape_domain::{
@@ -7,6 +9,7 @@ use shape_domain::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use visibility::{Decision, Visibility};
 
 const SVG: &str = "http://www.w3.org/2000/svg";
 const XLINK: &str = "http://www.w3.org/1999/xlink";
@@ -108,6 +111,7 @@ pub struct CardTemplateSvg<'a> {
     artwork_rect: [f64; 4],
     fit: CardImageFit,
     image_namespace: String,
+    visibility: Visibility,
 }
 
 impl<'a> CardTemplateSvg<'a> {
@@ -194,6 +198,7 @@ impl<'a> CardTemplateSvg<'a> {
                 .join(" ");
             defaults.insert(id.clone(), value);
         }
+        let visibility = Visibility::parse(root, &ids, &bindings)?;
         let artwork_rect = artwork_rect(*image)?;
         let fit = match image.attribute("preserveAspectRatio").map(str::trim) {
             None | Some("xMidYMid" | "xMidYMid meet") => CardImageFit::Contain,
@@ -221,7 +226,12 @@ impl<'a> CardTemplateSvg<'a> {
             artwork_rect,
             fit,
             image_namespace,
+            visibility,
         })
+    }
+
+    pub(super) fn visibility_rules(&self) -> Option<serde_json::Value> {
+        self.visibility.rules()
     }
 
     /// # Errors
@@ -295,6 +305,12 @@ impl<'a> CardTemplateSvg<'a> {
         palette: Option<&Paint>,
         out: &mut String,
     ) {
+        let visibility = self
+            .visibility
+            .decision(node.attribute("id"), &card.template_fields);
+        if visibility == Decision::Hide {
+            return;
+        }
         if node.attribute("data-deck-placeholder") == Some("true") && artwork.is_some() {
             return;
         }
@@ -323,6 +339,7 @@ impl<'a> CardTemplateSvg<'a> {
                         "href" | "x" | "y" | "width" | "height" | "preserveAspectRatio"
                     ))
                 || name == "data-deck-placeholder"
+                || (visibility == Decision::Show && name == "display")
             {
                 continue;
             }

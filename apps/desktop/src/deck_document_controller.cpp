@@ -8,8 +8,6 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QProcess>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtConcurrentRun>
 #include <stdexcept>
@@ -21,7 +19,7 @@ struct TemplateImport {
     QString error;
 };
 
-shape::desktop::ProjectSnapshotWire inspectedCatalog(const QJsonObject& inspection) {
+deck::desktop::ProjectSnapshotWire inspectedCatalog(const QJsonObject& inspection) {
     const auto project = inspection["project"].toObject();
     const auto artifacts = inspection["artifacts"];
     if (project["id"].toString().isEmpty() || !artifacts.isArray())
@@ -29,22 +27,19 @@ shape::desktop::ProjectSnapshotWire inspectedCatalog(const QJsonObject& inspecti
 
     // The editor needs stable material identities and pins at open. Detailed history is loaded
     // by the native session when an operation actually uses it.
-    shape::desktop::ProjectSnapshotWire catalog{};
+    deck::desktop::ProjectSnapshotWire catalog{};
     catalog.project_id = project["id"].toString().toStdString();
     catalog.project_name = project["name"].toString().toStdString();
-    catalog.schema_revision = project["schema_revision"].toString().toStdString();
     const auto entries = artifacts.toArray();
     catalog.artifacts.reserve(static_cast<size_t>(entries.size()));
     for (const auto& value : entries) {
         const auto artifact = value.toObject();
         const auto revision = artifact["accepted_revision"].toString();
-        shape::desktop::ArtifactSummaryWire summary{};
+        deck::desktop::ArtifactSummaryWire summary{};
         summary.id = artifact["id"].toString().toStdString();
         summary.name = artifact["name"].toString().toStdString();
         summary.kind_key = artifact["kind"].toString().toStdString();
-        summary.has_accepted_revision = !revision.isEmpty();
         summary.accepted_revision_id = revision.toStdString();
-        summary.has_content = summary.has_accepted_revision;
         catalog.artifacts.push_back(std::move(summary));
     }
     return catalog;
@@ -145,7 +140,7 @@ bool DeckDocumentController::createProject(const QUrl& parent, const QString& na
     try {
         // An empty card project has no audio graphs to initialize. Existing projects use the strict
         // guard below.
-        auto created = shape::desktop::create_desktop_project(
+        auto created = deck::desktop::create_desktop_project(
             path.toStdString(),
             name.trimmed().toStdString()
         );
@@ -301,8 +296,7 @@ bool DeckDocumentController::openInspectedProject(
         if (!expectedProjectId.isEmpty()
             && inspection.report["project"].toObject()["id"].toString() != expectedProjectId) {
             error_ = QString::fromUtf8(QT_TR_NOOP(
-                "The Shape task belongs to a different project. Find the original project to open "
-                "its card."
+                "This folder belongs to a different Deck project."
             ));
             emit statusChanged();
             return false;
@@ -310,8 +304,7 @@ bool DeckDocumentController::openInspectedProject(
         const auto guard = inspection.report["open_guard"].toObject();
         if (!guard["allowed"].toBool()) {
             error_ = QString::fromUtf8(QT_TR_NOOP(
-                "This project contains other Shape workflows. Open it in Shape and choose "
-                "Continue in Deck to copy the selected cards into a Deck project."
+                "This project contains workflows that Deck cannot edit."
             ));
             emit statusChanged();
             return false;
@@ -337,6 +330,12 @@ bool DeckDocumentController::openProject(const QUrl& path) {
         return false;
     clearError();
     return openInspectedProject(inspectProject(cli_, path), {});
+}
+void DeckDocumentController::closeProject() {
+    if (importing_template_ || openingProject() || !backend_.projectOpen())
+        return;
+    clearError();
+    backend_.closeProject();
 }
 bool DeckDocumentController::openingProject() const {
     return project_open_ && !project_open_->cancelled;
@@ -402,49 +401,6 @@ void DeckDocumentController::releaseProjectOpen() {
     project_open_->deleteLater();
     project_open_ = nullptr;
     emit statusChanged();
-}
-QString DeckDocumentController::shapeExecutable() const {
-    const auto configured = settings_.value("deck/shape_executable").toString();
-    auto executable =
-        configured.isEmpty() ? QStandardPaths::findExecutable("shape-desktop") : configured;
-#ifdef Q_OS_MACOS
-    if (executable.isEmpty()
-        && QFileInfo("/Applications/Shape.app/Contents/MacOS/shape-desktop").isExecutable())
-        executable = "/Applications/Shape.app/Contents/MacOS/shape-desktop";
-#endif
-    const auto resolved = QFileInfo(executable).canonicalFilePath();
-    return resolved.isEmpty() ? executable : resolved;
-}
-bool DeckDocumentController::setShapeExecutable(const QUrl& url) {
-    clearError();
-    auto path = url.toLocalFile();
-#ifdef Q_OS_MACOS
-    if (path.endsWith(".app", Qt::CaseInsensitive))
-        path += "/Contents/MacOS/shape-desktop";
-#endif
-    path = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
-    if (!url.isLocalFile() || !QFileInfo(path).isExecutable()) {
-        error_ = QString::fromUtf8(QT_TR_NOOP("Choose the Shape application or executable."));
-        emit statusChanged();
-        return false;
-    }
-    // Preserve the selected update alias; callers capture its current executable when starting.
-    settings_.setValue("deck/shape_executable", path);
-    error_.clear();
-    emit statusChanged();
-    return true;
-}
-bool DeckDocumentController::openShape() {
-    clearError();
-    const auto path = shapeExecutable();
-    if (path.isEmpty() || !QProcess::startDetached(path, {})) {
-        error_ = QString::fromUtf8(QT_TR_NOOP("Choose Shape in Settings before opening it."));
-        emit statusChanged();
-        return false;
-    }
-    error_.clear();
-    emit statusChanged();
-    return true;
 }
 void DeckDocumentController::copyText(const QString& text) {
     QGuiApplication::clipboard()->setText(text);

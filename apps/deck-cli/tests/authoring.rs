@@ -2,8 +2,8 @@ mod support;
 use serde_json::{Value, json};
 use shape_core::ShapeProject;
 use shape_domain::{
-    Artifact, ArtifactKind, ArtifactWorkingGraph, OperatorDataTypeId, OperatorTypeId, RasterCrop,
-    WorkingInput,
+    Artifact, ArtifactKind, ArtifactWorkingGraph, MaterialEditor, OperatorDataTypeId,
+    OperatorTypeId, RasterCrop, WorkingInput,
 };
 use std::fs;
 use support::{Fixture, png};
@@ -16,15 +16,10 @@ use support::{Fixture, png};
 fn ai_follows_discovered_requests_and_reopens_exact_accepted_versions() {
     let fixture = Fixture::new();
     let caps = fixture.run("capabilities", None, true);
-    assert_eq!(
-        caps["shape_revision"],
-        "983022bf35bcfda332ef57aeab81d8015cf5f280"
-    );
     assert_eq!(caps["boundaries"]["runtime_checked"], false);
-    assert_eq!(
-        caps["commands"]["import-material-return"]["request"]["task_path"],
-        "<original deck.material-task/1 JSON>"
-    );
+    assert!(caps["commands"].get("import-material-return").is_none());
+    assert!(caps["commands"].get("import-transfer").is_none());
+    assert!(caps.get("handoff").is_none());
     assert_eq!(
         caps["commands"]["print-pdf"]["request"]["schema"],
         "deck.pdf-export/1"
@@ -248,13 +243,12 @@ fn mixed_project_guard_is_read_only_and_keeps_unconfigured_speech_untouched() {
     let status = fixture.run("status", None, true);
     assert_eq!(status["read_only"], true);
     assert_eq!(status["open_guard"]["allowed"], false);
-    assert_eq!(status["open_guard"]["needs_transfer"], true);
     assert_eq!(
         status["open_guard"]["unsupported_operators"][0]["operator_type"],
         "audio.speech_synthesize"
     );
     let rejected = fixture.run("card-kit", Some(&json!({"action":"draft_list"})), false);
-    assert_eq!(rejected["code"], "needs_transfer");
+    assert_eq!(rejected["code"], "unsupported_project");
     assert_eq!(
         fs::read(fixture.project.join("project.sqlite")).unwrap(),
         database
@@ -285,6 +279,37 @@ fn unavailable_and_old_schema_status_never_creates_or_migrates_projects() {
         fs::read(fixture.project.join("project.sqlite")).unwrap(),
         database
     );
+}
+
+#[test]
+fn standalone_deck_reads_a_legacy_artwork_graph_without_editing_it() {
+    let fixture = Fixture::new();
+    let draft = fixture.create()["draft"].clone();
+    let mut project = ShapeProject::open(&fixture.project).unwrap();
+    let raster = project
+        .import_raster_bytes(png(24, 24), "Pinned image")
+        .unwrap();
+    let pin = WorkingInput {
+        artifact_id: raster.artifact_id,
+        revision_id: raster.id,
+    };
+    project
+        .create_material_edit(pin, "Legacy working copy", MaterialEditor::Shadow)
+        .unwrap();
+    drop(project);
+
+    let before = ShapeProject::inspect(&fixture.project).unwrap();
+    let status = fixture.run("status", None, true);
+    assert_eq!(status["open_guard"]["allowed"], true);
+    let loaded = fixture.run(
+        "card-kit",
+        Some(&json!({"action":"draft_load","artifact_id":draft["artifact_id"]})),
+        true,
+    );
+    assert_eq!(loaded["draft"], draft);
+    let after = ShapeProject::inspect(&fixture.project).unwrap();
+    assert_eq!(before.working_graphs, after.working_graphs);
+    assert_eq!(before.snapshot.artifacts, after.snapshot.artifacts);
 }
 
 #[test]

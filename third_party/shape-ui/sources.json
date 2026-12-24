@@ -2,7 +2,7 @@
   "repository": "https://github.com/glenzli/shape",
   "revision": "983022bf35bcfda332ef57aeab81d8015cf5f280",
   "license": "MIT",
-  "note": "Complete card UI and PDF owners supplied from the pinned source. Deck owns the dedicated shell and deliberate adaptations. Other C++ adapters compile directly from the same Cargo git source.",
+  "note": "Pinned MIT provenance for Deck’s local card UI and Qt print components. The native bridge and adapter hashes are recorded in the CardKit source manifest.",
   "files": [
     {
       "upstream": "apps/desktop/qml/Theme.qml",
@@ -33,11 +33,6 @@
       "upstream": "apps/desktop/qml/components/CardListImport.js",
       "sha256": "ee7de5579372bea0dcda5c14286d61003f110d21c8d8a82365405d6e62e0bc26",
       "local": "apps/desktop/qml/components/CardListImport.js"
-    },
-    {
-      "upstream": "apps/desktop/qml/components/MaterialEditWorkspace.qml",
-      "sha256": "8214dfc1c32783770bb1fe1ec327bae45afc0b09508985de108647b2046e4c6b",
-      "local": "apps/desktop/qml/components/MaterialEditWorkspace.qml"
     },
     {
       "upstream": "apps/desktop/qml/components/ShapeButton.qml",
@@ -98,11 +93,6 @@
       "upstream": "apps/desktop/src/card_print_controller.hpp",
       "sha256": "6e3b4f20f5ce411f98dc62a9dd1426fb19220d3bea2b87507eb9bf4b29ab676d",
       "local": "apps/desktop/src/card_print_controller.hpp"
-    },
-    {
-      "upstream": "apps/desktop/qml/components/ImageCompareWorkspace.qml",
-      "sha256": "428a6064c52bd5a5810f775cb67b74d4d500d89e9604fd3b8bf91d71be794366",
-      "local": "apps/desktop/qml/components/ImageCompareWorkspace.qml"
     }
   ]
 }

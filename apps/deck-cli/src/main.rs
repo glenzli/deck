@@ -1,13 +1,11 @@
-//! Deck command assembly. Card behavior remains owned by the pinned Shape services.
+//! Deck command assembly. The core owns card authoring, saved drafts, and print geometry.
 mod assistant;
 mod capabilities;
 mod files;
-mod material_return;
 mod pdf;
 mod print;
 mod project;
 mod template_project;
-mod transfer;
 
 use serde_json::{Value, json};
 use std::{env, error::Error, fmt, path::PathBuf, process::ExitCode};
@@ -103,19 +101,6 @@ fn run() -> Result<Value> {
             template_project::replace(&project, &request)
         }
         Some("export-template") if extra.is_empty() => template_project::export(&project, &request),
-        Some("import-material-return") if extra.is_empty() => {
-            material_return::import(&project, &request)
-        }
-        Some("import-transfer") => {
-            let expected = match extra.as_slice() {
-                [] => None,
-                [flag, digest] if flag == "--expected-blake3" => {
-                    Some(digest.to_str().ok_or_else(usage)?)
-                }
-                _ => return Err(usage()),
-            };
-            transfer::import(&project, &request, expected)
-        }
         Some("print-pdf") => {
             let desktop = match extra.as_slice() {
                 [] => None,
@@ -130,6 +115,6 @@ fn run() -> Result<Value> {
 fn usage() -> Box<dyn Error> {
     fail(
         "usage",
-        "deck-cli capabilities | status <project> | hash-file <file> | create|card-kit|import-raster|preview-artwork|import-material-return|replace-template|export-template <project> <request.json> | import-template <new-project> <cards.json|frame.svg> [--name NAME] | import-transfer <new-project> <manifest.json> [--expected-blake3 HEX] | print-pdf <project> <request.json> [--desktop <deck-desktop>]",
+        "deck-cli capabilities | status <project.deck> | hash-file <file> | create|card-kit|import-raster|artwork-reference|preview-artwork|replace-template|export-template <project.deck> <request.json> | import-template <new.deck> <cards.json|frame.svg> [--name NAME] | print-pdf <project.deck> <request.json> [--desktop <deck-desktop>]",
     )
 }

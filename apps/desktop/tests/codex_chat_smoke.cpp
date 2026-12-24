@@ -373,7 +373,7 @@ void verifyPicker(CodexChatController& chat, const QDir& folder, const QSettings
     QQmlEngine engine;
     engine.addImageProvider("deck-icons", new DeckIconImageProvider);
     QQmlComponent component(&engine);
-    component.loadFromModule("Shape.Desktop", "CodexModelPicker");
+    component.loadFromModule("Deck.Desktop", "CodexModelPicker");
     const std::unique_ptr<QObject> control(
         component.createWithInitialProperties({{"chat", QVariant::fromValue(&chat)}})
     );

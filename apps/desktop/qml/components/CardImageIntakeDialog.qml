@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
-import Shape.Desktop
+import Deck.Desktop
 
 ShapeDialog {
     id: root
