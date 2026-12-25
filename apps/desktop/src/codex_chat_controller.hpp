@@ -2,6 +2,8 @@
 
 #include "codex_chat_input.hpp"
 #include <QFutureWatcher>
+#include <QHash>
+#include <QJSValue>
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
@@ -29,6 +31,7 @@ class CodexChatController final : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QVariantList models READ models NOTIFY changed)
     Q_PROPERTY(QStringList efforts READ efforts NOTIFY changed)
+    Q_PROPERTY(QVariantMap quota READ quota NOTIFY changed)
 
   public:
     explicit CodexChatController(const QString& settings, QObject* parent = nullptr);
@@ -58,14 +61,18 @@ class CodexChatController final : public QObject {
         return models_;
     }
     QStringList efforts() const;
+    QVariantMap quota() const;
 
     Q_INVOKABLE qint64 elapsedSeconds() const;
     Q_INVOKABLE void refreshModels();
+    Q_INVOKABLE void refreshQuota(bool force);
     Q_INVOKABLE void selectModel(const QString& model);
     Q_INVOKABLE void selectEffort(const QString& effort);
     Q_INVOKABLE void resetEffort();
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void reset();
+    Q_INVOKABLE QVariantMap clipboardImage() const;
+    Q_INVOKABLE QVariantMap completedUsage() const { return completedUsage_; }
     Q_INVOKABLE QString artworkReference(const QString& requestId, const QUrl& selected) const;
     Q_INVOKABLE bool send(
         const QString& requestId,
@@ -73,7 +80,8 @@ class CodexChatController final : public QObject {
         const QVariantMap& context,
         const QVariantMap& schema,
         const QString& instructions,
-        const QVariantList& attachments
+        const QVariantList& attachments,
+        const QJSValue& deckTool = QJSValue{}
     );
 
   signals:
@@ -125,6 +133,10 @@ class CodexChatController final : public QObject {
         QString conversationId;
         QString conversationScope;
         bool retainConversation = false;
+        QJSValue deckTool;
+        QHash<QString, QString> toolCalls{}, toolItems{};
+        QSet<QString> toolRpcIds{};
+        qsizetype toolReplyBytes = 0;
         std::chrono::steady_clock::time_point startedAt = std::chrono::steady_clock::now();
     };
     struct LiveConversation {
@@ -135,6 +147,7 @@ class CodexChatController final : public QObject {
         QString effort;
         QString instructions;
         QString executable;
+        bool deckTools = false;
     };
 
     void readAttachments();
@@ -150,8 +163,15 @@ class CodexChatController final : public QObject {
     void writeFrame(const QJsonObject& message);
     void readFrames(QProcess* server);
     void handleFrame(const QJsonObject& message);
+    bool handleDeckTool(const QJsonObject& message);
     void handleResponse(const QJsonObject& message);
     void handleNotification(const QString& method, const QJsonObject& params);
+    void readQuota();
+    void finishQuota(bool available);
+    void acceptQuotaResponse(const QJsonObject& result);
+    bool updateQuota(const QJsonObject& bucket, const QString& fallbackId = {});
+    void rememberQuota();
+    QVariantMap usageSnapshot() const;
     void handleItem(const QJsonObject& item, bool complete);
     void checkConfiguration(const QJsonObject& result);
     void listModels(const QString& cursor);
@@ -170,11 +190,21 @@ class CodexChatController final : public QObject {
     QSettings settings_;
     QProcess* server_ = nullptr;
     QTimer deadline_;
+    QTimer quotaDeadline_;
     QFutureWatcher<deck_codex::ChatAttachments>* attachmentJob_ = nullptr;
     quint64 generation_ = 0;
     std::optional<Request> request_;
     std::optional<LiveConversation> live_;
     ArtworkAttachment completedArtwork_;
+    QJsonObject turnUsage_;
+    QJsonObject threadUsageBaseline_;
+    QJsonObject quotaBuckets_;
+    QJsonObject displayedQuotaBuckets_;
+    QString quotaProgram_, quotaReadId_;
+    qint64 quotaAttemptedAt_ = 0, quotaObservedAt_ = 0;
+    quint64 quotaSequence_ = 0;
+    bool quotaOnly_ = false, quotaFailed_ = false;
+    QVariantMap completedUsage_;
     QByteArray buffer_;
     Phase phase_ = Phase::Idle;
     Rpc awaiting_ = Rpc::None;

@@ -8,7 +8,7 @@
 [一张 SVG 外框](frame.svg)。[卡组清单](cards.json)把每张卡的中英文名、编号、备注和配色
 与[六幅原创插图](artwork/)对应起来。插图没有烘焙卡片文字。整套示例可以离线使用。
 
-1. 保持这个文件夹的结构，在 Deck 选择**从模板创建…**，选中 `cards.json`，新建一个项目。
+1. 保持这个文件夹的结构，在 Deck 选择**从模板开始…**，选中 `cards.json`，新建一个项目。
    直接选 `frame.svg` 只会创建一张样卡。
 2. 在**内容**中选提灯狐，把英文名称改成 `Little Lantern`。等预览更新后改回 `Lantern Fox`，
    切到撑伞鲸再切回来，确认修改已保存。点配色色块可更换外框颜色。
@@ -17,7 +17,9 @@
 4. 快捷拼版按纸张可用空间缩放，卡片约为 68.4 × 95.4 毫米。打印时选 **100%／原始尺寸**。
    若需要外框声明的 76 × 106 毫米，改用固定尺寸排版，六张卡将需要多页。
 
-[中文工作台](../../screenshots/pocket-museum-editor-zh.png) · [中文拼版](../../screenshots/pocket-museum-print-zh.png)
+主 README 的截图用了 10 毫米边距。在「会话」选「整套」可先预检，再打开打印预览调整边距。
+
+[中文工作台](../../screenshots/pocket-museum-codex-zh.png) · [中文拼版](../../screenshots/pocket-museum-codex-print-zh.png)
 
 ## English
 
@@ -26,7 +28,7 @@ connects the stars. The [manifest](cards.json) binds six [original illustrations
 [one SVG frame](frame.svg). Names, numbers, notes and palette assignments stay editable. The
 fictional collection works offline.
 
-1. Keep the folder together. Choose **Create from template…** in Deck, select `cards.json` and
+1. Keep the folder together. Choose **From template…** in Deck, select `cards.json` and
    create a project. Selecting only `frame.svg` starts a single sample card.
 2. In **Content**, rename the Lantern Fox to `Little Lantern`. Wait for the preview, change the
    name back, then select another card and return. Use the palette swatch to recolor the frame.
@@ -36,7 +38,10 @@ fictional collection works offline.
 4. The grid fits each card to about 68.4 × 95.4 mm. Print at **100% / Actual size**.
    For the frame’s nominal 76 × 106 mm, choose a fixed card size and allow multiple pages.
 
-[English editor](../../screenshots/pocket-museum-editor-en.png) · [English sheet](../../screenshots/pocket-museum-print-en.png)
+The main README shows a 10 mm margin. Set Chat to **All** to run a print preflight, then
+adjust the margin in the sheet preview.
+
+[English editor](../../screenshots/pocket-museum-codex-en.png) · [English sheet](../../screenshots/pocket-museum-codex-print-en.png)
 
 ## 命令行复现 · Reproduce from the command line
 

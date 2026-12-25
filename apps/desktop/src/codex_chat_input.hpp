@@ -6,6 +6,10 @@
 #include <QUrl>
 #include <QVariantList>
 #include <QVector>
+#include <memory>
+
+class QImage;
+class QTemporaryFile;
 
 namespace deck_codex {
 constexpr int chatAttachmentCount = 4;
@@ -23,6 +27,7 @@ struct ChatAttachments {
 };
 
 QJsonObject chatText(const QString& text);
+std::unique_ptr<QTemporaryFile> stageChatClipboardImage(const QImage& image);
 QVector<ChatAttachment> chatAttachments(const QVariantList& attachments);
 ChatAttachments readChatAttachments(const QVector<ChatAttachment>& files, bool acceptsImages);
 } // namespace deck_codex

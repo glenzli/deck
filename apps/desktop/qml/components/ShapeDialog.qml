@@ -4,8 +4,8 @@ import Deck.Desktop
 
 Dialog {
     id: control
-    padding: 20
-    spacing: 18
+    padding: 18
+    spacing: 16
     font.pixelSize: Theme.fontBody
     palette.window: Theme.panelRaised
     palette.windowText: Theme.text
@@ -26,9 +26,9 @@ Dialog {
         color: Theme.text
         font.pixelSize: Theme.fontTitle
         font.weight: Font.DemiBold
-        leftPadding: 20
-        rightPadding: 20
-        topPadding: 20
+        leftPadding: 18
+        rightPadding: 18
+        topPadding: 18
         bottomPadding: 4
         elide: Text.ElideRight
     }

@@ -16,6 +16,7 @@
 #include "ui_preferences.hpp"
 #if defined(Q_OS_MACOS)
 #include "mac_titlebar.hpp"
+#include <QQuickItem>
 #include <QQuickWindow>
 #endif
 #include <QCommandLineParser>
@@ -196,9 +197,8 @@ int main(int argc, char* argv[]) {
         return 1;
 #if defined(Q_OS_MACOS)
     const auto root = engine.rootObjects().first();
-    const auto titleBar = root->findChild<QObject*>(QStringLiteral("titleToolBar"));
-    const auto titleBarHeight = titleBar ? qRound(titleBar->property("height").toReal()) : 56;
-    installMacTitleBarAlignment(qobject_cast<QQuickWindow*>(root), titleBarHeight);
+    const auto titleBar = root->findChild<QQuickItem*>(QStringLiteral("titleToolBar"));
+    installMacTitleBarAlignment(qobject_cast<QQuickWindow*>(root), titleBar);
 #endif
     if (smoke)
         QTimer::singleShot(0, &app, [&] {

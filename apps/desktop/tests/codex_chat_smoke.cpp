@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJSEngine>
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -134,12 +135,26 @@ for line in sys.stdin:
             result(message, {"data": page, "nextCursor": None})
     elif method == "account/read":
         assert isolated and params["refreshToken"] is False
-        result(message, {"requiresOpenaiAuth": True, "account": {"type": "apiKey"}})
+        result(message, {"requiresOpenaiAuth": True, "account": {"type": "chatgpt"}})
+    elif method == "account/rateLimits/read":
+        assert isolated
+        if (root / "quota-unavailable").exists():
+            frame({"id": message["id"], "error": {"code": -32000, "message": "quota unavailable"}})
+        else:
+            result(message, {
+                "rateLimits": {"limitId": "codex", "primary": {"usedPercent": 5, "windowDurationMins": 300}},
+                "rateLimitsByLimitId": {
+                    "codex": {
+                        "primary": {"usedPercent": 30, "windowDurationMins": 300},
+                        "secondary": {"usedPercent": 60, "windowDurationMins": 10080, "resetsAt": 1900000000}},
+                    "additional": {"limitName": "Additional allowance", "primary": {"usedPercent": 107}}}})
     elif method == "thread/start":
         assert not thread_started
         thread_started = True
         assert isolated and params["ephemeral"] and params["permissions"] == profile
-        assert params["dynamicTools"] == params["environments"] == params["runtimeWorkspaceRoots"] == []
+        assert params["environments"] == params["runtimeWorkspaceRoots"] == []
+        deck_tools = [tool["name"] for tool in params["dynamicTools"]]
+        assert deck_tools in ([], ["read_deck", "edit_deck"])
         assert params["approvalPolicy"] == "never" and pathlib.Path(params["cwd"]) == cwd
         thread_instructions = params["developerInstructions"]
         assert thread_instructions in ("Review the proposed layout.", "Review the latest layout.")
@@ -166,9 +181,12 @@ for line in sys.stdin:
         request_id = params["clientUserMessageId"]
         native = request_id.startswith("native-")
         reply_schema = {"type": "string", "const": request_id} if native else {"type": "string"}
-        assert params["outputSchema"] == {"type": "object", "required": ["reply"],
-                                          "properties": {"reply": reply_schema},
-                                          "additionalProperties": False}
+        if deck_tools:
+            assert "outputSchema" not in params
+        else:
+            assert params["outputSchema"] == {"type": "object", "required": ["reply"],
+                                              "properties": {"reply": reply_schema},
+                                              "additionalProperties": False}
         request = json.loads(params["input"][0]["text"])
         expected_model, expected_effort = {
             "first": ("gpt-6.2-sol", "max"),
@@ -244,13 +262,46 @@ for line in sys.stdin:
         if request_id == "tool-call":
             frame({"id": "unwanted-tool", "method": "item/commandExecution/requestApproval", "params": {}})
             continue
+        if request_id.startswith("native-editor"):
+            assert deck_tools == ["read_deck", "edit_deck"]
+            event("item/completed", threadId=thread_id, turnId=turn_id,
+                  item={"type": "contextCompaction", "id": "fixture-context"})
+            reading = {"section": "frame", "query": "artwork", "start": 0}
+            calls = [("inspect", "read_deck", reading), ("edit", "edit_deck", {"actions_json": "[{}]"})]
+            if request_id == "native-editor-next":
+                calls += [(f"inspect-{index}", "read_deck", reading) for index in range(5)]
+            for index, (key, tool, arguments) in enumerate(calls):
+                call_id = turn_id + "-" + key
+                tool_item = {"type": "dynamicToolCall", "id": call_id, "namespace": None,
+                             "tool": tool, "arguments": arguments, "status": "inProgress"}
+                event("item/started", threadId=thread_id, turnId=turn_id, item=tool_item)
+                frame({"id": key, "method": "item/tool/call", "params": {"threadId": thread_id,
+                    "turnId": turn_id, "callId": call_id, "tool": tool, "namespace": None, "arguments": arguments}})
+                answer = json.loads(sys.stdin.readline())
+                assert answer["id"] == key and answer["result"]["success"] == (index < 6)
+                text = answer["result"]["contentItems"][0]["text"]
+                if index < 6:
+                    assert json.loads(text)["called"] == tool
+                else:
+                    assert "editor tool limit" in text
+                event("item/completed", threadId=thread_id, turnId=turn_id, item={**tool_item, "status": "completed"})
         reroute(turn="other-turn")
         reroute(thread="other-thread")
         event("turn/completed", threadId=thread_id, turn={"id": "other-turn", "status": "completed"})
         event("turn/completed", threadId="other-thread", turn={"id": turn_id, "status": "completed"})
+        event("account/rateLimits/updated", rateLimits={"limitId": "codex", "secondary": {
+            "usedPercent": 63, "windowDurationMins": 10080, "resetsAt": 1900000000}})
+        event("thread/tokenUsage/updated", threadId=thread_id, turnId=turn_id, tokenUsage={
+            "modelContextWindow": 1000, "total": {"totalTokens": 200 * turn_number},
+            "last": {"totalTokens": 120, "inputTokens": 100,
+            "cachedInputTokens": 25, "outputTokens": 20, "reasoningOutputTokens": 8}})
+        event("thread/tokenUsage/updated", threadId=thread_id, turnId="other-turn", tokenUsage={
+            "modelContextWindow": 1000, "last": {"totalTokens": 900}})
         item('{"reply":"commentary"}', "commentary")
         if request_id == "invalid":
             item('not a Deck response')
+        elif deck_tools:
+            item(request_id)
         else:
             item(json.dumps({"reply": request_id}))
         finish()
@@ -481,7 +532,7 @@ void verifyPicker(CodexChatController& chat, const QDir& folder, const QSettings
         "open the picker by click"
     );
     const auto height = popup->property("height").toReal();
-    require(height >= 98 && height <= 102, "keep the effort popup close to 100 logical pixels");
+    require(height >= 82 && height <= 94, "keep the effort popup compact with a combined heading");
     auto* content = popup->property("contentItem").value<QQuickItem*>();
     require(content, "access the packaged popup content");
     const auto item = [&](const char* name) -> QQuickItem& {
@@ -509,10 +560,9 @@ void verifyPicker(CodexChatController& chat, const QDir& folder, const QSettings
     auto& list = item("deckCodexChatModelList");
     click(browse);
     require(waitFor([&] { return list.hasActiveFocus(); }), "focus the model list after browsing");
-    auto& count = item("deckCodexChatModelCount");
     require(
-        count.property("text").toString() == "9" && item("deckCodexChatModelScroll").isVisible(),
-        "show the full visible count and a persistent scrollbar when the model list overflows"
+        list.property("count").toInt() == 9 && item("deckCodexChatModelScroll").isVisible(),
+        "keep all visible models reachable in the compact scrollable list"
     );
     pressKey(Qt::Key_Up);
     pressKey(Qt::Key_Return);
@@ -537,8 +587,8 @@ void verifyPicker(CodexChatController& chat, const QDir& folder, const QSettings
     click(browse);
     trigger->setProperty("showHiddenModels", true);
     require(
-        waitFor([&] { return count.property("text").toString() == "10"; }),
-        "count hidden models when shown"
+        waitFor([&] { return list.property("count").toInt() == 10; }),
+        "include hidden models when enabled"
     );
     pressKey(Qt::Key_Escape);
     require(
@@ -587,11 +637,13 @@ void verifyNativeContinuity(
     settings.sync();
     CodexChatController chat(settingsPath);
     QStringList completed, failed;
+    QVariantMap editorUsage;
     QObject::connect(
         &chat,
         &CodexChatController::completed,
         &chat,
         [&](const QString& id, const QVariantMap& result) {
+            if (id.startsWith("native-editor")) editorUsage = chat.completedUsage();
             completed.append(
                 result.value("reply").toString() == id ? id : QStringLiteral("wrong answer")
             );
@@ -617,7 +669,8 @@ void verifyNativeContinuity(
     QString instructions = "Review the proposed layout.";
     const auto send = [&](const QString& id,
                           const QString& previous,
-                          const QVariantList& files = {}) {
+                          const QVariantList& files = {},
+                          const QJSValue& tool = {}) {
         QVariantList recovery;
         if (!previous.isEmpty() && id != "native-after-attachment")
             recovery.append(
@@ -643,7 +696,7 @@ void verifyNativeContinuity(
             {"properties", QVariantMap{{"reply", QVariantMap{{"type", "string"}, {"const", id}}}}},
             {"additionalProperties", false}
         };
-        return chat.send(id, "Native fixture request " + id, context, schema, instructions, files);
+        return chat.send(id, "Native fixture request " + id, context, schema, instructions, files, tool);
     };
     const auto receipt = [&](const QString& id) {
         QFile file(folder.filePath(id + ".json"));
@@ -655,10 +708,11 @@ void verifyNativeContinuity(
     const auto complete = [&](const QString& id,
                               const QString& previous,
                               const QString& state,
-                              const QVariantList& files = {}) {
+                              const QVariantList& files = {},
+                              const QJSValue& tool = {}) {
         const auto count = completed.size();
         require(
-            send(id, previous, files) && chat.sessionState() == state,
+            send(id, previous, files, tool) && chat.sessionState() == state,
             "admit the expected native session"
         );
         if (!waitFor([&] { return !chat.busy(); }) || completed.size() != count + 1
@@ -684,6 +738,10 @@ void verifyNativeContinuity(
     };
 
     const auto first = complete("native-start", "", "started");
+    chat.refreshQuota(true);
+    require(waitFor([&] { return !chat.quota().value("loading").toBool(); })
+                && !chat.quota().value("failed").toBool(),
+            "refresh account quota from an idle live App Server without retiring its native thread");
     const auto second = complete("native-next", "native-start", "continued");
     const auto third = complete("native-third", "native-next", "continued");
     require(
@@ -811,6 +869,17 @@ void verifyNativeContinuity(
         restored(afterDisconnect, afterReset),
         "restore a portable conversation after resetting the project"
     );
+    QJSEngine engine;
+    const auto tool = engine.evaluate(R"js((name, raw) => {
+        const args = JSON.parse(raw);
+        return JSON.stringify({ok: name === 'read_deck' ? args.query === 'artwork' : args.actions_json === '[{}]', called: name});
+    })js");
+    const auto editorFirst = complete("native-editor-first", "native-after-reset", "restored", {}, tool);
+    const auto editorNext = complete("native-editor-next", "native-editor-first", "continued", {}, tool);
+    require(restored(afterReset, editorFirst) && reused(editorFirst, editorNext)
+                && editorUsage.value("totalTokens") == 200 && editorUsage.value("contextTokens") == 120,
+            "registered Deck tools survive compaction and politely decline a seventh tool call");
+    chat.reset();
 }
 } // namespace
 
@@ -840,6 +909,7 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
     QStringList passed, failures;
     QString message;
     QString completedAttachment;
+    QVariantMap firstUsage;
     bool rejectedOtherAttachmentIdentities = false;
     QObject::connect(
         &chat,
@@ -847,6 +917,7 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
         &chat,
         [&](const QString& id, const QVariantMap& result) {
             if (id == "first") {
+                firstUsage = chat.completedUsage();
                 completedAttachment = chat.artworkReference(id, selectedImage);
                 rejectedOtherAttachmentIdentities =
                     chat.artworkReference("other-request", selectedImage).isEmpty()
@@ -881,6 +952,25 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
     };
 
     verifyPicker(chat, folder, settings);
+    chat.refreshQuota(false);
+    require(chat.quota().value("loading").toBool()
+                && waitFor([&] { return !chat.quota().value("loading").toBool(); }),
+            "load quota before sending any model turn");
+    const auto snapshot = chat.quota();
+    const auto windows = snapshot.value("windows").toList();
+    require(windows.size() == 3 && windows.first().toMap().value("remaining") == 70
+                && windows.at(1).toMap().value("minutes") == 10080
+                && windows.at(1).toMap().value("resetsAt").toLongLong() == 1900000000
+                && snapshot.value("limiting").toMap().value("remaining") == 0
+                && snapshot.value("observedAt").toLongLong() > 0 && !chat.busy() && chat.error().isEmpty(),
+            "prefer keyed quota windows, including exhausted allowances, over the mirrored legacy meter");
+    write(folder.filePath("quota-unavailable"), "unavailable");
+    chat.refreshQuota(true);
+    require(waitFor([&] { return !chat.quota().value("loading").toBool(); })
+                && chat.quota().value("failed").toBool()
+                && chat.quota().value("windows").toList() == windows && chat.error().isEmpty(),
+            "a quota refresh error keeps the last reading and leaves chat available");
+    require(QFile::remove(folder.filePath("quota-unavailable")), "restore the quota fixture");
     chat.selectEffort("max");
     require(
         send(
@@ -922,6 +1012,11 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
     require(completedAttachment == attachmentInput && rejectedOtherAttachmentIdentities
                 && chat.artworkReference("first", selectedImage).isEmpty(),
             "only the matching completion exposes the exact raster sent before replacement");
+    require(firstUsage.value("totalTokens") == 200 && firstUsage.value("contextTokens") == 120
+                && firstUsage.value("cachedInputTokens") == 25
+                && firstUsage.value("contextWindow") == 1000 && firstUsage.value("quotaRemaining") == 37
+                && firstUsage.value("windowDurationMins") == 10080 && chat.completedUsage().isEmpty(),
+            "the exact completed turn reports its usage and the limiting quota window");
     chat.selectModel("gpt-6.2-sol");
     require(
         chat.effort() == "max" && chat.canResetEffort(),
@@ -1031,6 +1126,7 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
         {"paginated_catalog", true},
         {"model_picker", true},
         {"turn_elapsed_time", true},
+        {"account_quota_without_turn", true},
         {"per_model_effort", true},
         {"verified_model_and_effort", true},
         {"native_continuity", true},

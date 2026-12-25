@@ -1,5 +1,7 @@
 //! Passive SVG sources and field binding shared by the authoring, export, and print paths.
+mod frame;
 mod visibility;
+pub use frame::CardFramePatch;
 
 use super::{CardKitError, Material, invalid, layout, preview::escape};
 use roxmltree::{Document, Node, ParsingOptions};

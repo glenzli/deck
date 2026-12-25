@@ -7,19 +7,25 @@
 #include "codex_conversation_store.hpp"
 #include "deck_document_controller.hpp"
 #include "desktop_backend.hpp"
+#include "ui_preferences.hpp"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImage>
 #include <QInputMethodEvent>
 #include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QQmlEngine>
 #include <QQmlExpression>
@@ -29,6 +35,7 @@
 #include <QSettings>
 #include <QStringList>
 #include <QSvgRenderer>
+#include <QTemporaryFile>
 #include <QTimer>
 #include <cmath>
 #include <functional>
@@ -59,6 +66,7 @@ class ChatTransport final : public QObject {
     QVariantMap schema;
     QString developerInstructions;
     QVariantList attachments;
+    QJSValue deckTool;
     int resets = 0;
 
     Q_INVOKABLE bool send(
@@ -67,7 +75,8 @@ class ChatTransport final : public QObject {
         const QVariantMap& input,
         const QVariantMap& output,
         const QString& instructions,
-        const QVariantList& files
+        const QVariantList& files,
+        const QJSValue& tool
     ) {
         requestId = id;
         prompt = text;
@@ -75,13 +84,23 @@ class ChatTransport final : public QObject {
         schema = output;
         developerInstructions = instructions;
         attachments = files;
+        deckTool = tool;
         captureArtworkReference(files);
         busy_ = true;
         emit busyChanged();
         return true;
     }
+    QJsonObject tool(const QString& name, const QJsonObject& arguments) {
+        const auto input = QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact));
+        const auto result = deckTool.call({QJSValue(name), QJSValue(input)});
+        return QJsonDocument::fromJson(result.toString().toUtf8()).object();
+    }
+    QJsonObject edit(const QJsonArray& actions) {
+        return tool("edit_deck", {{"actions_json", QString::fromUtf8(QJsonDocument(actions).toJson(QJsonDocument::Compact))}});
+    }
     Q_INVOKABLE void reset() {
         ++resets;
+        deckTool = {};
         artworkSource_.clear();
         artworkData_.clear();
         busy_ = false;
@@ -1042,7 +1061,8 @@ void verifyInspectorChat(
     QQuickItem& panel,
     CodexChatController& catalog,
     QObject& actions,
-    ChatTransport& transport
+    ChatTransport& transport,
+    const QDir& evidence
 ) {
     auto& inspector = control(workspace, "deckInspector");
     auto& tabs = control(inspector, "deckInspectorTabs");
@@ -1057,6 +1077,7 @@ void verifyInspectorChat(
     auto& composer = control(panel, "deckCodexChatComposer");
     auto& scope = control(panel, "deckCodexChatScope");
     auto& model = control(composer, "deckCodexChatModel");
+    auto& quota = control(composer, "deckCodexChatQuota");
     auto& send = control(composer, "deckCodexChatSend");
     const auto originalSize = window.size();
     const auto resizeBack = qScopeGuard([&] { window.resize(originalSize); });
@@ -1127,6 +1148,9 @@ void verifyInspectorChat(
         "discover the local fixture model through the real Codex picker"
     );
     catalog.selectModel("gpt-6.2-sol");
+    catalog.selectEffort("high");
+    require(control(model, "deckCodexChatEffortLabel").property("text") == "High",
+            "use the canonical English effort label");
     catalog.selectEffort("max");
 
     auto& cards = control(workspace, "cardKitCardList");
@@ -1169,24 +1193,64 @@ void verifyInspectorChat(
     const auto composerArea = bounds(composer);
     const auto scopeArea = bounds(scope);
     const auto modelArea = bounds(model);
+    const auto quotaArea = bounds(quota);
     const auto sendArea = bounds(send);
     const auto& modelName = control(model, "deckCodexChatModelLabel");
     const auto& effortName = control(model, "deckCodexChatEffortLabel");
     require(
         window.size() == QSize(980, 680) && history.height() > 0
-            && bounds(history).bottom() <= scopeArea.top()
-            && scopeArea.bottom() <= composerArea.top() && bounds(panel).contains(scopeArea)
+            && bounds(history).bottom() <= composerArea.top()
+            && composerArea.contains(scopeArea) && scopeArea.bottom() <= bounds(prompt).top()
             && bounds(panel).contains(composerArea) && model.property("text") == "GPT-6.2 Sol Max"
             && model.isEnabled() && send.isEnabled() && composerArea.contains(modelArea)
+            && composerArea.contains(quotaArea) && quotaArea.right() <= modelArea.left()
             && composerArea.contains(sendArea) && scopeArea.isValid() && modelArea.isValid()
             && sendArea.isValid() && !modelArea.intersects(sendArea)
             && modelArea.contains(bounds(modelName)) && modelArea.contains(bounds(effortName))
             && !bounds(modelName).intersects(bounds(effortName))
             && !modelName.property("truncated").toBool()
             && !effortName.property("truncated").toBool(),
-        "at 980 × 680 the scope, enabled Sol Max picker and Send fit below the history without "
-        "overlap"
+        "at 980 × 680 the scope is inside the composer and quota, Sol Max and Send fit without overlap"
     );
+
+    require(waitUntil([&] { return catalog.quota().value("windows").toList().size() == 3; }),
+            "opening the chat loads account windows before the fixture submits a message");
+    auto* quotaPopup = quota.findChild<QObject*>("deckCodexChatQuotaPopup");
+    require(quotaPopup, "access the packaged account quota popup");
+    click(window, quota);
+    require(waitUntil([&] { return quotaPopup->property("opened").toBool(); }),
+            "the separate quota ring opens its account details");
+    auto* quotaContent = quotaPopup->property("contentItem").value<QQuickItem*>();
+    require(quotaContent && bounds(panel).contains(bounds(*quotaContent))
+                && control(*quotaContent, "deckCodexChatQuotaHeading").property("text") == "Codex quota",
+            "the quota popup and heading stay inside the narrow inspector");
+    require(window.grabWindow().save(evidence.filePath("chat-narrow-quota.png")),
+            "capture the real narrow composer and loaded quota");
+    key(window, Qt::Key_Escape);
+    require(waitUntil([&] { return !quotaPopup->property("visible").toBool() && selectedTab(2); }),
+            "Escape closes quota without leaving Chat");
+    {
+        auto* preferences = window.property("preferences").value<UiPreferences*>();
+        require(preferences, "access Deck appearance and language settings");
+        const auto appearance = preferences->appearanceMode();
+        const auto language = preferences->languageMode();
+        const auto restore = qScopeGuard([&] {
+            preferences->setLanguageMode(language);
+            preferences->setAppearanceMode(appearance);
+        });
+        preferences->setAppearanceMode(2);
+        preferences->setLanguageMode("zh_CN");
+        click(window, model);
+        auto* modelPopup = model.findChild<QObject*>("deckCodexChatModelPopup");
+        require(modelPopup && waitUntil([&] { return modelPopup->property("opened").toBool(); })
+                    && preferences->dark() && model.property("text") == "GPT-6.2 Sol Max"
+                    && window.grabWindow().save(evidence.filePath("chat-narrow-dark-model.png")),
+                "the model and English effort stay legible in the Chinese dark inspector");
+        key(window, Qt::Key_Escape);
+        require(waitUntil([&] { return !modelPopup->property("visible").toBool() && selectedTab(2); }),
+                "Escape closes the dark model chooser without leaving Chat");
+    }
+    prompt.forceActiveFocus(Qt::OtherFocusReason);
 
     evaluate(prompt, "cursorPosition = length");
     QInputMethodEvent preedit(QStringLiteral("灯"), {});
@@ -1234,12 +1298,53 @@ void verifyInspectorChat(
     evaluate(window, "chatSettings.chatReturnSends = true");
     evaluate(actions, "clear()");
     prompt.setProperty("text", question);
+    const bool offscreen = QGuiApplication::platformName() == "offscreen";
+    QTemporaryFile dragFile(QDir::temp().filePath("Deck-drag-fixture-XXXXXX.png"));
+    if (offscreen) {
+        click(window, control(panel, "deckCodexChatAttach"));
+        auto* choose = window.findChild<QQuickItem*>("deckCodexChatAttachFile");
+        require(choose && waitUntil([&] { return choose->isVisible(); }), "paperclip exposes the file picker");
+        click(window, *choose);
+        auto* picker = window.findChild<QObject*>("deckCodexChatAttachmentDialog");
+        require(picker && waitUntil([&] { return picker->property("visible").toBool(); }),
+                "the chat file dialog opens at the chosen attachment command");
+        evaluate(*picker, "close()");
+        evaluate(prompt, "forceActiveFocus()");
+        QImage screenshot(12, 8, QImage::Format_RGB32);
+        screenshot.fill(QColor("#337788"));
+        QGuiApplication::clipboard()->setImage(screenshot);
+        key(window, Qt::Key_V, "v", Qt::ControlModifier);
+        require(evaluate(panel, "attachments.length === 1 && !!attachments[0].clipboardUrl").toBool()
+                    && prompt.property("text") == question,
+                "pasting an image attaches a temporary snapshot without changing the question");
+        QGuiApplication::clipboard()->clear();
+        require(dragFile.open() && screenshot.save(&dragFile, "PNG") && dragFile.flush(),
+                "prepare a local image for the drag interaction");
+        dragFile.close();
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(dragFile.fileName())});
+        const auto position = composer.mapToScene(QPointF(composer.width() / 2, composer.height() / 2));
+        QDragEnterEvent enter(position.toPoint(), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &enter);
+        QDropEvent drop(position, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &drop);
+        require(drop.isAccepted() && evaluate(panel, "attachments.length === 2").toBool(),
+                "dropping a local file into the composer queues it as an attachment");
+    }
     click(window, send);
     require(
         transport.busy() && transport.prompt == question
             && prompt.property("text").toString().isEmpty(),
         "the visible Send button delivers the scoped question and clears the composer"
     );
+    if (offscreen) {
+        const auto files = deck_codex::chatAttachments(transport.attachments);
+        const auto input = deck_codex::readChatAttachments(files, true);
+        require(files.size() == 2 && input.items.size() == 2
+                    && input.items.first().toObject().value("type") == "image"
+                    && input.items.last().toObject().value("type") == "image",
+                "pasted and dragged images reach the same bounded image decoder as selected files");
+    }
 }
 
 void verifyTemplate(
@@ -1256,7 +1361,9 @@ void verifyTemplate(
         directory.filePath("chat-frame.svg"),
         R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="63mm" height="88mm" viewBox="0 0 630 880">
 <rect width="630" height="880" fill="#E0BA86"/>
-<image id="artwork" x="35" y="35" width="560" height="610" preserveAspectRatio="xMidYMid meet"/>
+<g id="header"><rect id="header-border" x="14" y="14" width="602" height="60" fill="#E0BA86" stroke="#202020"/></g>
+<defs><clipPath id="art-clip"><rect x="35" y="35" width="560" height="610"/></clipPath></defs>
+<g id="artwork-layer"><image id="artwork" x="35" y="35" width="560" height="610" preserveAspectRatio="xMidYMid meet" clip-path="url(#art-clip)"/></g>
 <text id="name" x="35" y="720" font-size="40" fill="#202020">Sample</text>
 <desc id="deck-visibility">{"schema":"deck.svg-visibility/1","switches":[{"field":"attribute","cases":[{"value":"Vaccine","show":["shield-mark"]},{"value":"Data","show":["grid-mark"]},{"value":"Virus","show":["virus-mark"]}],"otherwise":["empty-mark"]}]}</desc>
 <g id="shield-mark" display="none"><path d="M510 670H560V695L535 715L510 695Z" fill="#FFFFFF"/></g>
@@ -1414,6 +1521,128 @@ void verifyTemplate(
     require(cards.draft() == baseline && waitUntil([&] { return showsMark("shield-mark"); }),
             "AI undo restores the prior field and vector graphic");
 
+    require(evaluate(actions, "submit('Remove the inner border and round the top corners of the shared frame header.', 'current', [], [])").toBool(),
+            "request shared frame geometry through a current-card conversation");
+    const auto frameRead = transport.tool("read_deck", {{"section", "frame"}, {"query", "header"}, {"start", 0}});
+    const auto geometry = frameRead.value("frame").toObject();
+    int header = -1;
+    for (const auto& value : geometry.value("elements").toArray()) {
+        const auto node = value.toObject();
+        if (node.value("svg").toString().contains("header-border")) header = node.value("element").toInt();
+    }
+    require(header >= 0 && frameRead.value("ok").toBool() && transport.context.value("scope") == "current"
+                && !transport.context.value("template").toMap().contains("frame_geometry")
+                && geometry.value("truncated").toBool()
+                && !QJsonDocument::fromVariant(geometry).toJson().contains("M510 670L560"),
+            "the frame request exposes the header without sending unrelated decorative paths");
+    const auto rounded = QStringLiteral(R"svg(<path id="header-border" d="M14 74 V34 Q14 14 34 14 H596 Q616 14 616 34 V74 Z" fill="#E0BA86" stroke="none"/>)svg");
+    const auto proposed = transport.edit(QJsonArray{QJsonObject{{"type", "edit_shared_frame"},
+        {"patches", QJsonArray{QJsonObject{{"element", header}, {"svg", rounded}}}},
+        {"summary", "Rounded the header's top corners and removed the inset stroke."}}});
+    require(proposed.value("ok").toBool() && cards.draft() == baseline, "the model dispatches a read and an edit tool without saving prematurely");
+    transport.complete({}, "Frame edit ready to review.");
+    require(lastMessage(actions).value("frame").toBool() && cards.draft() == baseline
+                && evaluate(actions, "frameCanApply(messages[messages.length - 1])").toBool(),
+            "a native candidate is reviewable and leaves the saved draft unchanged");
+    require(evaluate(actions, "applyFrame(messages[messages.length - 1])").toBool()
+                && cards.draft() != baseline && card(cards, "b") == untouchedConditionalPeer
+                && card(cards, "a").value("artwork") == artwork,
+            "apply the reviewed shared frame once while preserving both cards and their artwork");
+    require(waitUntil([&] { return evaluate(workbench, "browseDraftCurrent && String(previewSnapshot.svg || '').includes('Q14 14 34 14')").toBool(); }),
+            "the new front curve appears in the regular card preview");
+    const auto roundedDraft = cards.draft();
+    auto& panel = control(workbench, "deckCodexChatPanel");
+    auto& history = control(panel, "deckCodexChatMessages");
+    evaluate(workbench, "focusCodexChat()");
+    require(waitUntil([&] { return panel.isVisible(); }), "show the crop conversation in the workbench");
+    auto* preferences = window.property("preferences").value<UiPreferences*>();
+    require(preferences && !preferences->autoSaveVersions(), "start the crop test with automatic versions off");
+    preferences->setAutoSaveVersions(true);
+    const auto automaticSave = qScopeGuard([&] { preferences->setAutoSaveVersions(false); });
+    require(evaluate(actions, "submit('哦，那里面的图怎么贴到边缘？那圈线还在，怎么解决？', 'current', [], [])").toBool(),
+            "send the natural follow-up that previously received advice only");
+    const auto draftGeneration = cards.draftGeneration();
+    cards.invalidateReview();
+    require(cards.draft() == roundedDraft && cards.draftGeneration() == draftGeneration
+                && !workbench.property("automaticSaveReady").toBool()
+                && evaluate(workbench, "revealCard('b') && openProjectSettings()").toBool(),
+            "review cache invalidation, browsing and a read-only dialog leave the in-flight saved draft intact");
+    const auto artRead = transport.tool("read_deck", {{"section", "frame"}, {"query", "artwork"}, {"start", 0}});
+    const auto sourceRead = transport.tool("read_deck", {{"section", "frame_source"}, {"query", ""}, {"start", 0}});
+    const auto fragments = artRead.value("frame").toObject().value("elements").toArray();
+    int artSlot = -1;
+    for (const auto& value : fragments) {
+        const auto node = value.toObject();
+        if (node.value("svg").toString().contains(R"(id="artwork")")) artSlot = node.value("element").toInt();
+    }
+    require(artRead.value("ok").toBool() && sourceRead.value("ok").toBool() && artSlot >= 0,
+            "the read tool exposes the actual bound image slot and can page the source at the exact draft");
+    const auto crop = transport.edit(QJsonArray{QJsonObject{{"type", "edit_shared_frame"},
+        {"patches", QJsonArray{
+            QJsonObject{{"element", artSlot}, {"svg", R"svg(<image id="artwork" x="6" y="14" width="618" height="631" preserveAspectRatio="xMidYMid slice" clip-path="url(#art-clip)"/>)svg"}},
+            QJsonObject{{"before", R"svg(<clipPath id="art-clip"><rect x="35" y="35" width="560" height="610"/></clipPath>)svg"},
+                        {"after", R"svg(<clipPath id="art-clip"><rect x="6" y="14" width="618" height="631"/></clipPath>)svg"}}
+        }}, {"summary", "Extend the illustration and its clip together."}}});
+    require(crop.value("ok").toBool() && cards.draft() == roundedDraft,
+            "Deck validates a combined clip and illustration viewport proposal before applying");
+    transport.complete({}, "Crop ready to review.");
+    require(lastMessage(actions).value("frame").toBool() && cards.draft() == roundedDraft,
+            "the original shared frame yields a reviewable candidate even from another card and a temporary dialog");
+    auto* projectSettings = window.findChild<QObject*>("deckProjectSettingsDialog");
+    require(projectSettings && QMetaObject::invokeMethod(projectSettings, "close")
+                && waitUntil([&] { return !projectSettings->property("visible").toBool(); }),
+            "return to the ready crop candidate");
+    require(!workbench.property("automaticSaveReady").toBool() && !cards.versionSaving(),
+            "automatic version saving waits for the outstanding crop decision");
+    require(evaluate(workbench, "revealCard('a')").toBool(), "inspect the original reference card again");
+    QQuickItem* applyCrop = nullptr;
+    require(waitUntil([&] {
+        auto* row = evaluate(history, "itemAtIndex(count - 1)").value<QQuickItem*>();
+        applyCrop = row ? visualChild(*row, "deckCodexChatApplyFrame") : nullptr;
+        return applyCrop && applyCrop->isVisible() && applyCrop->isEnabled()
+            && bounds(history).contains(bounds(*applyCrop).center());
+    }), "the crop candidate exposes its confirmation button in the active conversation");
+    click(window, *applyCrop);
+    require(waitUntil([&] {
+        return card(cards, "a").value("artwork") == artwork && card(cards, "b") == untouchedConditionalPeer
+            && evaluate(workbench, "browseDraftCurrent && String(previewSnapshot.svg || '').includes('width=\"618\"')").toBool();
+    }),
+            "the ordinary renderer shows the new viewport and both exact artwork pins are retained");
+    require(evaluate(workbench, "restoreDraft(false)").toBool() && cards.draft() == roundedDraft
+                && evaluate(workbench, "restoreDraft(false)").toBool() && cards.draft() == baseline,
+            "the crop and top corner edits undo separately");
+    preferences->setAutoSaveVersions(false);
+
+    require(evaluate(actions, "submit('Remove that other card.', 'current', [], [])").toBool(), "capture current-card scope");
+    const auto draftAction = [](const QJsonArray& changes) {
+        return QJsonArray{QJsonObject{{"type", "edit_card_set"},
+            {"changes_json", QString::fromUtf8(QJsonDocument(changes).toJson(QJsonDocument::Compact))}}};
+    };
+    const auto remove = QJsonObject{{"op", "remove"}, {"card_ids", QJsonArray{"b"}}};
+    require(!transport.edit(draftAction({remove})).value("ok").toBool() && cards.draft() == baseline,
+            "the editor tool cannot remove a card outside the captured scope");
+    transport.complete({}, "Select the intended card first.");
+    require(evaluate(actions, "submit('Rename this set, copy the first card and move the second to the front.', 'all', [], [])").toBool(),
+            "capture the whole set for general editing");
+    const auto draftPlan = transport.edit(draftAction({
+            QJsonObject{{"op", "set"}, {"card_ids", QJsonArray{}}, {"path", QJsonArray{"name"}}, {"value", "Wetland archive"}},
+            QJsonObject{{"op", "duplicate"}, {"card_ids", QJsonArray{"a"}}},
+            QJsonObject{{"op", "move"}, {"card_ids", QJsonArray{"b"}}, {"before", "a"}}
+        }));
+    if (!draftPlan.value("ok").toBool())
+        throw std::runtime_error("Card set tool rejected the fixture: " + draftPlan.value("error").toString().toStdString());
+    require(cards.draft() == baseline, "one validated plan covers set fields, duplication and reordering without saving");
+    transport.complete({}, "Draft edits ready to review.");
+    require(evaluate(actions, "applyDraftEdit(messages[messages.length - 1])").toBool(), "confirm the set transaction");
+    const auto edited = cards.draft().value("composition").toMap();
+    const auto editedCards = edited.value("cards").toList();
+    require(edited.value("name") == "Wetland archive" && editedCards.size() == 3
+                && editedCards.at(0).toMap().value("id") == "b" && card(cards, "a").value("artwork") == artwork
+                && editedCards.at(2).toMap().value("artwork") == artwork,
+            "the shared draft service saves the reviewed batch and allocates an exact new card identity");
+    require(evaluate(workbench, "restoreDraft(false)").toBool() && cards.draft() == baseline,
+            "the whole batch is one undo entry");
+
     const auto artworkPlan = [](const QString& cardId, const QString& prompt, const QString& ref) {
         return QJsonObject{
             {"type", "generate_artwork"},
@@ -1499,8 +1728,6 @@ void verifyTemplate(
     const auto accepted = cards.source();
     const auto materials = backend.artifacts();
     evaluate(workbench, "focusCodexChat()");
-    auto& panel = control(workbench, "deckCodexChatPanel");
-    auto& history = control(panel, "deckCodexChatMessages");
     const auto waitArtworkControl = [&](const QString& name, bool enabled = false) {
         QQuickItem* item = nullptr;
         if (!waitUntil([&] {
@@ -1670,6 +1897,22 @@ void verifyTemplate(
             && backend.artifacts().size() == materials.size() + 1,
         "the usual Undo restores the previous artwork pin and keeps the imported material"
     );
+    evaluate(workbench, "revealCard('a')");
+    require(evaluate(actions, QStringLiteral("submit('Place this attachment as the actual art.', 'current', [], %1)")
+                .arg(QString::fromUtf8(attached))).toBool(), "capture a raster to use without generation");
+    require(transport.edit(QJsonArray{QJsonObject{{"type", "use_attached_artwork"}, {"card_id", "a"}}})
+                .value("ok").toBool(), "the tool accepts a direct attachment replacement plan");
+    transport.complete({}, "The attachment is ready to preview.");
+    require(waitUntil([&] { return codex->ready(); }) && cards.draft() == baseline,
+            "the exact attachment is previewed without changing the draft or generating an image");
+    const QImage direct(codex->imageSource().toLocalFile());
+    require(direct.size() == replacement.size() && direct.pixelColor(0, 0) == replacement.pixelColor(0, 0),
+            "the candidate is the attached artwork itself");
+    click(window, *waitArtworkControl("deckCodexChatArtworkApply", true));
+    require(card(cards, "a").value("artwork") != artwork && card(cards, "b") == untouched,
+            "adopting the attachment uses the same material intake and only changes its target");
+    require(evaluate(workbench, "restoreDraft(false)").toBool() && cards.draft() == baseline,
+            "undo restores the original attached image pin");
 #endif
 }
 } // namespace
@@ -1748,7 +1991,7 @@ QJsonObject verify(
     evaluate(*workbench, "revealCard('a'); showCardContent()");
     const auto base = cards.draft();
     const auto source = cards.source();
-    verifyInspectorChat(*scene, *workbench, panel, catalog, *actions, transport);
+    verifyInspectorChat(*scene, *workbench, panel, catalog, *actions, transport, scratch);
     const auto projection =
         QJsonDocument::fromVariant(transport.context).toJson(QJsonDocument::Compact);
     const auto scopedCards = transport.context.value("cards").toList();
@@ -1823,10 +2066,12 @@ QJsonObject verify(
 
     sendBatch();
     const auto generation = cards.reviewGeneration();
+    const auto editGeneration = cards.draftGeneration();
     require(
         evaluate(*workbench, "setCardField('title','Temporary title',true) && restoreDraft(false)")
                 .toBool()
-            && cards.draft() == base && cards.reviewGeneration() > generation,
+            && cards.draft() == base && cards.reviewGeneration() > generation
+            && cards.draftGeneration() > editGeneration,
         "manual edit and undo restore the exact digest with a new generation"
     );
     transport.complete(QJsonArray{copy});
@@ -2492,6 +2737,7 @@ QJsonObject verify(
     return QJsonObject{
         {"inspector_tabs_and_fixed_card_geometry", true},
         {"narrow_composer_controls", true},
+        {"composer_quota_popup", true},
         {"chat_composer_keys", true},
         {"draft_scope_and_card_navigation", true},
         {"bounded_scoped_context", true},

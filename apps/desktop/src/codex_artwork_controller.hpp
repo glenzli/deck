@@ -91,7 +91,7 @@ class CodexArtworkController final : public QObject {
         Cancelled,
         Stopped
     };
-    enum class Reference { None, Current, Attachment, LocalFile, Invalid };
+    enum class Reference { None, Current, Attachment, DirectAttachment, LocalFile, Invalid };
     struct Target {
         QString project, path, kit, digest, card;
         quint64 generation = 0;

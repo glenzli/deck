@@ -46,13 +46,46 @@ ShapeDialog {
         const card = cardChoices.find(c => c.id === controller.problemCardId)
         return card ? card.title || card.id : ""
     }
-    parent: Overlay.overlay
     anchors.centerIn: parent
     width: parent ? Math.min(1180, parent.width - 40) : 1100
     height: parent ? Math.min(840, parent.height - 40) : 780
     title: qsTr("Arrange & export PDF")
     modal: true
     closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+    header: Item {
+        implicitHeight: 44
+        Shortcut {
+            sequences: [StandardKey.Close]
+            enabled: root.visible && !root.busy
+            autoRepeat: false
+            onActivated: root.closeLayout()
+        }
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: root.leftPadding
+            anchors.rightMargin: root.rightPadding
+            anchors.topMargin: 8
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: root.title
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: Theme.text
+                font.pixelSize: Theme.fontTitle
+                font.weight: Font.DemiBold
+            }
+            ShapeIconButton {
+                objectName: "cardPrintCloseHeader"
+                source: "../../icons/close.svg"
+                buttonSize: 30
+                iconSize: 16
+                toolTipText: qsTr("Close print preview")
+                enabled: !root.busy
+                onClicked: root.closeLayout()
+            }
+        }
+    }
     onAboutToHide: {
         rememberLayout()
         layoutIdentity = ""
@@ -191,8 +224,14 @@ ShapeDialog {
         return refresh(false)
     }
     function useFixedSize() {
-        if (busy) return
-        gridColumns = 0; gridRows = 0; advanced = true; sizeAnchor = "width"
+        if (busy || gridColumns === 0) return
+        gridColumns = 0; gridRows = 0; advanced = true
+        sizeAnchor = authoredPrintSize ? "both" : "width"
+        if (authoredPrintSize) {
+            options = Object.assign({}, options, {
+                card_width_mm: authoredPrintSize.width, card_height_mm: authoredPrintSize.height
+            })
+        }
         queueRefresh()
     }
     function beginExport() {
@@ -317,10 +356,15 @@ ShapeDialog {
                     }
                     RowLayout {
                         Layout.fillWidth: true; spacing: 8
-                        Label { Layout.fillWidth: true; text: qsTr("Paper margin (mm)"); color: Theme.textSoft; font.pixelSize: 11; wrapMode: Text.WordWrap }
+                        Label {
+                            id: paperMarginLabel
+                            Layout.fillWidth: true
+                            text: qsTr("Minimum paper margin (mm)")
+                            color: Theme.textSoft; font.pixelSize: 11; wrapMode: Text.WordWrap
+                        }
                         ShapeSpinBox {
-                            id: paperMargin
                             objectName: "cardPrint-margin_mm"
+                            Accessible.name: paperMarginLabel.text
                             from: 0; to: 500; stepSize: 10
                             value: Math.round((root.options.margin_mm || 0) * 10)
                             validator: DoubleValidator { bottom: 0; top: 50; decimals: 1; notation: DoubleValidator.StandardNotation }
@@ -329,7 +373,32 @@ ShapeDialog {
                             onValueModified: root.setOption("margin_mm", value / 10)
                         }
                     }
-                    Label { Layout.fillWidth: true; text: qsTr("The paper margin is the minimum blank space outside the front cut lines."); color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 6
+                        ShapeButton {
+                            objectName: "cardPrintFitPaper"
+                            Layout.preferredWidth: 1
+                            expanded: true; quiet: true; compact: true
+                            text: qsTr("Fit to paper")
+                            selected: root.gridColumns > 0
+                            onClicked: if (!selected) root.chooseGrid(printColumns.value, printRows.value)
+                        }
+                        ShapeButton {
+                            objectName: "cardPrintActualSize"
+                            Layout.preferredWidth: 1
+                            expanded: true; quiet: true; compact: true
+                            text: qsTr("Fixed card size")
+                            selected: root.gridColumns === 0
+                            onClicked: root.useFixedSize()
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.gridColumns > 0
+                            ? qsTr("Cards scale proportionally to fill the available space for the chosen grid.")
+                            : qsTr("Fixed-size cards stay centered. Larger margins may fit fewer cards on a sheet.")
+                        color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap
+                    }
                     Label { text: qsTr("Print sides"); color: Theme.text; font.weight: Font.DemiBold; Layout.topMargin: 4 }
                     ShapeComboBox {
                         objectName: "cardPrintSides"; Layout.fillWidth: true
@@ -398,21 +467,15 @@ ShapeDialog {
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 3
                             Label { text: qsTr("Columns"); color: Theme.muted; font.pixelSize: 11 }
-                            ShapeSpinBox { objectName: "cardPrintColumns"; Layout.fillWidth: true; from: 1; to: 8; value: root.gridColumns || root.controller.plan.columns || 3; onValueModified: root.chooseGrid(value, root.gridRows || root.controller.plan.rows || 3) }
+                            ShapeSpinBox { id: printColumns; objectName: "cardPrintColumns"; Layout.fillWidth: true; from: 1; to: 8; value: root.gridColumns || root.controller.plan.columns || 3; onValueModified: root.chooseGrid(value, printRows.value) }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 3
                             Label { text: qsTr("Rows"); color: Theme.muted; font.pixelSize: 11 }
-                            ShapeSpinBox { objectName: "cardPrintRows"; Layout.fillWidth: true; from: 1; to: 8; value: root.gridRows || root.controller.plan.rows || 3; onValueModified: root.chooseGrid(root.gridColumns || root.controller.plan.columns || 3, value) }
+                            ShapeSpinBox { id: printRows; objectName: "cardPrintRows"; Layout.fillWidth: true; from: 1; to: 8; value: root.gridRows || root.controller.plan.rows || 3; onValueModified: root.chooseGrid(printColumns.value, value) }
                         }
                     }
-                    Label {
-                        Layout.fillWidth: true
-                        text: root.gridColumns > 0 ? qsTr("Cards fit proportionally inside this grid.") : qsTr("Using a fixed card size; the sheet fills automatically.")
-                        color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap
-                    }
                     Label { Layout.fillWidth: true; text: qsTr("Cards sit together with a thin seam for light gray dashed cut lines."); color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap }
-                    ShapeButton { objectName: "cardPrintActualSize"; text: qsTr("Use a fixed card size"); quiet: true; selected: root.gridColumns === 0; onClicked: root.useFixedSize() }
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
                     ShapeButton { objectName: "cardPrintAdvanced"; compact: true; quiet: true; iconSize: 15; iconSource: "../../icons/settings.svg"; text: root.advanced ? qsTr("Hide fine adjustments") : qsTr("Fine adjustments…"); onClicked: root.advanced = !root.advanced }
                     ColumnLayout {
@@ -499,6 +562,46 @@ ShapeDialog {
                         asynchronous: true; cache: false
                         visible: root.controller.ready && !root.controller.loadingPage
                             && !root.controller.pagePreviewError.length && status === Image.Ready
+                    }
+                    Item {
+                        id: marginGuide
+                        objectName: "cardPrintMarginGuide"
+                        readonly property real sheetWidthMm: Number(root.controller.plan.sheet_width_mm) || 0
+                        readonly property real sheetHeightMm: Number(root.controller.plan.sheet_height_mm) || 0
+                        readonly property real marginMm: Number(root.controller.plan.options?.margin_mm) || 0
+                        readonly property real horizontalInset: sheetWidthMm > 0 ? marginMm * sheetImage.paintedWidth / sheetWidthMm : 0
+                        readonly property real verticalInset: sheetHeightMm > 0 ? marginMm * sheetImage.paintedHeight / sheetHeightMm : 0
+                        x: sheetImage.x + (sheetImage.width - sheetImage.paintedWidth) / 2 + horizontalInset
+                        y: sheetImage.y + (sheetImage.height - sheetImage.paintedHeight) / 2 + verticalInset
+                        width: Math.max(0, sheetImage.paintedWidth - 2 * horizontalInset)
+                        height: Math.max(0, sheetImage.paintedHeight - 2 * verticalInset)
+                        visible: sheetImage.visible && sheetWidthMm > 0 && sheetHeightMm > 0
+                            && root.controller.pageSide !== "back"
+                        Repeater {
+                            objectName: "cardPrintMarginCorners"
+                            model: [Qt.TopLeftCorner, Qt.TopRightCorner, Qt.BottomLeftCorner, Qt.BottomRightCorner]
+                            delegate: Item {
+                                id: corner
+                                required property int modelData
+                                readonly property bool atRight: modelData === Qt.TopRightCorner || modelData === Qt.BottomRightCorner
+                                readonly property bool atBottom: modelData === Qt.BottomLeftCorner || modelData === Qt.BottomRightCorner
+                                readonly property color lineColor: "#7e828a"
+                                x: atRight ? marginGuide.width : 0
+                                y: atBottom ? marginGuide.height : 0
+                                Rectangle {
+                                    x: corner.atRight ? -1 : 1 - width
+                                    y: corner.atBottom ? -1 : 0
+                                    width: Theme.spaceSm + 1; height: 1
+                                    color: corner.lineColor
+                                }
+                                Rectangle {
+                                    x: corner.atRight ? -1 : 0
+                                    y: corner.atBottom ? -1 : 1 - height
+                                    width: 1; height: Theme.spaceSm + 1
+                                    color: corner.lineColor
+                                }
+                            }
+                        }
                     }
                     Rectangle {
                         visible: !sheetImage.source.toString().length

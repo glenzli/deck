@@ -7,6 +7,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
+#include <QImage>
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -387,6 +388,8 @@ bool CodexArtworkController::startFromChat(
         kind = Reference::Current;
     else if (referenceKind == "attachment")
         kind = Reference::Attachment;
+    else if (referenceKind == "use_attachment")
+        kind = Reference::DirectAttachment;
     return startJob(requestId, cardId, expectedDraftDigest, prompt, kind, attachmentData);
 }
 
@@ -402,12 +405,13 @@ bool CodexArtworkController::startJob(
         return false;
     resetResult();
     chatRequestId_ = requestId;
-    program_ = executable();
-    if (program_.isEmpty()) {
+    const bool direct = referenceKind == Reference::DirectAttachment;
+    if (!direct) program_ = executable();
+    if (!direct && program_.isEmpty()) {
         fail(tr("Install Codex CLI or choose its executable in Deck settings."));
         return false;
     }
-    if (prompt.trimmed().isEmpty() || prompt.toUtf8().size() > promptLimit) {
+    if ((!direct && prompt.trimmed().isEmpty()) || prompt.toUtf8().size() > promptLimit) {
         fail(tr("Enter an image prompt of up to 24 KiB."));
         return false;
     }
@@ -437,7 +441,7 @@ bool CodexArtworkController::startJob(
     if (referenceKind == Reference::Invalid
         || ((referenceKind == Reference::None || referenceKind == Reference::Current)
             && !reference.isEmpty())
-        || (referenceKind == Reference::Attachment && reference.isEmpty())) {
+        || ((referenceKind == Reference::Attachment || direct) && reference.isEmpty())) {
         fail(tr("Choose one artwork reference for this request."));
         return false;
     }
@@ -493,7 +497,7 @@ bool CodexArtworkController::startJob(
                     } catch (const std::exception&) {
                         return QString{};
                     }
-                } else if (referenceKind == Reference::Attachment) {
+                } else if (referenceKind == Reference::Attachment || referenceKind == Reference::DirectAttachment) {
                     constexpr QStringView png = u"data:image/png;base64,";
                     constexpr QStringView jpeg = u"data:image/jpeg;base64,";
                     if (reference.startsWith(png)) {
@@ -509,6 +513,17 @@ bool CodexArtworkController::startJob(
                 const auto format = imageFormat(bytes, false);
                 if (format.isEmpty() || (!expectedFormat.isEmpty() && format != expectedFormat))
                     return QString{};
+                if (referenceKind == Reference::DirectAttachment) {
+                    if (format == "jpeg") {
+                        const auto image = QImage::fromData(bytes, "JPEG");
+                        bytes.clear();
+                        QBuffer output(&bytes);
+                        if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG"))
+                            return QString{};
+                    }
+                    const auto path = files->filePath("attached-" + target.card + ".png");
+                    return bytes.size() <= imageLimit && saveFile(path, bytes) ? path : QString{};
+                }
                 const auto path = files->filePath("input/reference." + QString::fromLatin1(format));
                 return saveFile(path, bytes) ? path : QString{};
             }
@@ -540,6 +555,17 @@ void CodexArtworkController::finishReference() {
                 : tr("Choose a readable PNG or JPEG reference up to 20 MiB and 4096 pixels per "
                      "side.")
         );
+        return;
+    }
+    if (referenceKind_ == Reference::DirectAttachment) {
+        const auto bytes = readImage(path);
+        if (bytes.isEmpty()) {
+            fail(tr("Deck could not read the attached artwork."));
+            return;
+        }
+        png_ = path;
+        candidateHash_ = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+        renderCandidate();
         return;
     }
     input_.append(QJsonObject{{"type", "localImage"}, {"path", path}});

@@ -31,7 +31,7 @@ void CardKitController::clear() {
     setAcceptedCurrent(false);
     error_.clear();
     status_.clear();
-    invalidateReview();
+    invalidateDraft();
     emit documentChanged();
     emit draftsChanged();
     emit statusChanged();
@@ -60,10 +60,18 @@ void CardKitController::invalidateReview() {
     preview_ = {};
     emit previewChanged();
 }
+void CardKitController::invalidateDraft() {
+    ++draft_generation_;
+    invalidateReview();
+    emit draftGenerationChanged();
+}
 void CardKitController::setDraft(const QJsonObject& value) {
     if (value["artifact_id"].toString().isEmpty() || value["draft_digest"].toString().isEmpty()
         || !value["composition"].isObject())
         throw std::runtime_error("incomplete card kit draft");
+    const bool changed = draft_["artifact_id"] != value["artifact_id"]
+                         || draft_["draft_digest"] != value["draft_digest"]
+                         || draft_["expected_head"] != value["expected_head"];
     draft_ = value;
     error_.clear();
     status_.clear();
@@ -74,6 +82,10 @@ void CardKitController::setDraft(const QJsonObject& value) {
             emit draftsChanged();
             break;
         }
+    }
+    if (changed) {
+        ++draft_generation_;
+        emit draftGenerationChanged();
     }
     emit documentChanged();
     emit statusChanged();
@@ -203,6 +215,69 @@ bool CardKitController::save(const QVariantMap& composition) {
         );
     }
 }
+QVariantMap CardKitController::frameGeometry() {
+    try {
+        return action({{"action", "frame_geometry"}, {"artifact_id", draft_["artifact_id"]},
+                       {"draft_digest", draft_["draft_digest"]}}).toVariantMap();
+    } catch (const std::exception& error) {
+        fail(QT_TR_NOOP("Could not read the shared frame."), error);
+        return {};
+    }
+}
+
+QVariantMap CardKitController::frameSource(int offset) {
+    if (offset < 0)
+        return {};
+    try {
+        return action({{"action", "frame_source"}, {"artifact_id", draft_["artifact_id"]},
+                       {"draft_digest", draft_["draft_digest"]}, {"offset", offset}}).toVariantMap();
+    } catch (const std::exception& error) {
+        fail(QT_TR_NOOP("Could not read the shared frame."), error);
+        return {};
+    }
+}
+
+bool CardKitController::validateDraft(const QVariantMap& composition) {
+    try {
+        return action({{"action", "draft_validate"}, {"artifact_id", draft_["artifact_id"]},
+                       {"draft_digest", draft_["draft_digest"]},
+                       {"composition", QJsonObject::fromVariantMap(composition)}})["valid"].toBool();
+    } catch (const std::exception& error) {
+        return fail(QT_TR_NOOP("This proposal is incompatible with the current card set."), error);
+    }
+}
+
+QVariantMap CardKitController::previewFrame(const QString& cardId, const QVariantList& patches) {
+    try {
+        auto result = action({{"action", "frame_preview"}, {"artifact_id", draft_["artifact_id"]},
+                              {"draft_digest", draft_["draft_digest"]}, {"card_id", cardId},
+                              {"patches", QJsonArray::fromVariantList(patches)}});
+        result["image"] = "data:image/svg+xml;base64,"
+                          + QString::fromLatin1(result.take("svg").toString().toUtf8().toBase64());
+        return result.toVariantMap();
+    } catch (const std::exception& error) {
+        fail(QT_TR_NOOP("Could not preview this shared frame change."), error);
+        return {};
+    }
+}
+
+bool CardKitController::applyFrame(const QString& digest, const QString& previewDigest,
+                                   const QVariantList& patches) {
+    if (version_task_ || draft_["draft_digest"].toString() != digest)
+        return false;
+    try {
+        const auto result = action({{"action", "frame_apply"}, {"artifact_id", draft_["artifact_id"]},
+                                    {"draft_digest", digest}, {"preview_digest", previewDigest},
+                                    {"patches", QJsonArray::fromVariantList(patches)}});
+        invalidateReview();
+        setAcceptedCurrent(false);
+        setDraft(result["draft"].toObject());
+        return true;
+    } catch (const std::exception& error) {
+        return fail(QT_TR_NOOP("Could not apply this shared frame change."), error);
+    }
+}
+
 bool CardKitController::review(const QString& cardId) {
     if (version_task_)
         return false;

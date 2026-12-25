@@ -11,6 +11,7 @@
 #include <QSaveFile>
 #include <QStringList>
 #include <QUuid>
+#include <cmath>
 
 namespace {
 constexpr auto schema = "deck.codex-conversation/1";
@@ -73,11 +74,27 @@ bool objectList(const QJsonValue& value, qsizetype limit) {
     return true;
 }
 
+bool validUsage(const QJsonObject& usage) {
+    static const QStringList counts{"totalTokens", "inputTokens", "cachedInputTokens",
+        "cacheWriteInputTokens", "outputTokens", "reasoningOutputTokens", "contextWindow", "contextTokens",
+        "windowDurationMins", "resetsAt"};
+    for (auto item = usage.constBegin(); item != usage.constEnd(); ++item) {
+        const auto value = item.value().toDouble(-1);
+        if (item.key() == "quotaRemaining") {
+            if (!(value >= 0 && value <= 100)) return false;
+        } else if (!counts.contains(item.key()) || !(value >= 0 && value <= 9'007'199'254'740'991.0)
+                   || std::floor(value) != value) {
+            return false;
+        }
+    }
+    return !usage.isEmpty();
+}
+
 bool validMessage(const QJsonObject& message) {
     // Persist display metadata only. Image attachments and actionable preview handles are
     // session-local; they must never become available by loading an earlier conversation.
     static const QStringList
-        keys{"role", "text", "requestId", "scope", "selectedIds", "targetNames", "hadAttachments"};
+        keys{"role", "text", "requestId", "scope", "selectedIds", "targetNames", "hadAttachments", "usage"};
     for (auto item = message.constBegin(); item != message.constEnd(); ++item)
         if (!keys.contains(item.key()))
             return false;
@@ -88,7 +105,8 @@ bool validMessage(const QJsonObject& message) {
         || (message.contains("requestId") && !validIdentifier(message.value("requestId"), true))
         || (message.contains("scope") && !validIdentifier(message.value("scope")))
         || (message.contains("selectedIds") && !identifierList(message.value("selectedIds"), 64))
-        || (message.contains("hadAttachments") && !message.value("hadAttachments").isBool()))
+        || (message.contains("hadAttachments") && !message.value("hadAttachments").isBool())
+        || (message.contains("usage") && (role == "user" || !validUsage(message.value("usage").toObject()))))
         return false;
     if (message.contains("targetNames")) {
         const auto names = message.value("targetNames");

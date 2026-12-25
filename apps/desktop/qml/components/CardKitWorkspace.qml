@@ -17,6 +17,8 @@ Page {
     required property CodexChatController codexChat
     required property CodexConversationStore conversationStore
     property bool chatReturnSends: true
+    property bool autoSaveVersions: false
+    property bool autoSavePaused: false
     required property CardLayoutPresetStore layoutPresets
     property var composition: ({cards: []})
     property string selectedCardId: ""
@@ -44,6 +46,17 @@ Page {
     readonly property bool canSaveVersion: visible && !versionSaving && !controller.reviewing && !printDialog.visible
         && !cardPrint.running
         && !!draftSnapshot.artifact_id && (dirty || !controller.currentAccepted)
+    property string automaticSaveDigest: ""
+    readonly property bool automaticSaveReady: autoSaveVersions && !autoSavePaused && canSaveVersion
+        && currentSession && !loadingKit && !dirty && automaticSaveDigest.length > 0
+        && automaticSaveDigest === thumbnailDraftDigest && !chatPresentationBusy
+        && !chatActions.working && !chatActions.awaitingDraftDecision && !codexChat.busy
+        && !codexArtwork.busy && !codexArtwork.canApply && !cardPrint.preparing
+        && !blockEditor.gestureActive && blockEditor.pendingLayout === null
+    onAutoSaveVersionsChanged: automaticSaveDigest = autoSaveVersions && currentSession
+        && !controller.currentAccepted ? thumbnailDraftDigest : ""
+    onAutomaticSaveReadyChanged: scheduleAutomaticVersion()
+    onAutomaticSaveDigestChanged: scheduleAutomaticVersion()
     readonly property bool canUndoDraft: !versionSaving && history.canUndo
     readonly property bool canRedoDraft: !versionSaving && history.canRedo
     readonly property string templateDraftError: dirty ? templateTextError(composition) : ""
@@ -159,7 +172,7 @@ Page {
 
     component InspectorTab: TabButton {
         id: tab
-        implicitHeight: 40
+        implicitHeight: 38
         padding: 0
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
@@ -279,7 +292,7 @@ Page {
         layoutBatchUndo = null
         composition = next; dirty = true; localError = ""
         if (wasSearchingForSelection && currentCard && !visibleRows.some(row => row.card.id === selectedCardId)) cardQuery = ""
-        controller.invalidateReview(); saveTimer.restart()
+        controller.invalidateDraft(); saveTimer.restart()
         return true
     }
     function saveEdit(next, batchId = "") {
@@ -297,13 +310,22 @@ Page {
         if (visible) previewTimer.restart()
         return true
     }
+    function applySharedFrame(digest, previewDigest, patches, batchId) {
+        const before = composition, cardId = selectedCardId
+        if (dirty || versionSaving || !controller.applyFrame(digest, previewDigest, patches)) return false
+        history.remember(before, cardId, "", batchId)
+        layoutBatchUndo = null
+        localError = ""
+        previewTimer.restart()
+        return true
+    }
     function restoreDraft(redo) {
         if (versionSaving) return false
         return history.restore(redo, composition, selectedCardId, (snapshot, cardId) => {
             saveTimer.stop()
             if (templateTextError(snapshot).length) {
                 composition = snapshot; dirty = true
-                controller.invalidateReview()
+                controller.invalidateDraft()
             } else if (!controller.save(snapshot)) {
                 if (dirty) saveTimer.restart()
                 return false
@@ -503,6 +525,7 @@ Page {
         if (artifactId && flush() && loadKit(artifactId)) clearCardFilter()
     }
     function loadKit(artifactId) {
+        automaticSaveDigest = ""
         previewTimer.stop(); loadingKit = true
         const loaded = artifactId ? controller.load(artifactId) : controller.beginNew()
         if (loaded) {
@@ -800,6 +823,11 @@ Page {
         localError = ""
         return controller.currentAccepted || controller.hasReview ? openPrintLayout() : startCardReview(true)
     }
+    function dismissPrintLayout() {
+        if (!printDialog.visible) return false
+        printDialog.closeLayout()
+        return true
+    }
     function openPrintLayout(preflight = null) {
         const preview = controller.preview
         if (!preflight && !controller.currentAccepted) {
@@ -830,7 +858,13 @@ Page {
         return controller.reviewAsync(printDialog.selectedCardId)
     }
     function saveVersion() {
-        return canSaveVersion && flush() && controller.saveVersion(selectedCardId)
+        if (!canSaveVersion || !flush() || !controller.saveVersion(selectedCardId)) return false
+        automaticSaveDigest = ""
+        return true
+    }
+    function scheduleAutomaticVersion() {
+        if (automaticSaveReady) automaticVersionTimer.restart()
+        else automaticVersionTimer.stop()
     }
     function exportAcceptedFiles() {
         if (!flush() || !controller.canExport) return false
@@ -993,6 +1027,8 @@ Page {
         else if (attentionOnly) Qt.callLater(revealRepairedCard)
     }
     onThumbnailDraftDigestChanged: {
+        if (autoSaveVersions && currentSession && !loadingKit && !versionSaving)
+            automaticSaveDigest = thumbnailDraftDigest
         if (pendingReview && pendingReview.target.draft_digest !== thumbnailDraftDigest) pendingReview = null
         previewTimer.restart()
         thumbnailTimer.restart()
@@ -1036,6 +1072,7 @@ Page {
         function onProjectChanged() {
             if (root.sessionProject !== root.backend.projectId || root.sessionPath !== root.backend.bundlePath) {
                 addMenu.close(); imageMenu.close(); cardActions.close()
+                root.automaticSaveDigest = ""
                 saveTimer.stop(); previewTimer.stop(); root.dirty = false; root.close()
                 assistantDialog.close(); root.assistant.discard()
                 presetSave.close(); batchLayout.close(); backImport.close(); root.layoutBatchUndo = null; root.cardRemoval = null
@@ -1081,6 +1118,15 @@ Page {
     Shortcut { sequences: [StandardKey.Undo]; enabled: root.visible && root.canUndoDraft && !chatPanel.usesPromptUndo; onActivated: root.restoreDraft(false) }
     Shortcut { sequences: [StandardKey.Redo]; enabled: root.visible && root.canRedoDraft && !chatPanel.usesPromptRedo; onActivated: root.restoreDraft(true) }
     Timer { id: saveTimer; interval: 500; onTriggered: root.flush() }
+    Timer {
+        id: automaticVersionTimer
+        interval: 2000
+        onTriggered: {
+            if (!root.automaticSaveReady) return
+            root.automaticSaveDigest = ""
+            root.saveVersion()
+        }
+    }
     Timer {
         id: previewTimer
         interval: 0
@@ -1247,9 +1293,9 @@ Page {
                     ListView {
                         id: cardList
                         objectName: "cardKitCardList"
-                        readonly property int rowHeight: root.narrowWorkbench ? 70 : 76
+                        readonly property int rowHeight: root.narrowWorkbench ? 66 : 72
                         Layout.fillWidth: true; Layout.fillHeight: true
-                        model: root.visibleRows; spacing: 4; clip: true
+                        model: root.visibleRows; spacing: 3; clip: true
                         currentIndex: root.visibleRows.findIndex(row => row.card.id === root.selectedCardId)
                         activeFocusOnTab: true
                         // Route navigation through selectedCardId to keep the editor and list in sync.
@@ -1296,7 +1342,7 @@ Page {
                             objectName: "cardKitRow-" + (cardRow.card.id || "")
                             required property var modelData
                             readonly property var card: modelData.card
-                            width: ListView.view.width; height: cardList.rowHeight; padding: 7; hoverEnabled: true
+                            width: ListView.view.width; height: cardList.rowHeight; padding: 6; hoverEnabled: true
                             onClicked: {
                                 if (!cardRow.card.id) return
                                 cardList.forceActiveFocus(Qt.MouseFocusReason)
@@ -1307,7 +1353,7 @@ Page {
                                 color: root.selectedCardId === cardRow.card.id ? Theme.accentSoft : cardRow.hovered ? Theme.surfaceSubtle : "transparent"
                             }
                             contentItem: RowLayout {
-                                spacing: 10
+                                spacing: 8
                                 ShapeCheckBox {
                                     objectName: "deckCodexChatSelectCard"
                                     readonly property string cardId: cardRow.card.id || ""
@@ -1320,8 +1366,8 @@ Page {
                                     onToggled: chatPanel.setCardSelected(cardId, checked)
                                 }
                                 Rectangle {
-                                    Layout.preferredWidth: root.narrowWorkbench ? 40 : 44
-                                    Layout.preferredHeight: root.narrowWorkbench ? 56 : 62
+                                    Layout.preferredWidth: root.narrowWorkbench ? 38 : 42
+                                    Layout.preferredHeight: root.narrowWorkbench ? 54 : 60
                                     radius: 4; color: Theme.panelRaised; border.color: Theme.border
                                     CardPreviewImage {
                                         id: thumbnail
@@ -1348,7 +1394,7 @@ Page {
                                     Label { Layout.fillWidth: true; text: root.cardName(cardRow.card); textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.text; font.pixelSize: Theme.fontBody; font.weight: root.selectedCardId === cardRow.card.id ? Font.Medium : Font.Normal }
                                     RowLayout {
                                         Layout.fillWidth: true; Layout.preferredHeight: 24; spacing: 4
-                                        Label { objectName: "cardKitPosition-" + cardRow.card.id; text: String(cardRow.modelData.position).padStart(2, "0") + "  ·  ×" + (cardRow.card.quantity || 1); color: Theme.muted; font.pixelSize: 10 }
+                                        Label { objectName: "cardKitPosition-" + cardRow.card.id; text: String(cardRow.modelData.position).padStart(2, "0") + "  ·  ×" + (cardRow.card.quantity || 1); color: Theme.muted; font.pixelSize: Theme.fontMeta }
                                         Rectangle { implicitWidth: 5; implicitHeight: 5; radius: 3; color: Theme.warning; visible: root.cardNeedsAttention(cardRow.card) }
                                         Item { Layout.fillWidth: true }
                                         ShapeIconButton {
@@ -1375,9 +1421,9 @@ Page {
             ColumnLayout {
                 Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
                 Rectangle {
-                    Layout.fillWidth: true; implicitHeight: 56; color: Theme.canvas
+                    Layout.fillWidth: true; implicitHeight: 52; color: Theme.canvas
                     RowLayout {
-                        anchors.fill: parent; anchors.leftMargin: 22; anchors.rightMargin: 18
+                        anchors.fill: parent; anchors.leftMargin: 18; anchors.rightMargin: 16
                         spacing: 7
                         ColumnLayout {
                             Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 2
@@ -1409,11 +1455,6 @@ Page {
                         && !previewUnavailable && !cardFace.retainedSource.length
                     Layout.fillWidth: true; Layout.fillHeight: true
                     color: Theme.canvas
-                    Rectangle {
-                        anchors.centerIn: parent; anchors.verticalCenterOffset: 3
-                        width: cardFace.paintedWidth + 2; height: cardFace.paintedHeight + 2
-                        radius: 3; visible: !!cardFace.retainedSource.length; color: Theme.shadowSoft
-                    }
                     CardPreviewImage {
                         id: cardFace
                         objectName: "cardKitPreviewImage"
@@ -2070,6 +2111,7 @@ Page {
     }
     CardPrintDialog {
         id: printDialog
+        parent: root
         backend: root.backend; controller: root.cardPrint
         acceptDraft: target => root.adoptPrintDraft(target)
         onEditCardRequested: cardId => { if (root.revealCard(cardId)) { root.showCardContent(); root.localError = "" } }
@@ -2151,47 +2193,50 @@ Page {
             ScrollView {
                 id: previewScroll
                 Layout.fillWidth: true; Layout.fillHeight: true
-                contentWidth: largePreview.showsArtwork ? Math.max(availableWidth, largeImage.width) : largeImage.width
-                contentHeight: largePreview.showsArtwork ? Math.max(availableHeight, largeImage.height) : largeImage.height
                 clip: true
                 background: Rectangle { color: Theme.panelInset; radius: Theme.controlRadius }
                 function resetPosition() {
-                    contentItem.contentX = 0
-                    contentItem.contentY = 0
+                    previewViewport.contentX = 0
+                    previewViewport.contentY = 0
                 }
-                Image {
-                    id: largeImage
-                    objectName: "cardKitLargeImage"
-                    readonly property int displayWidth: largePreview.showsArtwork ? Math.max(1, largePreview.artworkSize.width) : largePreview.canvasWidth
-                    readonly property int displayHeight: largePreview.showsArtwork ? Math.max(1, largePreview.artworkSize.height) : largePreview.canvasHeight
-                    readonly property real fitScale: Math.min(largePreview.showsArtwork ? Infinity : 1,
-                        previewScroll.availableWidth / displayWidth, previewScroll.availableHeight / displayHeight)
-                    x: largePreview.showsArtwork ? Math.max(0, (previewScroll.availableWidth - width) / 2) : 0
-                    y: largePreview.showsArtwork ? Math.max(0, (previewScroll.availableHeight - height) / 2) : 0
-                    width: displayWidth * (largePreview.actualSize ? 1 : fitScale)
-                    height: displayHeight * (largePreview.actualSize ? 1 : fitScale)
-                    source: largePreview.showsArtwork && !largePreview.previewStillCurrent ? "" : largePreview.previewSource
-                    sourceSize: largePreview.showsArtwork ? Qt.size(-1, -1) : root.previewRasterSize(width, height,
-                        Qt.size(largePreview.canvasWidth, largePreview.canvasHeight), Screen.devicePixelRatio)
-                    fillMode: Image.PreserveAspectFit
-                    visible: !largePreview.showsArtwork || largePreview.artworkSize.width > 0
-                    asynchronous: largePreview.showsArtwork
-                    cache: false
-                    Accessible.name: largePreview.showsArtwork ? qsTr("Candidate artwork") : qsTr("Card preview")
-                    onStatusChanged: if (status === Image.Ready && largePreview.showsArtwork)
-                        Qt.callLater(largePreview.readArtworkSize)
-                }
-                BusyIndicator {
-                    anchors.centerIn: parent
-                    running: largePreview.showsArtwork && largeImage.status === Image.Loading
-                    visible: running
-                    Accessible.ignored: true
-                }
-                Label {
-                    anchors.centerIn: parent
-                    visible: largePreview.showsArtwork && largeImage.status === Image.Error
-                    text: qsTr("Preview unavailable")
-                    color: Theme.muted
+                Flickable {
+                    id: previewViewport
+                    contentWidth: Math.max(width, largeImage.width)
+                    contentHeight: Math.max(height, largeImage.height)
+                    Image {
+                        id: largeImage
+                        objectName: "cardKitLargeImage"
+                        readonly property int displayWidth: largePreview.showsArtwork ? Math.max(1, largePreview.artworkSize.width) : largePreview.canvasWidth
+                        readonly property int displayHeight: largePreview.showsArtwork ? Math.max(1, largePreview.artworkSize.height) : largePreview.canvasHeight
+                        readonly property real fitScale: Math.min(largePreview.showsArtwork ? Infinity : 1,
+                            previewViewport.width / displayWidth, previewViewport.height / displayHeight)
+                        x: Math.max(0, (previewViewport.width - width) / 2)
+                        y: Math.max(0, (previewViewport.height - height) / 2)
+                        width: displayWidth * (largePreview.actualSize ? 1 : fitScale)
+                        height: displayHeight * (largePreview.actualSize ? 1 : fitScale)
+                        source: largePreview.showsArtwork && !largePreview.previewStillCurrent ? "" : largePreview.previewSource
+                        sourceSize: largePreview.showsArtwork ? Qt.size(-1, -1) : root.previewRasterSize(width, height,
+                            Qt.size(largePreview.canvasWidth, largePreview.canvasHeight), Screen.devicePixelRatio)
+                        fillMode: Image.PreserveAspectFit
+                        visible: !largePreview.showsArtwork || largePreview.artworkSize.width > 0
+                        asynchronous: largePreview.showsArtwork
+                        cache: false
+                        Accessible.name: largePreview.showsArtwork ? qsTr("Candidate artwork") : qsTr("Card preview")
+                        onStatusChanged: if (status === Image.Ready && largePreview.showsArtwork)
+                            Qt.callLater(largePreview.readArtworkSize)
+                    }
+                    BusyIndicator {
+                        anchors.centerIn: parent
+                        running: largePreview.showsArtwork && largeImage.status === Image.Loading
+                        visible: running
+                        Accessible.ignored: true
+                    }
+                    Label {
+                        anchors.centerIn: parent
+                        visible: largePreview.showsArtwork && largeImage.status === Image.Error
+                        text: qsTr("Preview unavailable")
+                        color: Theme.muted
+                    }
                 }
             }
             ShapeButton {

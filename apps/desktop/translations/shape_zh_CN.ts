@@ -337,6 +337,30 @@
             <translation>请先在卡背编辑器中选择“图片”，再调整适配方式或背景色。</translation>
         </message>
         <message>
+            <source>Deck could not match the frame edit to the shared shapes in this request.</source>
+            <translation>Deck 无法将外框修改匹配到本次请求中的共享图形。</translation>
+        </message>
+        <message>
+            <source>This edit uses a field that is unavailable in the current card set.</source>
+            <translation>这项修改引用了当前卡组没有的字段。</translation>
+        </message>
+        <message>
+            <source>Choose an accepted image or text material from this project.</source>
+            <translation>请选择此项目中已采用的图片或文本素材。</translation>
+        </message>
+        <message>
+            <source>The card set already matches those changes.</source>
+            <translation>卡组已符合这些修改。</translation>
+        </message>
+        <message>
+            <source>Deck could not validate this card set edit.</source>
+            <translation>Deck 无法验证这项卡组修改。</translation>
+        </message>
+        <message>
+            <source>Ask Codex to retry the edit with Deck’s editor tools.</source>
+            <translation>请让 Codex 使用 Deck 的编辑工具重试。</translation>
+        </message>
+        <message>
             <source>Deck could not validate this response. Try again with a more specific request.</source>
             <translation>Deck 无法验证此回复。请将要求写得更具体后重试。</translation>
         </message>
@@ -543,8 +567,58 @@
             <translation>卡背出血 %1 毫米 · %2 · 背面水平偏移 %3 毫米，垂直偏移 %4 毫米。</translation>
         </message>
         <message>
+            <source>Deck could not preview the shared frame.</source>
+            <translation>Deck 无法预览共享外框。</translation>
+        </message>
+        <message numerus="yes">
+            <source>Shared frame preview · %n card(s)</source>
+            <translation>
+                <numerusform>共享外框预览 · %n 张卡</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Kept the previous shared frame.</source>
+            <translation>已保留原来的共享外框。</translation>
+        </message>
+        <message>
+            <source>Deck could not save the shared frame.</source>
+            <translation>Deck 无法保存共享外框。</translation>
+        </message>
+        <message numerus="yes">
+            <source>Updated the shared frame for %n card(s).</source>
+            <translation>
+                <numerusform>已更新 %n 张卡的共享外框。</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Review card set edits</source>
+            <translation>确认卡组修改</translation>
+        </message>
+        <message numerus="yes">
+            <source>Shared settings affect all %n card(s).</source>
+            <translation>
+                <numerusform>共享设置会影响全部 %n 张卡。</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Card order will change.</source>
+            <translation>卡片顺序将改变。</translation>
+        </message>
+        <message>
+            <source>Kept the card set unchanged.</source>
+            <translation>已保留原来的卡组。</translation>
+        </message>
+        <message>
+            <source>Applied the reviewed card set edits.</source>
+            <translation>已应用确认的卡组修改。</translation>
+        </message>
+        <message>
             <source>Stopped waiting for Codex.</source>
             <translation>已停止等待 Codex。</translation>
+        </message>
+        <message>
+            <source>Deck is still finishing another operation. Try again when it completes.</source>
+            <translation>Deck 正在完成另一项操作。完成后请重试。</translation>
         </message>
         <message>
             <source>%1 · %2</source>
@@ -591,6 +665,10 @@
         <message>
             <source>Attach exactly one PNG or JPEG for the artwork reference.</source>
             <translation>请添加一张 PNG 或 JPEG 图片作为插图参考。</translation>
+        </message>
+        <message>
+            <source>The reference card changed. Send the request again from the intended card.</source>
+            <translation>当前参照卡片已切换。请在目标卡片上重新发送。</translation>
         </message>
         <message>
             <source>Deck found no card content or layout issues.</source>
@@ -962,6 +1040,22 @@
         <message>
             <source>Could not save this draft. Keep this window open and copy your text before reopening the project.</source>
             <translation>无法保存草稿。请保持此窗口打开，并在重新打开项目前复制当前文字。</translation>
+        </message>
+        <message>
+            <source>Could not read the shared frame.</source>
+            <translation>无法读取共享外框。</translation>
+        </message>
+        <message>
+            <source>This proposal is incompatible with the current card set.</source>
+            <translation>这项修改与当前卡组不兼容。</translation>
+        </message>
+        <message>
+            <source>Could not preview this shared frame change.</source>
+            <translation>无法预览这次共享外框修改。</translation>
+        </message>
+        <message>
+            <source>Could not apply this shared frame change.</source>
+            <translation>无法应用这次共享外框修改。</translation>
         </message>
         <message>
             <source>Check every card before using this version.</source>
@@ -2347,6 +2441,14 @@
             <translation>US Letter · 8.5 × 11 英寸</translation>
         </message>
         <message>
+            <source>Minimum paper margin (mm)</source>
+            <translation>最小纸张边距（毫米）</translation>
+        </message>
+        <message>
+            <source>Fixed-size cards stay centered. Larger margins may fit fewer cards on a sheet.</source>
+            <translation>固定尺寸的卡片居中排版。边距增大时，每页张数可能减少。</translation>
+        </message>
+        <message>
             <source>Back bleed (mm)</source>
             <translation>卡背出血（毫米）</translation>
         </message>
@@ -2387,20 +2489,8 @@
             <translation>行数</translation>
         </message>
         <message>
-            <source>Cards fit proportionally inside this grid.</source>
-            <translation>自动按卡面比例适配所选行列。</translation>
-        </message>
-        <message>
-            <source>Using a fixed card size; the sheet fills automatically.</source>
-            <translation>使用固定卡片尺寸，自动计算每页张数。</translation>
-        </message>
-        <message>
             <source>Cards sit together with a thin seam for light gray dashed cut lines.</source>
             <translation>卡片紧贴排列，细缝中使用浅灰色虚线标示裁切位置。</translation>
-        </message>
-        <message>
-            <source>Use a fixed card size</source>
-            <translation>按固定卡片尺寸排版</translation>
         </message>
         <message>
             <source>Hide fine adjustments</source>
@@ -2475,10 +2565,6 @@
             <translation>导出 PDF…</translation>
         </message>
         <message>
-            <source>Paper margin (mm)</source>
-            <translation>纸张边距（毫米）</translation>
-        </message>
-        <message>
             <source>Sheet preview</source>
             <translation>整页预览</translation>
         </message>
@@ -2507,12 +2593,24 @@
             <translation>拼版并导出 PDF</translation>
         </message>
         <message>
+            <source>Close print preview</source>
+            <translation>关闭拼版预览</translation>
+        </message>
+        <message>
             <source>The draft could not be adopted. Return to the card set and check the saved draft.</source>
             <translation>无法采用草稿。请返回卡组，检查已保存的草稿。</translation>
         </message>
         <message>
-            <source>The paper margin is the minimum blank space outside the front cut lines.</source>
-            <translation>纸张边距是正面裁切线之外预留的最小空白。</translation>
+            <source>Fit to paper</source>
+            <translation>适配纸张</translation>
+        </message>
+        <message>
+            <source>Fixed card size</source>
+            <translation>固定卡片尺寸</translation>
+        </message>
+        <message>
+            <source>Cards scale proportionally to fill the available space for the chosen grid.</source>
+            <translation>按所选行列等比缩放，在边距内尽量铺满。</translation>
         </message>
         <message>
             <source>Print sides</source>
@@ -2776,6 +2874,10 @@
             <translation>请选择有效的 PNG 或 JPEG 参考图，最大 20 MiB，每边最多 4096 像素。</translation>
         </message>
         <message>
+            <source>Deck could not read the attached artwork.</source>
+            <translation>Deck 无法读取附带的插图。</translation>
+        </message>
+        <message>
             <source>Deck could not verify a Codex session limited to image generation.</source>
             <translation>Deck 无法确认此次 Codex 会话仅用于生成图片。</translation>
         </message>
@@ -2923,6 +3025,10 @@
             <translation>请在 Deck 偏好设置中选择 Codex CLI，或先安装它。</translation>
         </message>
         <message>
+            <source>Deck could not attach the clipboard image.</source>
+            <translation>Deck 无法添加剪贴板中的图片。</translation>
+        </message>
+        <message>
             <source>Enter a request for Codex.</source>
             <translation>请输入要交给 Codex 的请求。</translation>
         </message>
@@ -2985,6 +3091,10 @@
         <message>
             <source>Codex App Server returned an invalid response.</source>
             <translation>Codex App Server 返回了无效的响应。</translation>
+        </message>
+        <message>
+            <source>Codex sent an invalid Deck tool request. Try sending the message again.</source>
+            <translation>Codex 发送的 Deck 工具请求无效。请重发这条消息。</translation>
         </message>
         <message>
             <source>Codex requested a tool that Deck Chat does not allow.</source>
@@ -3078,6 +3188,10 @@
             <translation>卡面 · %1</translation>
         </message>
         <message>
+            <source>Pasted image</source>
+            <translation>粘贴的图片</translation>
+        </message>
+        <message>
             <source>The previous target is unavailable. Choose the cards to continue.</source>
             <translation>上一轮的目标已不可用，请选择要继续编辑的卡片。</translation>
         </message>
@@ -3086,8 +3200,16 @@
             <translation>Deck 会保留最近八套其他卡组中未发送的对话草稿。</translation>
         </message>
         <message>
+            <source>Choose PNG, JPEG, or supported text files.</source>
+            <translation>请选择 PNG、JPEG 或支持的文本文件。</translation>
+        </message>
+        <message>
             <source>You can attach up to four files.</source>
             <translation>最多可添加四个附件。</translation>
+        </message>
+        <message>
+            <source>The clipboard does not contain an image.</source>
+            <translation>剪贴板中没有图片。</translation>
         </message>
         <message>
             <source>Adopt and preview</source>
@@ -3150,6 +3272,26 @@
             <translation>对话记录</translation>
         </message>
         <message>
+            <source>Proposed shared frame</source>
+            <translation>共享外框候选</translation>
+        </message>
+        <message>
+            <source>Apply to all cards</source>
+            <translation>应用到全部卡片</translation>
+        </message>
+        <message>
+            <source>Keep original</source>
+            <translation>保留原样</translation>
+        </message>
+        <message>
+            <source>Apply edits</source>
+            <translation>应用修改</translation>
+        </message>
+        <message>
+            <source>Codex uses the selected cards and attachments. Draft edits can be undone.</source>
+            <translation>Codex 会使用选中的卡片和附件。草稿编辑可撤销。</translation>
+        </message>
+        <message>
             <source>Describe an edit…</source>
             <translation>描述你想修改的地方…</translation>
         </message>
@@ -3184,10 +3326,6 @@
         <message>
             <source>Edit cards, create artwork or check a print sheet</source>
             <translation>编辑卡片、生成插图或检查打印排版</translation>
-        </message>
-        <message>
-            <source>Codex receives card details from this scope and any attached files. Draft edits can be undone.</source>
-            <translation>Codex 会收到范围内的卡片详情及所附文件。草稿修改可以撤销。</translation>
         </message>
         <message>
             <source>Remove %1</source>
@@ -3234,12 +3372,16 @@
             <translation>显示隐藏模型</translation>
         </message>
         <message>
-            <source>Attach current card face</source>
-            <translation>附上当前卡面</translation>
+            <source>Choose images or text…</source>
+            <translation>选择图片或文本…</translation>
         </message>
         <message>
-            <source>Choose files…</source>
-            <translation>选择文件…</translation>
+            <source>Paste image</source>
+            <translation>粘贴图片</translation>
+        </message>
+        <message>
+            <source>Attach current card face</source>
+            <translation>附上当前卡面</translation>
         </message>
         <message>
             <source>Images and text (*.png *.jpg *.jpeg *.txt *.md *.markdown *.csv *.tsv *.json)</source>
@@ -3296,36 +3438,24 @@
             <translation>模型与推理强度</translation>
         </message>
         <message>
-            <source>None</source>
-            <translation>无</translation>
+            <source>Refresh models</source>
+            <translation>刷新模型</translation>
         </message>
         <message>
-            <source>Minimal</source>
-            <translation>极低</translation>
-        </message>
-        <message>
-            <source>Low</source>
-            <translation>低</translation>
-        </message>
-        <message>
-            <source>Medium</source>
-            <translation>中</translation>
-        </message>
-        <message>
-            <source>High</source>
-            <translation>高</translation>
-        </message>
-        <message>
-            <source>Extra high</source>
-            <translation>超高</translation>
-        </message>
-        <message>
-            <source>Ultra</source>
-            <translation>极高</translation>
+            <source>Default</source>
+            <translation>默认</translation>
         </message>
         <message>
             <source>Reset to default effort</source>
             <translation>恢复默认强度</translation>
+        </message>
+        <message>
+            <source>Codex CLI</source>
+            <translation>Codex CLI</translation>
+        </message>
+        <message>
+            <source>No models available</source>
+            <translation>暂无可用模型</translation>
         </message>
         <message>
             <source>Choose model</source>
@@ -3339,15 +3469,139 @@
             <source>Back to reasoning effort</source>
             <translation>返回推理强度设置</translation>
         </message>
-        <message numerus="yes">
-            <source>%n model(s)</source>
-            <translation>
-                <numerusform>%n 个模型</numerusform>
-            </translation>
-        </message>
         <message>
             <source>Available models</source>
             <translation>可用模型</translation>
+        </message>
+    </context>
+    <context>
+        <name>CodexQuotaPicker</name>
+        <message>
+            <source>%1 · %2 · %3 remaining</source>
+            <translation>%1 · %2 · 剩余 %3</translation>
+        </message>
+        <message>
+            <source>Codex quota unavailable</source>
+            <translation>暂时无法读取 Codex 额度</translation>
+        </message>
+        <message>
+            <source>View Codex quota</source>
+            <translation>查看 Codex 用量额度</translation>
+        </message>
+        <message>
+            <source>5-hour limit</source>
+            <translation>五小时额度</translation>
+        </message>
+        <message>
+            <source>Weekly limit</source>
+            <translation>每周额度</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n-day limit</source>
+            <translation>
+                <numerusform>%n 天额度</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>%n-hour limit</source>
+            <translation>
+                <numerusform>%n 小时额度</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>%n-minute limit</source>
+            <translation>
+                <numerusform>%n 分钟额度</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Secondary limit</source>
+            <translation>次要额度</translation>
+        </message>
+        <message>
+            <source>Primary limit</source>
+            <translation>主要额度</translation>
+        </message>
+        <message>
+            <source>Codex quota</source>
+            <translation>Codex 用量额度</translation>
+        </message>
+        <message>
+            <source>Refresh quota</source>
+            <translation>刷新额度</translation>
+        </message>
+        <message>
+            <source>Loading quota…</source>
+            <translation>正在读取额度…</translation>
+        </message>
+        <message>
+            <source>Resets %1</source>
+            <translation>%1 重置</translation>
+        </message>
+        <message>
+            <source>Could not refresh quota. Showing the last reading.</source>
+            <translation>刷新额度失败，显示上次读取的数据。</translation>
+        </message>
+        <message>
+            <source>Updated %1</source>
+            <translation>更新于 %1</translation>
+        </message>
+    </context>
+    <context>
+        <name>CodexTurnUsage</name>
+        <message>
+            <source>Input</source>
+            <translation>输入</translation>
+        </message>
+        <message>
+            <source>Cached input</source>
+            <translation>缓存输入</translation>
+        </message>
+        <message>
+            <source>Cache writes</source>
+            <translation>缓存写入</translation>
+        </message>
+        <message>
+            <source>Output</source>
+            <translation>输出</translation>
+        </message>
+        <message>
+            <source>Reasoning</source>
+            <translation>推理</translation>
+        </message>
+        <message>
+            <source>Context window</source>
+            <translation>上下文窗口</translation>
+        </message>
+        <message>
+            <source>Quota remaining</source>
+            <translation>额度余量</translation>
+        </message>
+        <message>
+            <source>Quota window</source>
+            <translation>额度窗口</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n minute(s)</source>
+            <translation>
+                <numerusform>%n 分钟</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Quota resets</source>
+            <translation>额度重置</translation>
+        </message>
+        <message>
+            <source>%1 tokens</source>
+            <translation>%1 tokens</translation>
+        </message>
+        <message>
+            <source>Token usage</source>
+            <translation>Token 用量</translation>
+        </message>
+        <message>
+            <source>Context %1%</source>
+            <translation>上下文 %1%</translation>
         </message>
     </context>
     <context>
@@ -3422,6 +3676,10 @@
         <message>
             <source>Untitled</source>
             <translation>未命名</translation>
+        </message>
+        <message>
+            <source>Remove from recent projects. The project stays on disk.</source>
+            <translation>从最近项目移除，保留本地项目。</translation>
         </message>
         <message>
             <source>Remove %1 from recent projects</source>
@@ -3508,10 +3766,6 @@
             <translation>用一段描述开始创作卡组</translation>
         </message>
         <message>
-            <source>Open a local .deck project folder</source>
-            <translation>打开本地 .deck 项目文件夹</translation>
-        </message>
-        <message>
             <source>Create manually</source>
             <translation>手动创建</translation>
         </message>
@@ -3534,6 +3788,10 @@
         <message>
             <source>Cancel</source>
             <translation>取消</translation>
+        </message>
+        <message>
+            <source>Local .deck project folder</source>
+            <translation>本地 .deck 项目文件夹</translation>
         </message>
         <message>
             <source>Create project</source>
@@ -3624,10 +3882,6 @@
             <translation>请先完成当前操作，再打开其他项目。</translation>
         </message>
         <message>
-            <source>Remove from recent projects</source>
-            <translation>从最近项目中移除</translation>
-        </message>
-        <message>
             <source>Checking project…</source>
             <translation>正在检查项目…</translation>
         </message>
@@ -3668,12 +3922,12 @@
             <translation>从清单开始…</translation>
         </message>
         <message>
-            <source>Recent projects</source>
-            <translation>最近项目</translation>
+            <source>From template…</source>
+            <translation>从模板开始…</translation>
         </message>
         <message>
-            <source>Removing a recent entry keeps the local project folder.</source>
-            <translation>移除最近记录时保留本地项目文件夹。</translation>
+            <source>Recent projects</source>
+            <translation>最近项目</translation>
         </message>
         <message>
             <source>No recent projects</source>
@@ -3710,6 +3964,18 @@
         <message>
             <source>Create and open chat</source>
             <translation>创建并打开会话</translation>
+        </message>
+        <message>
+            <source>Saving</source>
+            <translation>保存</translation>
+        </message>
+        <message>
+            <source>Automatically save card versions</source>
+            <translation>自动保存版本</translation>
+        </message>
+        <message>
+            <source>Save the current card set as a version after you pause editing.</source>
+            <translation>暂停编辑后，将当前卡组保存为版本。</translation>
         </message>
         <message>
             <source>Card text · Infer Runtime</source>

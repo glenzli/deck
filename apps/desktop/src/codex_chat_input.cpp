@@ -9,6 +9,7 @@
 #include <QPainter>
 #include <QStringConverter>
 #include <QSvgRenderer>
+#include <QTemporaryFile>
 #include <QXmlStreamReader>
 #include <algorithm>
 #include <cmath>
@@ -107,6 +108,28 @@ QJsonObject inlineImage(const QByteArray& bytes, const QByteArray& format) {
 
 QJsonObject deck_codex::chatText(const QString& text) {
     return {{"type", "text"}, {"text", text}, {"text_elements", QJsonArray{}}};
+}
+
+std::unique_ptr<QTemporaryFile> deck_codex::stageChatClipboardImage(const QImage& image) {
+    if (image.isNull())
+        return {};
+    const auto bounded = image.width() > encodedSideLimit || image.height() > encodedSideLimit
+                             ? image.scaled(encodedSideLimit, encodedSideLimit, Qt::KeepAspectRatio,
+                                            Qt::SmoothTransformation)
+                             : image;
+    auto png = encodeImage(bounded, QByteArrayLiteral("png"));
+    if (png.size() > imageFileLimit) {
+        // A noisy screenshot can exceed the PNG budget at the normal chat resolution.
+        png = encodeImage(bounded.scaled(1024, 1024, Qt::KeepAspectRatio, Qt::SmoothTransformation),
+                          QByteArrayLiteral("png"));
+    }
+    if (png.isEmpty() || png.size() > imageFileLimit)
+        return {};
+    auto file = std::make_unique<QTemporaryFile>(QDir::temp().filePath("Deck-image-XXXXXX.png"));
+    if (!file->open() || file->write(png) != png.size() || !file->flush())
+        return {};
+    file->close();
+    return file;
 }
 
 QVector<deck_codex::ChatAttachment> deck_codex::chatAttachments(const QVariantList& attachments) {

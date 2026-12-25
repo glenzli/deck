@@ -40,9 +40,11 @@ QtObject {
     readonly property int fontMicro: 9
     readonly property int fontMeta: 10
     readonly property int fontBody: 12
+    readonly property int fontEditor: 13
     readonly property int fontSection: 11
-    readonly property int fontHeading: 15
-    readonly property int fontTitle: 17
+    readonly property int fontHeading: 14
+    readonly property int fontTitle: 16
+    readonly property int fontDisplay: 26
 
     // Compatibility aliases keep existing semantic owners readable while the
     // workbench migrates to the shared desktop token vocabulary.
@@ -103,6 +105,16 @@ QtObject {
     readonly property color warningSoft: effectiveDark ? "#292929" : "#eaeaea"
     readonly property color danger: effectiveDark ? "#e4aaaa" : "#a23b3b"
     readonly property color dangerSoft: effectiveDark ? "#352727" : "#f5e8e8"
+
+    // Conversation controls share Storybook's light and dark accent colors.
+    readonly property color chatAccent: effectiveDark ? "#316cc9" : "#2260ba"
+    readonly property color chatText: effectiveDark ? "#9bc4ff" : "#1c5aaa"
+    readonly property color chatFill: effectiveDark ? "#367cda" : "#2678dd"
+    readonly property color chatSelection: effectiveDark ? "#213451" : "#e9f1fd"
+    readonly property color chatFocus: effectiveDark ? "#91baff" : "#3d7ed4"
+    readonly property color chatSendIdle: effectiveDark ? "#293951" : "#dbe8fc"
+    readonly property color chatSendIdleText: effectiveDark ? "#98aac8" : "#7189aa"
+    readonly property color chatTrack: effectiveDark ? "#313846" : "#e5e9ef"
 
     // Controls and elevation. Shadows are reserved for floating palettes and
     // dialogs; connected workbench regions rely on separators.

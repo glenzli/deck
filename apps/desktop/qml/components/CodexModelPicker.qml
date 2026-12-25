@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Effects
 import QtQuick.Layouts
 import Deck.Desktop
 
@@ -11,6 +10,7 @@ Button {
     required property CodexChatController chat
     property bool showHiddenModels: false
     property real popupRightOffset: 0
+    property real popupMaximumWidth: 280
 
     readonly property var models: Array.from(chat.models)
     readonly property var visibleModels: models.filter(entry =>
@@ -23,20 +23,19 @@ Button {
     readonly property string effortLabel: effortName(chat.effort)
     readonly property bool loading: chat.loadingModels
     readonly property string loadingLabel: qsTr("Loading models…")
-    readonly property color blue: Theme.effectiveDark ? "#80b5ff" : "#2667c8"
 
     text: loading ? loadingLabel : (effortLabel.length ? modelLabel + " " + effortLabel : modelLabel)
     implicitWidth: implicitContentWidth + leftPadding + rightPadding
     implicitHeight: Theme.controlHeight
-    leftPadding: Theme.spaceSm
-    rightPadding: Theme.spaceSm
+    leftPadding: 6
+    rightPadding: 6
     topPadding: 0
     bottomPadding: 0
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     Accessible.name: qsTr("Model and reasoning effort")
     Accessible.description: text
-    onClicked: picker.open()
+    onClicked: picker.visible ? closePopup() : picker.open()
     onEnabledChanged: if (!enabled && picker) closePopup()
 
     function closePopup() { picker.close() }
@@ -44,17 +43,8 @@ Button {
         return entry.displayName.replace(/^(GPT-\d+(?:\.\d+)*)-([A-Za-z][A-Za-z0-9]*)$/, "$1 $2")
     }
     function effortName(value) {
-        switch (value) {
-        case "none": return qsTr("None")
-        case "minimal": return qsTr("Minimal")
-        case "low": return qsTr("Low")
-        case "medium": return qsTr("Medium")
-        case "high": return qsTr("High")
-        case "xhigh": return qsTr("Extra high")
-        case "max": return "Max"
-        case "ultra": return qsTr("Ultra")
-        default: return value.length ? value.charAt(0).toLocaleUpperCase() + value.slice(1) : ""
-        }
+        if (value === "xhigh") return "XHigh"
+        return value.length ? value.charAt(0).toUpperCase() + value.slice(1) : ""
     }
     function chooseEffort(index) {
         if (enabled && index >= 0 && index < effortChoices.length)
@@ -80,7 +70,8 @@ Button {
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 color: root.enabled ? Theme.text : Theme.disabled
-                font.pixelSize: Theme.fontBody
+                font.pixelSize: 12
+                font.weight: Font.Medium
             }
             Text {
                 id: effortText
@@ -91,7 +82,13 @@ Button {
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 color: root.enabled ? Theme.muted : Theme.disabled
-                font.pixelSize: Theme.fontBody
+                font.pixelSize: 12
+            }
+            ShapeIcon {
+                source: "../../icons/chevron-down.svg"
+                size: 11
+                rotation: picker.visible ? 180 : 0
+                color: Theme.muted
             }
         }
         RowLayout {
@@ -105,7 +102,7 @@ Button {
                 Layout.preferredWidth: 16
                 Layout.preferredHeight: 16
                 padding: 0
-                palette.dark: root.blue
+                palette.dark: Theme.chatText
                 running: visible
                 Accessible.ignored: true
             }
@@ -125,7 +122,7 @@ Button {
         color: root.down || picker.visible ? Theme.buttonGhostPressed
             : root.hovered ? Theme.buttonGhostHover : "transparent"
         border.width: root.visualFocus ? 1 : 0
-        border.color: Theme.focusRing
+        border.color: Theme.chatFocus
     }
     ToolTip {
         visible: root.hovered && !root.loading && !picker.visible && (modelText.truncated || effortText.truncated)
@@ -142,22 +139,12 @@ Button {
         }
     }
 
-    Popup {
+    CodexComposerPopup {
         id: picker
         objectName: "deckCodexChatModelPopup"
-        parent: root
-        popupType: Popup.Item
-        modal: true
-        dim: false
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        x: root.width + root.popupRightOffset - width
-        y: -height - Theme.spaceSm
-        width: 258
-        padding: Theme.spaceMd
-        topPadding: browsing ? padding : 6
-        bottomPadding: topPadding
-        margins: 8
+        trigger: root
+        anchorRight: root.width + root.popupRightOffset
+        maximumWidth: root.popupMaximumWidth
         implicitHeight: topPadding + bottomPadding
             + (browsing ? modelPage.implicitHeight : effortPage.implicitHeight)
 
@@ -179,28 +166,15 @@ Button {
             })
         }
         function chooseModel(entry) {
-            if (!root.enabled || !entry) return
+            if (!root.enabled || root.loading || !entry) return
             root.chat.selectModel(entry.model)
             showEffort()
         }
 
         onOpened: showEffort()
-        onClosed: browsing = false
-
-        background: Item {
-            RectangularShadow {
-                anchors.fill: parent
-                radius: 16
-                blur: 18
-                offset: Qt.vector2d(0, 5)
-                color: Theme.shadow
-            }
-            Rectangle {
-                anchors.fill: parent
-                radius: 16
-                color: Theme.panelRaised
-                border.color: Theme.border
-            }
+        onClosed: {
+            browsing = false
+            if (root.enabled && root.visible) root.forceActiveFocus(Qt.OtherFocusReason)
         }
 
         contentItem: Item {
@@ -208,34 +182,86 @@ Button {
                 id: effortPage
                 anchors.fill: parent
                 visible: !picker.browsing
-                spacing: 2
+                spacing: 6
 
-                Item {
+                RowLayout {
                     Layout.fillWidth: true
-                    implicitHeight: Theme.compactControlHeight
-                    visible: root.effortChoices.length > 0
-                    Label {
-                        anchors.centerIn: parent
-                        width: Math.max(0, parent.width - 2 * reset.width)
-                        text: slider.pressed && slider.enabled
-                            ? root.effortName(root.effortChoices[Math.round(slider.position * slider.to)])
-                            : root.effortLabel
-                        textFormat: Text.PlainText
-                        horizontalAlignment: Text.AlignHCenter
-                        elide: Text.ElideRight
-                        color: root.blue
-                        font.pixelSize: Theme.fontBody
-                        font.weight: Font.DemiBold
+                    spacing: 5
+                    ShapeIconButton {
+                        objectName: "deckCodexChatModelRefresh"
+                        Layout.alignment: Qt.AlignTop
+                        source: "../../icons/refresh-cw.svg"
+                        buttonSize: 28
+                        iconSize: 15
+                        toolTipText: qsTr("Refresh models")
+                        enabled: !root.loading
+                        onClicked: root.chat.refreshModels()
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: 1
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: slider.pressed && slider.enabled
+                                ? root.effortName(root.effortChoices[Math.round(slider.position * slider.to)])
+                                : root.effortLabel || qsTr("Default")
+                            textFormat: Text.PlainText
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                            color: Theme.chatText
+                            font.pixelSize: Theme.fontEditor
+                        }
+                        Button {
+                            id: browseButton
+                            objectName: "deckCodexChatBrowseModels"
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.maximumWidth: parent.width
+                            implicitHeight: 22
+                            leftPadding: 4
+                            rightPadding: 4
+                            topPadding: 0
+                            bottomPadding: 0
+                            text: root.modelLabel
+                            hoverEnabled: true
+                            focusPolicy: Qt.StrongFocus
+                            Accessible.name: qsTr("Choose model")
+                            Accessible.description: text
+                            onClicked: picker.browseModels()
+                            contentItem: RowLayout {
+                                spacing: 2
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: browseButton.text
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    color: Theme.muted
+                                    font.pixelSize: 12
+                                }
+                                ShapeIcon {
+                                    source: "../../icons/chevron-right.svg"
+                                    size: 12
+                                    color: Theme.muted
+                                }
+                            }
+                            background: Rectangle {
+                                radius: 6
+                                color: browseButton.hovered ? Theme.controlQuiet : "transparent"
+                                border.width: browseButton.visualFocus ? 1 : 0
+                                border.color: Theme.chatFocus
+                            }
+                        }
                     }
                     ShapeIconButton {
                         id: reset
                         objectName: "deckCodexChatResetEffort"
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: root.chat.canResetEffort
+                        Layout.alignment: Qt.AlignTop
+                        enabled: root.chat.canResetEffort && !root.loading
                         source: "../../icons/rotate-ccw.svg"
                         iconSize: 15
-                        buttonSize: Theme.compactControlHeight
+                        buttonSize: 28
                         toolTipText: qsTr("Reset to default effort")
                         onClicked: {
                             root.chat.resetEffort()
@@ -243,55 +269,14 @@ Button {
                         }
                     }
                 }
-                Button {
-                    id: browseButton
-                    objectName: "deckCodexChatBrowseModels"
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.maximumWidth: picker.availableWidth
-                    implicitHeight: Theme.compactControlHeight
-                    leftPadding: Theme.spaceSm
-                    rightPadding: Theme.spaceSm
-                    topPadding: 0
-                    bottomPadding: 0
-                    text: root.modelLabel
-                    hoverEnabled: true
-                    focusPolicy: Qt.StrongFocus
-                    Accessible.name: qsTr("Choose model")
-                    Accessible.description: text
-                    onClicked: picker.browseModels()
-                    contentItem: RowLayout {
-                        spacing: 2
-                        Label {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            text: browseButton.text
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            color: Theme.muted
-                            font.pixelSize: Theme.fontSection
-                        }
-                        ShapeIcon {
-                            source: "../../icons/chevron-right.svg"
-                            size: 12
-                            color: Theme.muted
-                        }
-                    }
-                    background: Rectangle {
-                        radius: Theme.compactControlRadius
-                        color: browseButton.down ? Theme.buttonGhostPressed
-                            : browseButton.hovered ? Theme.buttonGhostHover : "transparent"
-                        border.width: browseButton.visualFocus ? 1 : 0
-                        border.color: Theme.focusRing
-                    }
-                }
                 Slider {
                     id: slider
                     objectName: "deckCodexChatEffort"
                     Layout.fillWidth: true
-                    implicitHeight: Theme.compactControlHeight
+                    implicitHeight: 28
                     padding: 0
                     visible: root.effortChoices.length > 1
-                    enabled: visible
+                    enabled: visible && !root.loading
                     focusPolicy: Qt.StrongFocus
                     from: 0
                     to: Math.max(1, root.effortChoices.length - 1)
@@ -299,7 +284,7 @@ Button {
                     value: Math.max(0, root.effortIndex)
                     live: false
                     snapMode: Slider.SnapAlways
-                    readonly property int knobSize: 22
+                    readonly property int knobSize: 17
                     readonly property real travel: Math.max(0, availableWidth - knobSize)
 
                     Accessible.name: qsTr("Reasoning effort · %1").arg(root.effortLabel)
@@ -323,16 +308,15 @@ Button {
                         x: slider.leftPadding
                         y: (slider.height - height) / 2
                         width: slider.availableWidth
-                        height: 16
+                        height: 13
                         radius: height / 2
-                        color: Theme.surfaceSubtle
-                        border.color: Theme.border
+                        color: Theme.chatTrack
                         Rectangle {
                             width: slider.position >= 1 ? track.width : slider.knobSize / 2 + slider.travel * slider.position
                             height: track.height
                             x: slider.mirrored ? track.width - width : 0
                             radius: track.radius
-                            color: root.blue
+                            color: Theme.chatFill
                         }
                         Repeater {
                             model: slider.visible ? root.effortChoices.length : 0
@@ -341,7 +325,7 @@ Button {
                                 readonly property real fraction: index / slider.to
                                 x: slider.knobSize / 2 + slider.travel * (slider.mirrored ? 1 - fraction : fraction) - width / 2
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: 4
+                                width: 3
                                 height: width
                                 radius: width / 2
                                 color: fraction <= slider.position ? "#99ffffff" : Theme.disabled
@@ -356,7 +340,7 @@ Button {
                         radius: width / 2
                         color: "#ffffff"
                         border.width: slider.visualFocus ? 2 : 1
-                        border.color: slider.visualFocus ? Theme.focusRing : "#d5dbe3"
+                        border.color: slider.visualFocus ? Theme.chatFocus : "#d8dce3"
                     }
                 }
             }
@@ -379,18 +363,19 @@ Button {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Model")
+                        text: qsTr("Choose model")
+                        horizontalAlignment: Text.AlignHCenter
                         color: Theme.text
-                        font.pixelSize: Theme.fontBody
+                        font.pixelSize: 12
                         font.weight: Font.DemiBold
                     }
-                    Label {
-                        objectName: "deckCodexChatModelCount"
-                        Layout.rightMargin: 2
-                        text: modelList.count
-                        color: Theme.muted
-                        font.pixelSize: Theme.fontSection
-                        Accessible.name: qsTr("%n model(s)", "", modelList.count)
+                    ShapeIconButton {
+                        source: "../../icons/refresh-cw.svg"
+                        buttonSize: 28
+                        iconSize: 15
+                        toolTipText: qsTr("Refresh models")
+                        enabled: !root.loading
+                        onClicked: root.chat.refreshModels()
                     }
                 }
                 ListView {
@@ -398,20 +383,31 @@ Button {
                     objectName: "deckCodexChatModelList"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.preferredHeight: Math.min(count, 6) * Theme.controlHeight
+                    Layout.preferredHeight: Math.min(174, count * 32 + 20)
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     keyNavigationEnabled: true
                     activeFocusOnTab: true
                     model: root.visibleModels
                     Accessible.name: qsTr("Available models")
+                    visible: count > 0
+                    header: Label {
+                        width: modelList.width
+                        height: 20
+                        leftPadding: 7
+                        verticalAlignment: Text.AlignVCenter
+                        text: qsTr("Codex CLI")
+                        color: Theme.muted
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                    }
                     Keys.onReturnPressed: picker.chooseModel(root.visibleModels[currentIndex])
                     Keys.onEnterPressed: picker.chooseModel(root.visibleModels[currentIndex])
                     Keys.onSpacePressed: picker.chooseModel(root.visibleModels[currentIndex])
                     ScrollBar.vertical: ScrollBar {
                         id: modelScroll
                         objectName: "deckCodexChatModelScroll"
-                        policy: modelList.count > 6 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                        policy: modelList.count * 32 + 20 > 174 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
                         width: 9
                         padding: 2
                         hoverEnabled: true
@@ -431,7 +427,7 @@ Button {
                         readonly property bool keyboardCurrent: ListView.isCurrentItem && modelList.activeFocus
                         objectName: "deckCodexChatModelOption-" + modelData.model
                         width: modelList.width - (modelScroll.visible ? modelScroll.width : 0)
-                        height: Theme.controlHeight
+                        height: 32
                         leftPadding: Theme.spaceSm
                         rightPadding: Theme.spaceSm
                         hoverEnabled: true
@@ -452,22 +448,32 @@ Button {
                                 text: option.text
                                 textFormat: Text.PlainText
                                 elide: Text.ElideRight
+                                font.pixelSize: 12
                             }
                             ShapeIcon {
                                 visible: option.chosen
-                                source: "../../icons/verified.svg"
+                                source: "../../icons/check.svg"
                                 size: 15
-                                color: root.blue
+                                color: Theme.chatText
                             }
                         }
                         background: Rectangle {
                             radius: Theme.controlRadius
-                            color: option.chosen ? Theme.surfaceSelected
+                            color: option.chosen ? Theme.controlQuiet
                                 : option.hovered || option.keyboardCurrent ? Theme.raisedHover : "transparent"
                             border.width: option.keyboardCurrent ? 1 : 0
-                            border.color: Theme.focusRing
+                            border.color: Theme.chatFocus
                         }
                     }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 25
+                    visible: !modelList.count
+                    text: root.loading ? root.loadingLabel : qsTr("No models available")
+                    horizontalAlignment: Text.AlignHCenter
+                    color: Theme.muted
+                    font.pixelSize: 12
                 }
             }
         }

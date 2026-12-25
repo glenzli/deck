@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
+import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Window
 import Deck.Desktop
@@ -57,7 +58,7 @@ Item {
     ]
     readonly property var selectedModel: modelPicker.selectedModel
     readonly property string attachmentError: selectedModel && selectedModel.acceptsImages === false
-        && attachments.some(file => isCardFace(file) || /\.(png|jpe?g)$/i.test(displayFileName(file)))
+        && attachments.some(isImageAttachment)
         ? qsTr("The selected model does not support image attachments.") : ""
     readonly property var latestReply: lastMessage(false)
     readonly property var lastUserMessage: lastMessage(true)
@@ -69,10 +70,16 @@ Item {
         && !!chat.model && prompt.text.trim().length > 0 && !prompt.inputMethodComposing
         && !attachmentError.length && (scope === "current" ? currentCardId.length > 0
             : scope === "selected" ? selectedCardIds.length > 0 : cards.length > 0)
-    readonly property int promptContentHeight: Math.max(48, Math.ceil(prompt.contentHeight + prompt.topPadding + prompt.bottomPadding))
+    readonly property int promptContentHeight: Math.max(41, Math.ceil(prompt.contentHeight + prompt.topPadding + prompt.bottomPadding))
     readonly property int promptHeight: Math.min(108, promptContentHeight)
     readonly property string sendHint: returnSends ? qsTr("Return to send · Shift+Return for a new line")
         : qsTr("%1 to send · Return for a new line").arg(Qt.platform.os === "osx" ? qsTr("⌘+Return") : qsTr("Ctrl+Return"))
+    readonly property bool quotaVisible: open && !!chat.model && !chat.loadingModels
+    readonly property string workStatus: chat.busy ? (chat.status || qsTr("Codex is working…"))
+        : actions.artworkBusy ? qsTr("Generating artwork…") : actions.working ? qsTr("Checking the draft…") : ""
+    onQuotaVisibleChanged: if (quotaVisible) Qt.callLater(() => {
+        if (root.quotaVisible) root.chat.refreshQuota(false)
+    })
 
     function lastMessage(user) {
         const messages = actions.messages
@@ -123,8 +130,12 @@ Item {
         Qt.callLater(conversation.scrollToLatest)
     }
     function isCardFace(file) { return file && file.includeCurrentFace === true }
+    function isImageAttachment(file) {
+        return isCardFace(file) || /\.(png|jpe?g)$/i.test(String(actions.attachmentUrl(file)))
+    }
     function displayFileName(file) {
         if (isCardFace(file)) return qsTr("Card face · %1").arg(currentCardName)
+        if (file && file.clipboardUrl) return qsTr("Pasted image")
         const name = String(file).split("/").pop()
         try { return decodeURIComponent(name) } catch (error) { return name }
     }
@@ -163,6 +174,7 @@ Item {
         attachmentDialog.close()
         scopePicker.popup.close()
         modelPicker.closePopup()
+        quotaPicker.closePopup()
         open = false
     }
     function rememberComposerTarget() {
@@ -233,7 +245,12 @@ Item {
     function addAttachments(files) {
         const next = attachments.slice()
         for (const file of files) {
-            if (!next.some(existing => String(existing) === String(file))) next.push(file)
+            const url = String(actions.attachmentUrl(file))
+            if (!/^file:\/\/\/.*\.(png|jpe?g|txt|md|markdown|csv|tsv|json)$/i.test(url)) {
+                notice = qsTr("Choose PNG, JPEG, or supported text files.")
+                return
+            }
+            if (!next.some(existing => String(actions.attachmentUrl(existing)) === url)) next.push(file)
         }
         if (next.length > 4) {
             notice = qsTr("You can attach up to four files.")
@@ -241,6 +258,16 @@ Item {
         }
         notice = ""
         attachments = next
+    }
+    function pasteImage(reportEmpty) {
+        const image = chat.clipboardImage()
+        if (!image.clipboardUrl && !image.error) {
+            if (reportEmpty) notice = qsTr("The clipboard does not contain an image.")
+            return false
+        }
+        if (image.error) notice = image.error
+        else addAttachments([image])
+        return true
     }
     function attachCurrentFace() {
         if (!currentCardId.length || attachments.length >= 4 || attachments.some(isCardFace)) return
@@ -457,34 +484,18 @@ Item {
             Layout.fillWidth: true
             spacing: Theme.spaceXs
 
-            BusyIndicator {
-                id: turnSpinner
-                objectName: "deckCodexChatTurnBusy"
-                Layout.leftMargin: Theme.spaceXs
-                Layout.preferredWidth: 14
-                Layout.preferredHeight: 14
-                padding: 0
-                palette.dark: Theme.muted
-                visible: running
-                running: root.visible && root.open && root.chat.busy && !root.chat.loadingModels
-                    && !chatStatus.issue.length
-                Accessible.ignored: true
-            }
             Label {
                 id: chatStatus
                 objectName: "deckCodexChatStatus"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                Layout.leftMargin: turnSpinner.visible ? 0 : Theme.spaceXs
+                Layout.leftMargin: Theme.spaceXs
                 readonly property string issue: root.notice || root.attachmentError
                     || (root.chat.error.length && (!root.latestReply || root.latestReply.text !== root.chat.error)
                         ? root.chat.error : "") || root.actions.conversationError
                 text: {
                     if (issue.length) return issue
                     if (root.chat.loadingModels) return ""
-                    if (root.chat.busy) return root.chat.status || qsTr("Codex is working…")
-                    if (root.actions.artworkBusy) return qsTr("Generating artwork…")
-                    if (root.actions.working) return qsTr("Checking the draft…")
                     if (root.chat.sessionState === "continued") return qsTr("Conversation continued")
                     if (root.chat.sessionState === "restored" || root.actions.restoredConversation)
                         return qsTr("Conversation restored")
@@ -500,12 +511,6 @@ Item {
                 ToolTip.visible: statusHover.hovered && truncated
                 ToolTip.text: text
                 ToolTip.delay: 450
-            }
-            Label {
-                visible: root.chat.busy
-                text: Math.floor(turnClock.seconds / 60) + ":" + String(turnClock.seconds % 60).padStart(2, "0")
-                color: Theme.muted
-                font.pixelSize: Theme.fontSection
             }
             ShapeIconButton {
                 objectName: "deckCodexChatNewConversation"
@@ -692,6 +697,61 @@ Item {
                             visible: active
                             sourceComponent: ArtworkReview { reply: message.entry }
                         }
+                        Column {
+                            readonly property var candidate: root.actions.frameFor(message.entry)
+                            width: parent.width
+                            visible: !!candidate
+                            spacing: Theme.spaceXs
+                            Image {
+                                objectName: "deckCodexChatFramePreview"
+                                width: parent.width
+                                height: parent.visible ? Math.min(260, Math.round(width * 1.05)) : 0
+                                source: parent.candidate?.image || ""
+                                sourceSize: Qt.size(420, 560)
+                                fillMode: Image.PreserveAspectFit
+                                asynchronous: true
+                                Accessible.name: qsTr("Proposed shared frame")
+                            }
+                            Flow {
+                                width: parent.width
+                                spacing: Theme.spaceXs
+                                ShapeButton {
+                                    objectName: "deckCodexChatApplyFrame"
+                                    compact: true
+                                    text: qsTr("Apply to all cards")
+                                    enabled: root.actions.frameCanApply(message.entry)
+                                    onClicked: root.actions.applyFrame(message.entry)
+                                }
+                                ShapeButton {
+                                    objectName: "deckCodexChatDiscardFrame"
+                                    compact: true
+                                    text: qsTr("Keep original")
+                                    onClicked: root.actions.discardFrame(message.entry)
+                                }
+                            }
+                        }
+                        Flow {
+                            width: parent.width
+                            visible: !!root.actions.draftFor(message.entry)
+                            spacing: Theme.spaceXs
+                            ShapeButton {
+                                objectName: "deckCodexChatApplyDraft"
+                                compact: true
+                                text: qsTr("Apply edits")
+                                enabled: root.actions.draftCanApply(message.entry)
+                                onClicked: root.actions.applyDraftEdit(message.entry)
+                            }
+                            ShapeButton {
+                                objectName: "deckCodexChatDiscardDraft"
+                                compact: true
+                                text: qsTr("Keep original")
+                                onClicked: root.actions.discardDraftEdit(message.entry)
+                            }
+                        }
+                        CodexTurnUsage {
+                            width: parent.width
+                            usage: message.entry?.usage
+                        }
                     }
                 }
             }
@@ -703,7 +763,7 @@ Item {
                 ShapeIcon {
                     anchors.horizontalCenter: parent.horizontalCenter
                     source: "../../icons/chat.svg"
-                    size: 22
+                    size: 20
                     color: Theme.muted
                 }
                 Label {
@@ -717,7 +777,7 @@ Item {
                 }
                 Label {
                     width: parent.width
-                    text: qsTr("Codex receives card details from this scope and any attached files. Draft edits can be undone.")
+                    text: qsTr("Codex uses the selected cards and attachments. Draft edits can be undone.")
                     color: Theme.muted
                     font.pixelSize: Theme.fontSection
                     wrapMode: Text.Wrap
@@ -726,61 +786,34 @@ Item {
             }
         }
 
-        ShapeComboBox {
-            id: scopePicker
-            objectName: "deckCodexChatScope"
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            implicitHeight: Theme.compactControlHeight
-            leftPadding: Theme.spaceSm
-            rightPadding: Theme.spaceXl
-            font.pixelSize: Theme.fontSection
-            model: root.scopes
-            textRole: "label"
-            valueRole: "value"
-            selectedIndex: root.scopes.findIndex(option => option.value === root.scope)
-            Accessible.name: qsTr("Card scope")
-            Accessible.description: displayText
-            ToolTip.visible: (hovered || visualFocus) && scopeMetrics.advanceWidth > availableWidth
-            ToolTip.text: displayText
-            ToolTip.delay: 500
-            popup.y: -popup.height - Theme.spaceXs
-            popup.margins: Theme.spaceSm
-            TextMetrics {
-                id: scopeMetrics
-                font: scopePicker.font
-                text: scopePicker.displayText
-            }
-            indicator: ShapeIcon {
-                x: scopePicker.width - width - Theme.spaceSm
-                y: (scopePicker.height - height) / 2
-                source: "../../icons/chevron-down.svg"
-                size: 12
-                color: Theme.muted
-            }
-            background: Rectangle {
-                radius: Theme.controlRadius
-                color: scopePicker.down ? Theme.buttonGhostPressed
-                    : scopePicker.hovered ? Theme.buttonGhostHover : "transparent"
-                border.width: scopePicker.visualFocus ? 1 : 0
-                border.color: Theme.focusRing
-            }
-            onActivated: { root.scope = currentValue; root.notice = "" }
-        }
         Rectangle {
             id: composer
             objectName: "deckCodexChatComposer"
             Layout.fillWidth: true
-            implicitHeight: 2 * Theme.spaceSm + fields.implicitHeight
+            implicitHeight: 17 + fields.implicitHeight
             color: Theme.panelRaised
-            border.color: prompt.activeFocus ? Theme.borderStrong : Theme.border
-            radius: Theme.cardRadius
+            border.color: attachmentDrop.containsDrag ? Theme.chatFocus
+                : prompt.activeFocus ? Qt.tint(Theme.border, Qt.rgba(Theme.chatFocus.r, Theme.chatFocus.g, Theme.chatFocus.b, 0.35))
+                : Theme.border
+            radius: 23
+
+            RectangularShadow {
+                anchors.fill: parent
+                z: -1
+                radius: composer.radius
+                blur: 14
+                offset: Qt.vector2d(0, 3)
+                color: Theme.shadowSoft
+            }
 
             ColumnLayout {
                 id: fields
                 anchors.fill: parent
-                anchors.margins: Theme.spaceSm
-                spacing: Theme.spaceXs
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                anchors.topMargin: 9
+                anchors.bottomMargin: 8
+                spacing: 2
                 Flow {
                     id: attachmentList
                     visible: root.attachments.length > 0
@@ -831,6 +864,58 @@ Item {
                         }
                     }
                 }
+                ShapeComboBox {
+                    id: scopePicker
+                    objectName: "deckCodexChatScope"
+                    Layout.alignment: Qt.AlignLeft
+                    Layout.leftMargin: 4
+                    Layout.maximumWidth: Math.max(0, fields.width - 8)
+                    implicitWidth: Math.ceil(scopeMetrics.advanceWidth + leftPadding + rightPadding)
+                    implicitHeight: 24
+                    leftPadding: 7
+                    rightPadding: 23
+                    font.pixelSize: 12
+                    model: root.scopes
+                    textRole: "label"
+                    valueRole: "value"
+                    selectedIndex: root.scopes.findIndex(option => option.value === root.scope)
+                    Accessible.name: qsTr("Card scope")
+                    Accessible.description: displayText
+                    ToolTip.visible: (hovered || visualFocus) && scopeMetrics.advanceWidth > availableWidth
+                    ToolTip.text: displayText
+                    ToolTip.delay: 500
+                    minimumPopupWidth: Math.min(fields.width - 4, 205)
+                    popup.y: -popup.height - 4
+                    popup.margins: Theme.spaceSm
+                    TextMetrics {
+                        id: scopeMetrics
+                        font: scopePicker.font
+                        text: scopePicker.displayText
+                    }
+                    contentItem: Text {
+                        text: scopePicker.displayText
+                        textFormat: Text.PlainText
+                        font: scopePicker.font
+                        color: root.scope === "current" ? Theme.muted : Theme.chatText
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                    }
+                    indicator: ShapeIcon {
+                        x: scopePicker.width - width - 6
+                        y: (scopePicker.height - height) / 2
+                        source: "../../icons/chevron-down.svg"
+                        size: 11
+                        color: root.scope === "current" ? Theme.muted : Theme.chatText
+                    }
+                    background: Rectangle {
+                        radius: 7
+                        color: scopePicker.hovered || scopePicker.down ? Theme.buttonGhostHover
+                            : root.scope === "current" ? Theme.controlQuiet : Theme.chatSelection
+                        border.width: scopePicker.visualFocus ? 1 : 0
+                        border.color: Theme.chatFocus
+                    }
+                    onActivated: { root.scope = currentValue; root.notice = "" }
+                }
                 ScrollView {
                     id: promptScroll
                     Layout.fillWidth: true
@@ -849,11 +934,18 @@ Item {
                         placeholderText: root.hasCardText ? qsTr("Describe an edit…")
                             : qsTr("Paste text to turn it into cards…")
                         textFormat: TextEdit.PlainText
-                        padding: Theme.spaceXs
+                        leftPadding: 4
+                        rightPadding: 4
+                        topPadding: 6
+                        bottomPadding: 8
                         background: null
                         Keys.onPressed: event => {
-                            if (prompt.inputMethodComposing
-                                || (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)) return
+                            if (prompt.inputMethodComposing) return
+                            if (!event.isAutoRepeat && event.matches(StandardKey.Paste) && root.pasteImage(false)) {
+                                event.accepted = true
+                                return
+                            }
+                            if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter) return
                             const modifiers = event.modifiers & ~Qt.KeypadModifier
                             // On macOS Qt maps Command to ControlModifier and the physical Control key to MetaModifier.
                             const modifiedSend = modifiers === Qt.ControlModifier
@@ -875,60 +967,102 @@ Item {
                     }
                 }
                 RowLayout {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 4
+                    Layout.bottomMargin: 2
+                    spacing: 5
+                    visible: root.workStatus.length > 0 && !chatStatus.issue.length
+                    BusyIndicator {
+                        objectName: "deckCodexChatTurnBusy"
+                        Layout.preferredWidth: 13
+                        Layout.preferredHeight: 13
+                        padding: 0
+                        palette.dark: Theme.muted
+                        running: visible && root.open
+                        Accessible.ignored: true
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: root.workStatus
+                        color: Theme.muted
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        visible: root.chat.busy
+                        text: Math.floor(turnClock.seconds / 60) + ":" + String(turnClock.seconds % 60).padStart(2, "0")
+                        color: Theme.muted
+                        font.pixelSize: 11
+                    }
+                }
+                RowLayout {
                     id: composerControls
                     Layout.fillWidth: true
-                    spacing: Theme.spaceXs
+                    Layout.preferredHeight: 38
+                    spacing: 3
                     ShapeIconButton {
                         id: attachmentButton
                         objectName: "deckCodexChatAttach"
                         source: "../../icons/add.svg"
-                        iconSize: 17
+                        iconSize: 20
                         buttonSize: Theme.compactControlHeight
                         toolTipText: qsTr("Attach images or text")
                         enabled: root.attachments.length < 4
-                        onClicked: attachmentOptions.popup(attachmentButton, 0,
-                            -attachmentOptions.implicitHeight - Theme.spaceXs)
+                        onClicked: {
+                            modelPicker.closePopup()
+                            quotaPicker.closePopup()
+                            attachmentOptions.popup(attachmentButton, 0,
+                                -attachmentOptions.implicitHeight - Theme.spaceXs)
+                        }
                     }
                     Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
+                    CodexQuotaPicker {
+                        id: quotaPicker
+                        chat: root.chat
+                        popupRightOffset: modelPicker.width + sendButton.width + 2 * composerControls.spacing
+                        popupMaximumWidth: composerControls.width
+                        popupMaximumHeight: Math.min(320, root.height - composer.height + composerControls.y - 8)
+                    }
                     CodexModelPicker {
                         id: modelPicker
-                        Layout.minimumWidth: 80
-                        Layout.maximumWidth: 198
+                        Layout.minimumWidth: 76
+                        Layout.maximumWidth: 190
                         chat: root.chat
                         showHiddenModels: root.showHiddenModels
                         popupRightOffset: sendButton.width + composerControls.spacing
-                        enabled: visibleModels.length > 0 && !root.chat.busy && !root.chat.loadingModels && !root.actions.working
+                        popupMaximumWidth: composerControls.width
+                        enabled: !root.chat.busy && !root.actions.working
                     }
                     ShapeIconButton {
                         id: sendButton
                         objectName: "deckCodexChatSend"
                         readonly property bool mayStop: root.chat.busy || !!root.actions.pendingCheck
-                        readonly property color blue: "#2966c8"
-                        buttonSize: Theme.controlHeight
-                        iconSize: 17
+                        buttonSize: 34
+                        iconSize: mayStop ? 20 : 19
                         primary: true
                         source: mayStop ? "../../icons/stop.svg" : "../../icons/arrow-up.svg"
                         toolTipText: mayStop ? qsTr("Stop response") : qsTr("Send message")
                         enabled: mayStop || root.maySend
                         background: Rectangle {
                             radius: width / 2
-                            color: !sendButton.enabled ? Theme.controlQuiet
-                                : sendButton.down ? Qt.darker(sendButton.blue, 1.16)
-                                : sendButton.hovered ? Qt.lighter(sendButton.blue, 1.12) : sendButton.blue
+                            color: !sendButton.enabled ? Theme.chatSendIdle
+                                : sendButton.down ? Qt.darker(Theme.chatAccent, 1.12)
+                                : sendButton.hovered ? Qt.lighter(Theme.chatAccent, 1.08) : Theme.chatAccent
                             Rectangle {
                                 anchors.fill: parent
                                 anchors.margins: -2
                                 visible: sendButton.visualFocus
                                 radius: width / 2
                                 color: "transparent"
-                                border.color: Theme.focusRing
+                                border.color: Theme.chatFocus
                             }
                         }
                         contentItem: ShapeIcon {
                             objectName: "buttonIcon"
                             source: sendButton.source
                             size: sendButton.iconSize
-                            color: sendButton.enabled ? "#ffffff" : Theme.disabled
+                            color: sendButton.enabled ? "#ffffff" : Theme.chatSendIdleText
                         }
                         onClicked: {
                             if (mayStop) root.actions.stop()
@@ -937,13 +1071,25 @@ Item {
                     }
                 }
             }
+            DropArea {
+                id: attachmentDrop
+                anchors.fill: parent
+                enabled: root.open && root.attachments.length < 4
+                onEntered: drag => { drag.accepted = drag.hasUrls }
+                onDropped: drop => {
+                    if (!drop.hasUrls || !(drop.supportedActions & Qt.CopyAction)) return
+                    root.addAttachments(drop.urls)
+                    drop.accept(Qt.CopyAction)
+                    prompt.forceActiveFocus(Qt.OtherFocusReason)
+                }
+            }
         }
         Label {
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spaceXs
             text: root.sendHint
             color: Theme.muted
-            font.pixelSize: Theme.fontSection
+            font.pixelSize: Theme.fontMeta
             wrapMode: Text.Wrap
             Accessible.ignored: true
         }
@@ -993,28 +1139,44 @@ Item {
     }
     ShapeMenu {
         id: attachmentOptions
+        objectName: "deckCodexChatAttachmentMenu"
         popupType: Popup.Item
+        ShapeMenuItem {
+            objectName: "deckCodexChatAttachFile"
+            text: qsTr("Choose images or text…")
+            icon.source: "../../icons/paperclip.svg"
+            enabled: root.attachments.length < 4
+            onTriggered: { attachmentDialog.draftIdentity = root.identity; attachmentDialog.open() }
+        }
+        ShapeMenuItem {
+            text: qsTr("Paste image")
+            icon.source: "../../icons/image.svg"
+            enabled: root.attachments.length < 4
+            onTriggered: {
+                root.pasteImage(true)
+                prompt.forceActiveFocus(Qt.OtherFocusReason)
+            }
+        }
         ShapeMenuItem {
             objectName: "deckCodexChatAttachFace"
             text: qsTr("Attach current card face")
+            icon.source: "../../icons/layout.svg"
             enabled: root.currentCardId.length > 0 && root.attachments.length < 4
                 && !root.attachments.some(root.isCardFace)
                 && (!root.selectedModel || root.selectedModel.acceptsImages !== false)
             onTriggered: root.attachCurrentFace()
         }
-        ShapeMenuItem {
-            objectName: "deckCodexChatAttachFile"
-            text: qsTr("Choose files…")
-            enabled: root.attachments.length < 4
-            onTriggered: { attachmentDialog.draftIdentity = root.identity; attachmentDialog.open() }
-        }
     }
     FileDialog {
         id: attachmentDialog
+        objectName: "deckCodexChatAttachmentDialog"
         property string draftIdentity: ""
         title: qsTr("Attach images or text")
         fileMode: FileDialog.OpenFiles
         nameFilters: [qsTr("Images and text (*.png *.jpg *.jpeg *.txt *.md *.markdown *.csv *.tsv *.json)")]
-        onAccepted: if (root.open && root.identity === draftIdentity) root.addAttachments(selectedFiles)
+        onAccepted: if (root.open && root.identity === draftIdentity) {
+            root.addAttachments(selectedFiles)
+            prompt.forceActiveFocus(Qt.OtherFocusReason)
+        }
     }
 }

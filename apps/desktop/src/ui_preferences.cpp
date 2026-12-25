@@ -13,6 +13,7 @@ namespace {
 
 constexpr auto kAppearanceSettingsKey = "ui/appearanceMode";
 constexpr auto kLanguageSettingsKey = "ui/language";
+constexpr auto kAutoSaveSettingsKey = "ui/autoSaveVersions";
 constexpr auto kTextModelSettingsKey = "infer/textModel";
 constexpr auto kImageModelSettingsKey = "infer/imageModel";
 constexpr auto kTextEffortSettingsKey = "infer/textEffort";
@@ -94,6 +95,7 @@ UiPreferences::UiPreferences(
         settings_->value(QString::fromLatin1(kLanguageSettingsKey), QStringLiteral("system"))
             .toString()
     );
+    auto_save_versions_ = settings_->value(kAutoSaveSettingsKey, false).toBool();
     text_model_ = normalizeTextModel(
         settings_->value(QString::fromLatin1(kTextModelSettingsKey), text_model_).toString()
     );
@@ -117,6 +119,14 @@ UiPreferences::UiPreferences(
 
 int UiPreferences::appearanceMode() const {
     return appearance_mode_;
+}
+
+void UiPreferences::setAutoSaveVersions(bool enabled) {
+    if (auto_save_versions_ == enabled)
+        return;
+    auto_save_versions_ = enabled;
+    settings_->setValue(kAutoSaveSettingsKey, enabled);
+    emit autoSaveVersionsChanged();
 }
 
 void UiPreferences::setAppearanceMode(const int mode) {

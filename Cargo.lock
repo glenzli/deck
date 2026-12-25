@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "deck-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "deck-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "deck-desktop-bridge"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cxx",
  "cxx-build",
@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "deck-domain"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "serde",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "deck-execution"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "deck-domain",
@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "deck-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "deck-domain",
  "deck-execution",

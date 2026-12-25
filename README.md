@@ -9,7 +9,7 @@
 Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观察卡、照片说明、游戏卡，
 也可以自由组合文字与图片。编辑卡面、设置张数，再将多张卡片排到同一张纸上，导出带裁切线的 PDF。
 
-Deck 0.2.0 的下载包适用于运行 macOS 26 或更高版本的 Apple Silicon Mac。[下载 Deck](https://github.com/glenzli/deck/releases/latest)
+Deck 0.3.0 的下载包适用于运行 macOS 26 或更高版本的 Apple Silicon Mac。[下载 Deck](https://github.com/glenzli/deck/releases/tag/v0.3.0)
 
 ### 界面预览
 
@@ -17,21 +17,24 @@ Deck 0.2.0 的下载包适用于运行 macOS 26 或更高版本的 Apple Silicon
 起草卡片，也可以选定当前卡、已选卡或整套，接着修改文案、配色或版式。
 从欢迎页选「通过会话创建…」，填入创作描述，再在新建项目的会话内发送。重新打开同一项目和卡组时，
 Deck 会恢复本机会话记录，并在卡片仍存在时恢复上次的编辑范围。
+一条创作说明可以生成多张文字卡，单组上限为 64 张。用输入框左下角的加号附加图片或文本，
+也可以拖入文件或粘贴截图。回复下方会显示 Codex 提供的本轮 tokens 和上下文占用，
+输入框旁的额度按钮可以查看账户余量。
 
-打开[口袋博物馆](docs/examples/pocket-museum/README.md)，选中提灯狐，发消息请 Codex
-把插画重绘成深蓝暮色的树林，并保留金色提灯。Deck 用卡上现有的插图作参考，把候选卡面送回聊天。
+打开[口袋博物馆](docs/examples/pocket-museum/README.md)，把会话范围设为「整套」，
+请 Codex 预检 A4、2 列 × 3 行、仅正面的排版。通过后可直接点回复里的「打印预览」。
 
-![Deck 工作台，中间保留提灯狐原来的卡面，右侧会话中的 Codex 显示重绘的候选卡面及采用按钮](docs/screenshots/pocket-museum-codex-zh.png)
+![提灯狐卡面旁的 Deck 会话显示整套六张卡的打印预检结果、打印预览按钮和 tokens](docs/screenshots/pocket-museum-codex-zh.png)
 
-**放大核对，再采用。** 双击候选图或点放大镜，弹窗中可以看完整插画，并切换到实际尺寸。
-返回聊天后，点「采用插图」更新该卡的草稿。用工作台的撤销可以恢复原图。
+**放大检查卡面。** 在画布上点放大镜，可切换「适应窗口」和「实际尺寸」。
+在会话里重绘插画时，也可双击候选图查看细节，再点「采用插图」更新该卡的草稿。
 
-![Deck 的插图预览弹窗放大显示蓝色树林里的提灯狐，提供适应窗口、实际尺寸和返回聊天](docs/screenshots/pocket-museum-codex-preview-zh.png)
+![Deck 的放大预览居中展示提灯狐卡面，可以在适应窗口和实际尺寸之间切换](docs/screenshots/pocket-museum-codex-preview-zh.png)
 
-**把六张卡排到一张 A4 上。** 将聊天范围切到「整套」，请 Codex 预检 A4、2 列 × 3 行、仅正面的排版。
-通过后点「采纳并预览」查看整页，再导出带裁切线的 PDF，按实际尺寸打印。
+**把六张卡排到一张 A4 上。** 在预览里选「适配纸张」，把边距设为 10 毫米。
+卡片按比例铺满所选网格，四角短线标出正面边距。导出带裁切线的 PDF 后，按实际尺寸打印。
 
-![Deck 的 A4 拼版预览，重绘后的提灯狐和其余五张图鉴卡排成两列三行](docs/screenshots/pocket-museum-codex-print-zh.png)
+![六张口袋博物馆卡片排成 A4 上的两列三行，四个短角标标出 10 毫米页边距](docs/screenshots/pocket-museum-codex-print-zh.png)
 
 [打开原始卡组与离线复现](docs/examples/pocket-museum/README.md)
 
@@ -48,14 +51,16 @@ Deck 会恢复本机会话记录，并在卡片仍存在时恢复上次的编辑
 
 将鼠标停在图标上可查看操作提示。打印提示会区分“采用并打印…”和“打印…”。
 草稿自动保存。模板字段超出字节上限时，输入会留在编辑器里，缩短后才能保存。
-用顶栏的“保存”或系统保存快捷键写入整组版本。撤销和重做支持整批添加的图片卡和已确认的 Codex 配图，
+用顶栏的保存图标或系统快捷键写入整组版本。也可在「偏好设置 → 保存」开启自动保存版本。
+撤销和重做支持整批添加的图片卡和已确认的 Codex 配图，
 撤销会保留已导入的项目素材。卡面文件导出位于“更多操作”菜单。
 在 macOS 上，可拖动 Deck 字样或标题栏空白处移动窗口。
 
 ### 卡面设计
 
-- **共享外框。** 选择“从模板创建…”，让整组卡片共用一个外框，每张卡都可以有自己的文字、配色和图片。
+- **共享外框。** 选择「从模板开始…」，让整组卡片共用一个外框，每张卡都可以有自己的文字、配色和图片。
   SVG 外框可按卡片字段的值切换矢量图形，例如根据类别显示不同徽标。会话修改该字段后，徽标会随卡面更新。
+  会话可以按需查阅外框和素材，调整线条、圆角或插画裁切。先看候选卡面，再确认应用到整组。
   [模板导入与导出](docs/AI.md#svg-template-projects) · [按字段显示矢量图形](docs/AI.md#field-driven-vector-visibility)
 - 支持纯文字、完整卡面图片、图文组合；游戏卡字段按需展开。卡片可按名称、编号、阶段或技能查找。
   项目图片选择器可按名称搜索，显示当前立绘、卡组中已使用的素材及重名图片的版本尾号。
@@ -82,7 +87,9 @@ Deck 会恢复本机会话记录，并在卡片仍存在时恢复上次的编辑
 或重复某张卡片铺满纸张、打印指定份数。
 
 卡片紧贴排列，默认只留 **0.2 毫米线缝**，相邻卡片共用浅灰虚线裁切线。
-纸张边距可直接调整；“微调”可设置卡牌尺寸和线宽，线缝随线宽同步变化。
+直接调整最小纸张边距。选择「适配纸张」，卡片按所选行列等比缩放。选择「固定卡片尺寸」，
+可按毫米指定成品尺寸。正面预览的四角短线标出边距，导出的 PDF 使用实际裁切线。
+在「详细设置」调整卡牌尺寸和线宽，线缝随线宽同步变化。
 预检和拼版在后台进行。预检结束前可以修改设置或关闭窗口，只有当前设置通过后才会采用草稿。
 写入版本时，Deck 会暂时锁定拼版设置和返回按钮。连续翻页时，预览会跳到最后选中的页面。
 预览和导出 PDF 使用相同排版。
@@ -168,7 +175,7 @@ Deck is a desktop workspace for making and printing cards: flashcards, observati
 photo captions, game cards, or your own mix of words and pictures. Edit the card face, choose
 how many copies you need, and arrange them on a printable sheet with crop marks.
 
-The Deck 0.2.0 download supports Apple silicon Macs running macOS 26 or later. [Download Deck](https://github.com/glenzli/deck/releases/latest)
+The Deck 0.3.0 download supports Apple silicon Macs running macOS 26 or later. [Download Deck](https://github.com/glenzli/deck/releases/tag/v0.3.0)
 
 ### Inside Deck
 
@@ -178,24 +185,27 @@ or the whole set to edit text, palettes, or layout.
 Choose **Create with chat…** on the welcome screen to carry a creative brief into a new project.
 Reopening the same project and card set restores its locally saved conversation and the previous
 scope when the target cards are still present.
+One brief can draft several text cards. Each set holds up to 64 cards. Use the plus button to
+attach images or text, drag in files, or paste a screenshot. Responses show reported turn
+tokens and context usage. The quota button beside the model picker shows the remaining allowance.
 
-Open [Pocket Museum](docs/examples/pocket-museum/README.md#english), select the Lantern Fox, and ask
-Codex to redraw it in a deep blue woodland at dusk while keeping its golden lantern. Deck uses the
-card's existing illustration as a reference and returns a candidate card face in chat.
+Open [Pocket Museum](docs/examples/pocket-museum/README.md#english), set the chat scope to **All**,
+and ask Codex to check an A4 sheet with two columns, three rows, and fronts only. Once the check is
+complete, choose **Print preview** in the reply.
 
-![Deck keeps the original Lantern Fox on the canvas while Codex shows the redrawn candidate and the Use artwork button in Chat](docs/screenshots/pocket-museum-codex-en.png)
+![Deck shows the Lantern Fox beside a Chat reply with the preflight result for all six cards, a Print preview button, and token usage](docs/screenshots/pocket-museum-codex-en.png)
 
-**Inspect the image before using it.** Double-click the candidate or choose the magnifying glass to
-view the whole illustration. The preview also has an actual-size mode. Back in chat, choose
-**Use artwork** to update the card's draft. Use Undo to restore the previous illustration.
+**Enlarge the card.** Use the magnifier above the canvas to switch between **Fit to window** and
+**Actual size**. When Chat proposes a redraw, double-click it to inspect the illustration before
+choosing **Use artwork** to update the draft.
 
-![Deck's enlarged artwork preview shows the Lantern Fox in a blue woodland with fit-to-window, actual-size, and Back to chat controls](docs/screenshots/pocket-museum-codex-preview-en.png)
+![The enlarged Lantern Fox card is centered in Deck's card preview, with controls to fit the window or view at actual size](docs/screenshots/pocket-museum-codex-preview-en.png)
 
-**Arrange all six cards on one A4 sheet.** Switch the chat scope to **All** and ask Codex to check
-an A4 sheet with two columns, three rows, and fronts only. Choose **Adopt and preview** after
-preflight to see the sheet. Export the PDF with cut guides and print at actual size.
+**Arrange all six cards on one A4 sheet.** In the print dialog, choose **Fit to paper** and set
+a 10 mm margin. Deck scales the cards proportionally for the selected grid. Four corner marks
+show the front-side margin. Export the PDF with cut guides and print at actual size.
 
-![Deck's A4 preview shows the redrawn Lantern Fox and the other five Pocket Museum cards in a two-column, three-row grid](docs/screenshots/pocket-museum-codex-print-en.png)
+![Six Pocket Museum cards are arranged in two columns and three rows on an A4 preview with four 10 mm margin marks](docs/screenshots/pocket-museum-codex-print-en.png)
 
 [Open the original set and reproduce the PDF offline](docs/examples/pocket-museum/README.md#english)
 
@@ -216,16 +226,19 @@ preflight to see the sheet. Export the PDF with cut guides and print at actual s
 
 Hover over an icon to see its action. The print tooltip distinguishes **Accept & print…** from
 **Print…**. Drafts save automatically. An oversized template field stays editable until you shorten it
-to fit the byte limit. Use **Save** or the standard save shortcut to save a version of the set.
+to fit the byte limit. Use the toolbar's **Save** icon or the standard shortcut to save a version
+of the set. You can also enable **Automatically save card versions** in preferences.
 Undo and redo cover batches of image cards and artwork applied from Codex. Undo keeps imported
 materials in the project. Card-file export is in **More**. On macOS, drag the Deck
 label or empty title-bar space to move the window.
 
 ### Card design
 
-- **Shared frames.** Choose **Create from template…** to use one frame across the set. Each card
+- **Shared frames.** Choose **From template…** to use one frame across the set. Each card
   can have its own text, colors and artwork. An SVG frame can show vector elements based on a card field,
   such as a badge that follows the card's category when you edit that field in Chat.
+  Chat can inspect the frame and materials when needed and propose changes to shared strokes,
+  corners or artwork cropping. Preview one card and confirm before applying the frame to the set.
   [Template import and export](docs/AI.md#svg-template-projects) · [Field-driven vector visibility](docs/AI.md#field-driven-vector-visibility)
 - Text-only cards, complete card images, and combined image/text cards. Find cards by name, number,
   stage or move. Search project images by name and see usage and version suffixes for duplicate names.
@@ -254,8 +267,11 @@ choose a fixed card size in millimeters. Mix different cards using their quantit
 of each, or repeat one selected card to fill a sheet or reach a chosen copy count.
 
 Cards sit closely together with a **0.2 mm line gap** by default and share light gray dashed cut
-guides. Adjust the paper margin directly, or use fine adjustments for card size and line width;
-the gap follows the line width. Change settings or close the dialog during preflight. Only a successful
+guides. Set the minimum paper margin directly. **Fit to paper** scales the cards proportionally
+for the selected grid. **Fixed card size** keeps the specified physical dimensions. Corner marks
+show the margin in the front preview. The exported PDF uses its own cut guides.
+Use **Fine adjustments…** for the card size and line width. The gap follows the line width.
+Change settings or close the dialog during preflight. Only a successful
 check of the current settings can start draft adoption. Deck briefly locks settings and navigation
 while it writes the version. When you flip through pages quickly, the preview goes to your most
 recent selection. The preview and exported PDF use the same layout. Open the PDF

@@ -102,7 +102,8 @@ QString DesktopBackend::cardKitAction(const QString& request) {
         rust::Str(json.constData(), static_cast<size_t>(json.size()))
     );
     const auto action = QJsonDocument::fromJson(json).object()["action"].toString();
-    if (action == "draft_new" || action == "draft_discard" || action == "accept") {
+    if (action == "draft_new" || action == "draft_discard" || action == "accept"
+        || action == "frame_apply") {
         applySnapshot((*session_)->session_snapshot());
         emit projectChanged();
     }

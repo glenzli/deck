@@ -658,7 +658,8 @@ bool verifyLiveProjectChat(
     require(window && chat, "live Deck window and native Codex controller");
     const bool bleedDemo = qEnvironmentVariableIntValue("DECK_LIVE_CHAT_BLEED") == 1;
     const bool visibilityDemo = qEnvironmentVariableIntValue("DECK_LIVE_CHAT_VISIBILITY") == 1;
-    preferences.setLanguageMode(bleedDemo || visibilityDemo ? "zh_CN" : "en");
+    const bool frameDemo = qEnvironmentVariableIntValue("DECK_LIVE_CHAT_FRAME") == 1;
+    preferences.setLanguageMode(bleedDemo || visibilityDemo || frameDemo ? "zh_CN" : "en");
     window->resize(1280, 840);
     const auto settingsPath = root.property("settingsLocation").toUrl().toLocalFile();
     QSettings settings(settingsPath, QSettings::IniFormat);
@@ -675,7 +676,8 @@ bool verifyLiveProjectChat(
     const auto resumePath = qEnvironmentVariable("DECK_LIVE_CHAT_RESUME_REPORT");
     const bool reopening = !resumePath.isEmpty();
     require(!bleedDemo || !reopening, "the live bleed workflow starts in an isolated new project");
-    require(!visibilityDemo || (!reopening && !bleedDemo), "the visibility proof uses its own fixture project");
+    require(!(visibilityDemo || frameDemo) || (!reopening && !bleedDemo && !(visibilityDemo && frameDemo)),
+            "each shared-frame proof uses its own fixture project");
     QJsonObject first;
     const QString brief = QStringLiteral(
         "Create exactly three text-only field-note cards in this empty set, filling the "
@@ -683,13 +685,13 @@ bool verifyLiveProjectChat(
         "card has one short English nature-observation note in its rules field and quantity "
         "one. Keep the notes concise and choose a text-only layout."
     );
-    if (visibilityDemo) {
+    if (visibilityDemo || frameDemo) {
         require(backend.projectOpen() && !cards.draft().value("artifact_id").toString().isEmpty(),
                 "open the isolated conditional SVG fixture before the real chat turn");
         evaluate(workspace, "revealCard('a'); focusCodexChat()");
         require(wait([&] { return panel.property("open").toBool()
-                    && evaluate(workspace, "(templateMetadata.visibility || []).length === 1").toBool(); }, 10000),
-                "the real conversation is scoped to a card with the authored visibility choices");
+                    && (frameDemo || evaluate(workspace, "(templateMetadata.visibility || []).length === 1").toBool()); }, 10000),
+                "the real conversation is scoped to the fixture shared frame");
     } else if (reopening) {
         QFile previous(resumePath);
         require(previous.open(QIODevice::ReadOnly), "previous live conversation report");
@@ -743,12 +745,13 @@ bool verifyLiveProjectChat(
         "discover the real Codex model catalog"
     );
     chat->selectModel(QStringLiteral("gpt-6.2-sol"));
+    const auto effort = qEnvironmentVariable("DECK_LIVE_CHAT_EFFORT", "max");
     require(
-        chat->model() == "gpt-6.2-sol" && chat->efforts().contains("max"),
-        "real catalog offers GPT-6.2 Sol Max"
+        chat->model() == "gpt-6.2-sol" && chat->efforts().contains(effort),
+        "real catalog offers GPT-6.2 Sol at the requested effort"
     );
-    chat->selectEffort(QStringLiteral("max"));
-    require(chat->effort() == "max", "select Max reasoning effort");
+    chat->selectEffort(effort);
+    require(chat->effort() == effort, "select the requested reasoning effort");
 
     const auto composition = [&] {
         return QJsonObject::fromVariantMap(cards.draft().value("composition").toMap());
@@ -774,7 +777,7 @@ bool verifyLiveProjectChat(
             wait([&] { return panel.property("maySend").toBool(); }, 10000),
             "real scoped composer is ready to send"
         );
-        qInfo().noquote() << "Live GPT-6.2 Sol Max request:" << text;
+        qInfo().noquote() << "Live GPT-6.2 Sol" << effort << "request:" << text;
         click(*window, sendButton);
         require(
             wait(
@@ -800,6 +803,34 @@ bool verifyLiveProjectChat(
         );
         turnStates.append(chat->sessionState());
     };
+    if (frameDemo) {
+        const auto original = cardList();
+        const auto originalDraft = cards.draft();
+        const auto screenshot = evidence.filePath("01-original.png");
+        require(original.size() == 2 && captureCard("01-original.png"), "capture a real card with its inset stroke");
+        evaluate(panel, "addAttachments([" + literal(QUrl::fromLocalFile(screenshot).toString()) + "])");
+        send("现在呢，能优化了吗？里面那张图边缘还露出一圈底色。把图铺到两边，等比裁切，让我先看效果。保持原配色、文字和图片素材。", {});
+        require(cards.draft() == originalDraft && evaluate(actions,
+            "frameCanApply(messages[messages.length - 1])").toBool(), "live output offers a reviewed frame with no draft change");
+        const auto usage = value(actions, "messages").toList().last().toMap().value("usage").toMap();
+        settle();
+        require(window->grabWindow().save(evidence.filePath("02-review.png")), "capture preview and real usage footer");
+        auto& history = child(panel, "deckCodexChatMessages");
+        QQuickItem* confirmation = nullptr;
+        require(wait([&] {
+            auto* row = evaluate(history, "itemAtIndex(count - 1)").value<QQuickItem*>();
+            confirmation = visualChild(row, "deckCodexChatApplyFrame");
+            return confirmation && confirmation->isVisible() && confirmation->isEnabled();
+        }), "the real candidate exposes its confirmation in the visible conversation");
+        click(*window, *confirmation);
+        require(wait([&] { return cards.draft() != originalDraft && cardList() == original; })
+                    && captureCard("03-applied.png"), "live proposal changes the shared frame while both cards stay intact");
+        write(evidence.filePath("report.json"), {{"status", "passed"}, {"model", chat->model()},
+            {"effort", chat->effort()}, {"cards", original.size()}, {"usage", QJsonObject::fromVariantMap(usage)},
+            {"turn_states", turnStates}});
+        qInfo().noquote() << "Live shared frame conversation passed:" << directory;
+        return true;
+    }
     if (visibilityDemo) {
         const auto original = cardList();
         require(original.size() == 2 && original.first().toObject().value("id") == "a",
@@ -1188,21 +1219,26 @@ bool deck_native_smoke::verify(
                 const auto images = bounds("deckWelcomeImages");
                 const auto list = bounds("deckWelcomeList");
                 const auto frame = bounds("deckWelcomeTemplate");
+                const auto brand = bounds("deckWelcomeWordmark");
                 const QRectF area(QPointF(), QSizeF(window->size()));
                 require(
                     area.contains(chatAction) && area.contains(openAction)
                         && area.contains(recentPanel) && area.contains(frame)
-                        && chatAction.height() >= 64 && openAction.height() >= 64
+                        && brand.bottom() < chatAction.top() && area.contains(brand)
+                        && child(root, "deckWelcomeWordmark").property("font").value<QFont>().pixelSize() == 26
+                        && child(root, "deckWelcomeRecentHeading").property("font").value<QFont>().pixelSize() == 13
+                        && chatAction.height() >= 52 && chatAction.height() <= 60
+                        && openAction.height() == chatAction.height()
                         && openAction.top() > chatAction.bottom()
                         && std::abs(openAction.left() - chatAction.left()) <= 1
                         && std::abs(openAction.width() - chatAction.width()) <= 1,
-                    "two large stacked project actions fit the left welcome column"
+                    "a compact title and two primary actions fit the welcome page"
                 );
                 require(
-                    recentPanel.left() >= chatAction.right() + 24
-                        && std::abs(recentPanel.width() - chatAction.width()) <= 4
-                        && recentPanel.height() >= 350 && recentPanel.top() < chatAction.top()
-                        && recentPanel.bottom() >= openAction.bottom(),
+                    recentPanel.left() >= chatAction.right() + 23
+                        && recentPanel.right() - chatAction.left() <= 790
+                        && std::abs(recentPanel.top() - chatAction.top()) <= 1
+                        && recentPanel.height() < 320 && recentPanel.bottom() >= frame.bottom() - 1,
                     "a separate recent-project panel aligns beside the project actions"
                 );
                 require(
@@ -1214,6 +1250,11 @@ bool deck_native_smoke::verify(
                         && blank.height() < chatAction.height(),
                     "the four secondary creation modes fit as two compact rows"
                 );
+                for (const auto* name : {"deckWelcomeNew", "deckWelcomeImages", "deckWelcomeList", "deckWelcomeTemplate"}) {
+                    const auto* button = qobject_cast<QQuickItem*>(&child(root, name));
+                    require(button && button->width() + 1 >= button->implicitWidth(),
+                            "all welcome entry labels fit in both languages");
+                }
                 require(
                     window->grabWindow().save(QDir(directory).filePath(entry.screenshot)),
                     "two-column welcome screenshot"
@@ -1267,9 +1308,10 @@ bool deck_native_smoke::verify(
             require(QDir().mkpath(fixture.absolutePath()), "isolated welcome project fixtures");
             QStringList recent;
             for (const auto& name :
-                 {QStringLiteral("Field Notes"),
-                  QStringLiteral("Pocket Museum"),
-                  QStringLiteral("A very long project title for the recent projects list")}) {
+                 {QStringLiteral("Pocket Museum"),
+                  QStringLiteral("海岸图鉴"),
+                  QStringLiteral("Night Garden"),
+                  QStringLiteral("Field notes from the forest floor and the coast")}) {
                 const auto path = fixture.filePath(name + ".deck");
                 const auto request = fixture.filePath(name + ".json");
                 write(
@@ -1312,15 +1354,24 @@ bool deck_native_smoke::verify(
                 wait([&] { return recentList.property("count").toInt() == recent.size(); }, 3000),
                 "the welcome panel consumes the actual recent-project model"
             );
-            for (const auto& language : {QStringLiteral("zh_CN"), QStringLiteral("en")}) {
-                preferences.setLanguageMode(language);
-                window->resize(language == "zh_CN" ? QSize(980, 680) : QSize(1280, 840));
+            for (const auto& entry : {
+                     WelcomeCase{{980, 680}, "zh_CN", 1, "deck-welcome-recents-zh.png"},
+                     WelcomeCase{{1280, 840}, "en", 2, "deck-welcome-recents-en-dark.png"}
+                 }) {
+                preferences.setLanguageMode(entry.language);
+                preferences.setAppearanceMode(entry.appearance);
+                window->resize(entry.size);
                 settle();
+                auto* view = qobject_cast<QQuickItem*>(&recentList);
+                auto* firstRow = evaluate(recentList, "itemAtIndex(0)").value<QQuickItem*>();
+                auto* lastRow = evaluate(recentList, "itemAtIndex(count - 1)").value<QQuickItem*>();
+                auto* folder = visualChild(firstRow, "deckRecentProjectFolder");
                 require(
-                    window->grabWindow().save(QDir(directory).filePath(
-                        language == "zh_CN" ? "deck-welcome-recents-zh.png"
-                                            : "deck-welcome-recents-en.png"
-                    )),
+                    view && lastRow && folder
+                        && folder->property("text").toString().endsWith("/welcome-projects")
+                        && !folder->property("text").toString().contains(".deck")
+                        && view->mapRectToScene(view->boundingRect()).contains(lastRow->mapRectToScene(lastRow->boundingRect()))
+                        && window->grabWindow().save(QDir(directory).filePath(entry.screenshot)),
                     "populated recent-project panel screenshot"
                 );
             }
@@ -1670,6 +1721,12 @@ bool deck_native_smoke::verify(
                         require(item && std::abs(centerY(*item) - centerY(*toolbar)) <= 0.5,
                                 "toolbar text and controls share the vertical center");
                     }
+                    const auto& saveAction = child(root, "cardKitAccept");
+                    require(saveAction.property("width").toInt() == 28
+                                && saveAction.property("height").toInt() == 28
+                                && saveAction.property("source").toUrl().path().endsWith("/save.svg")
+                                && !saveAction.property("primary").toBool(),
+                            "saving has a dedicated quiet icon in the native toolbar");
                     const auto& printAction = child(root, "cardKitPrint");
                     require(
                         printAction.property("width").toInt() == 28
@@ -1701,6 +1758,7 @@ bool deck_native_smoke::verify(
                           "deckLanguageButton",
                           "deckAppearanceButton",
                           "deckSettingsButton",
+                          "cardKitAccept",
                           "cardKitPrint",
                           "deckMoreMenuButton",
                           "deckMoveCardUp",
@@ -1793,6 +1851,11 @@ bool deck_native_smoke::verify(
                 && std::abs(largeRaster.height() - largePreview.property("height").toDouble()
                                                 * window->devicePixelRatio()) <= 2.0,
             "enlarged SVG is rendered at physical display size"
+        );
+        click(*window, child(root, "cardKitPreviewFit"));
+        require(
+            evaluate(largePreview, "x > 0 && Math.abs(2 * x + width - parent.width) <= 1").toBool(),
+            "the fitted card is centered in its preview"
         );
         click(*window, child(root, "cardKitPreviewClose"));
         {
@@ -1929,6 +1992,56 @@ bool deck_native_smoke::verify(
             "12 copies create full and partial pages"
         );
         auto& printDialog = child(root, "cardPrintDialog");
+        {
+            const auto previousSize = window->size();
+            const auto previousLanguage = preferences.languageMode();
+            const auto selectedCard = workspace.property("selectedCardId");
+            const auto backInWorkbench = [&] {
+                return wait([&] { return !printDialog.property("visible").toBool(); }, 3000)
+                       && window->isVisible() && backend.projectOpen() && cards.source() == source
+                       && workspace.property("selectedCardId") == selectedCard;
+            };
+            const auto reopenPrint = [&] {
+                click(*window, child(root, "cardKitPrint"));
+                return awaitPrint()
+                       && wait([&] { return printDialog.property("opened").toBool(); }, 3000);
+            };
+            window->resize(980, 680);
+            preferences.setLanguageMode("zh_CN");
+            require(awaitSheetImage(), "narrow print preview has a rendered sheet");
+            settle();
+            auto& headerClose = child(root, "cardPrintCloseHeader");
+            auto* headerButton = qobject_cast<QQuickItem*>(&headerClose);
+            auto* toolbarItem = qobject_cast<QQuickItem*>(&titleBar);
+            auto* background = printDialog.property("background").value<QQuickItem*>();
+            require(headerButton && toolbarItem && background, "actual print and title bar items");
+            const auto toolbarRect = toolbarItem->mapRectToScene(toolbarItem->boundingRect());
+            const auto dialogRect = background->mapRectToScene(background->boundingRect());
+            const auto closeRect = headerButton->mapRectToScene(headerButton->boundingRect());
+            require(dialogRect.top() > toolbarRect.bottom()
+                        && QRectF(0, 0, window->width(), window->height()).contains(dialogRect)
+                        && dialogRect.contains(closeRect) && closeRect.center().x() > dialogRect.center().x()
+                        && closeRect.center().y() < dialogRect.center().y(),
+                    "print preview and its top-right close button clear the integrated title bar");
+            require(headerClose.property("accessibleName").toString() == QStringLiteral("关闭拼版预览")
+                        && window->grabWindow().save(QDir(directory).filePath("deck-print-close-zh-980.png")),
+                    "the Chinese print close control has a label and appears in the narrow window");
+            click(*window, headerClose);
+            require(backInWorkbench() && reopenPrint(), "the dialog close button returns to the current card");
+            require(!window->close() && backInWorkbench() && reopenPrint(),
+                    "the window close request dismisses print preview while keeping the project open");
+#if __has_include(<QtTest/qtestkeyboard.h>)
+            window->requestActivate();
+            require(QTest::qWaitForWindowActive(window, 3000), "activate Deck for print close shortcut");
+            const auto closeKey = QKeySequence(QKeySequence::Close)[0];
+            qt_handleKeyEvent(window, QEvent::KeyPress, closeKey.key(), closeKey.keyboardModifiers());
+            qt_handleKeyEvent(window, QEvent::KeyRelease, closeKey.key(), closeKey.keyboardModifiers());
+            require(backInWorkbench() && reopenPrint(), "the standard close shortcut dismisses print preview");
+#endif
+            preferences.setLanguageMode(previousLanguage);
+            window->resize(previousSize);
+            settle();
+        }
         const auto tightOptions = printing.plan().value("options").toMap();
         require(
             tightOptions.value("cut_line_style").toString() == "dashed_grid"
@@ -1942,6 +2055,72 @@ bool deck_native_smoke::verify(
                 && !printDialog.property("advanced").toBool(),
             "paper margin is available without opening fine adjustments"
         );
+        {
+            evaluate(printDialog,
+                     "useFixedSize(); keepProportions = false; "
+                     "setOption('card_width_mm', 63); setOption('card_height_mm', 88); "
+                     "setOption('margin_mm', 5)");
+            require(awaitPrint() && awaitSheetImage(), "prepare the fixed-size sheet margin guide");
+            auto& guide = child(root, "cardPrintMarginGuide");
+            const auto& corners = child(root, "cardPrintMarginCorners");
+            const auto& pageImage = child(root, "cardPrintSheetPreview");
+            const auto guideWidthFraction = [&] {
+                return guide.property("width").toDouble() / pageImage.property("paintedWidth").toDouble();
+            };
+            auto* field = marginControl.property("contentItem").value<QQuickItem*>();
+            require(field, "paper margin has an editable text field");
+            require(guide.property("visible").toBool() && corners.property("count").toInt() == 4,
+                    "the sheet preview shows all four margin corners before editing");
+            require(std::abs(guideWidthFraction() - (1.0 - 10.0 / 210.0)) < 0.001,
+                    "the initial margin corners mark the inner A4 area");
+            click(*window, *field);
+#if __has_include(<QtTest/qtestkeyboard.h>)
+            evaluate(*field, "selectAll()");
+            qt_handleKeyEvent(window, QEvent::KeyPress, Qt::Key_8, Qt::NoModifier, "8");
+            qt_handleKeyEvent(window, QEvent::KeyRelease, Qt::Key_8, Qt::NoModifier, "8");
+            qt_handleKeyEvent(window, QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            qt_handleKeyEvent(window, QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+#else
+            marginControl.setProperty("value", 80);
+            require(QMetaObject::invokeMethod(&marginControl, "valueModified"), "edit the fixed-size margin");
+#endif
+            require(wait([&] {
+                return printing.ready() && printing.plan().value("options").toMap().value("margin_mm").toDouble() == 8.0;
+            }, 6000) && awaitSheetImage(), "the typed minimum margin reaches the prepared sheet");
+            const auto fixed = printing.plan().value("options").toMap();
+            require(fixed.value("card_width_mm").toDouble() == 63.0
+                        && fixed.value("card_height_mm").toDouble() == 88.0
+                        && printing.plan().value("slots_per_page").toInt() == 9
+                        && guide.property("visible").toBool()
+                        && std::abs(guideWidthFraction() - (1.0 - 16.0 / 210.0)) < 0.001,
+                    "the margin boundary moves even when the centered fixed-size cards still fit");
+            require(window->grabWindow().save(QDir(directory).filePath("deck-print-margin.png")),
+                    "fixed-size paper margin evidence");
+
+            auto& fitPaper = child(root, "cardPrintFitPaper");
+            click(*window, fitPaper);
+            require(awaitPrint() && awaitSheetImage() && fitPaper.property("selected").toBool(),
+                    "fit-to-paper is available next to the paper margin");
+            const auto fittedPlan = printing.plan();
+            const auto fitted = fittedPlan.value("options").toMap();
+            const auto columns = fittedPlan.value("columns").toInt();
+            const auto rows = fittedPlan.value("rows").toInt();
+            const auto gap = fitted.value("gap_mm").toDouble();
+            const auto remainingWidth = fittedPlan.value("sheet_width_mm").toDouble() - 16.0
+                - columns * fitted.value("card_width_mm").toDouble() - (columns - 1) * gap;
+            const auto remainingHeight = fittedPlan.value("sheet_height_mm").toDouble() - 16.0
+                - rows * fitted.value("card_height_mm").toDouble() - (rows - 1) * gap;
+            require(columns == 3 && rows == 3 && fitted.value("margin_mm").toDouble() == 8.0
+                        && fitted.value("card_width_mm").toDouble() > 63.0
+                        && remainingWidth >= 0 && remainingHeight >= 0
+                        && std::min(remainingWidth, remainingHeight) < 0.5
+                        && guide.property("visible").toBool(),
+                    "fit-to-paper uses the selected rows and columns and fills the available area proportionally");
+            require(window->grabWindow().save(QDir(directory).filePath("deck-print-fit-area.png")),
+                    "proportional layout and corner guides in the real sheet preview");
+            require(evaluate(printDialog, "resetLayout()").toBool() && awaitPrint(),
+                    "restore the default grid after the fixed-size margin check");
+        }
         evaluate(printDialog, "setOption('margin_mm', 10); refresh()");
         marginControl.setProperty("value", 120);
         require(QMetaObject::invokeMethod(&marginControl, "valueModified"), "edit paper margin");
@@ -3009,8 +3188,9 @@ bool deck_native_smoke::verify(
             {
                 const auto previous = cards.source();
                 auto& save = child(root, "cardKitAccept");
-                require(save.property("primary").toBool() && save.property("height").toInt() == 28,
-                        "save is a compact primary toolbar action");
+                require(!save.property("primary").toBool() && save.property("height").toInt() == 28
+                            && save.property("source").toUrl().path().endsWith("/save.svg"),
+                        "the compact save icon uses the normal version acceptance action");
                 click(*window, save, 0);
                 require(cards.versionSaving() && !save.property("enabled").toBool()
                             && !child(root, "deckContentInspector").property("enabled").toBool()
@@ -3280,6 +3460,38 @@ bool deck_native_smoke::verify(
                         && cards.draft().value("composition").toMap().value("brief") == "A draft survives closing."
                         && !cards.currentAccepted(),
                     "reopening recovers the draft at the same card set without adopting a version");
+            require(!preferences.autoSaveVersions()
+                        && evaluate(workspace, "setCardField('title', 'Tide pools', true)").toBool()
+                        && !workspace.property("automaticSaveReady").toBool(),
+                    "automatic version saving is off for a fresh profile while edits persist as drafts");
+            click(*window, child(root, "deckSettingsButton"));
+            auto& savedByDefault = child(root, "deckAutoSaveVersions");
+            require(!savedByDefault.property("checked").toBool(), "the localized settings switch starts unchecked");
+            click(*window, savedByDefault);
+            require(preferences.autoSaveVersions()
+                        && !workspace.property("automaticSaveReady").toBool()
+                        && window->grabWindow().save(QDir(directory).filePath("deck-auto-save-settings.png")),
+                    "the switch persists and queues a version after the preferences close");
+            QSettings savedPreferences(root.property("settingsLocation").toUrl().toLocalFile(), QSettings::IniFormat);
+            savedPreferences.sync();
+            require(savedPreferences.value("ui/autoSaveVersions").toBool(),
+                    "the opt-in is saved in the application preferences");
+            click(*window, child(root, "deckSettingsDone"));
+            require(wait([&] { return cards.currentAccepted() && !cards.versionSaving(); }, 8000),
+                    "the current draft is automatically accepted after the editor settles");
+            const auto automatic = cards.source();
+            require(evaluate(workspace, "setCardField('title', 'Tide pools at dusk', true)").toBool()
+                        && wait([&] { return cards.currentAccepted() && cards.source() != automatic; }, 8000)
+                        && cards.draft().value("artifact_id") == first,
+                    "later edits automatically save another version of the same set");
+            preferences.setAutoSaveVersions(false);
+            const auto manual = cards.source();
+            require(evaluate(workspace, "setCardField('title', 'Tide pools at night', true)").toBool()
+                        && cards.source() == manual && !workspace.property("automaticSaveReady").toBool(),
+                    "turning the setting off returns edits to draft-only saving");
+            click(*window, child(root, "cardKitAccept"));
+            require(wait([&] { return cards.currentAccepted() && cards.source() != manual; }, 8000),
+                    "the toolbar disk icon still publishes the exact working draft as a version");
 
             const auto& shortcut = child(root, "deckCloseProjectShortcut");
             require(shortcut.property("enabled").toBool() && !shortcut.property("nativeText").toString().isEmpty(),
@@ -3317,6 +3529,7 @@ bool deck_native_smoke::verify(
              {"toolbar_save_version_and_browse", true},
              {"sharp_card_switch_and_consistent_inspector_type", true},
              {"preferences_live_and_persisted", true},
+             {"opt_in_automatic_versions_and_save_icon", true},
              {"consistent_settings_actions", true},
              {"two_column_welcome", true},
              {"welcome_direct_open", true},
@@ -3333,7 +3546,10 @@ bool deck_native_smoke::verify(
              {"legacy_assistant_layout_preserved", true},
              {"control_character_intake_rejected", true},
              {"tight_shared_dashed_cut_guides", true},
+             {"print_close_stays_in_workbench", true},
              {"paper_margin_directly_adjustable", true},
+             {"fixed_size_paper_margin_guide", true},
+             {"fit_paper_with_margin_corners", true},
              {"sheet_session_choices_retained", true},
              {"sheet_session_follows_new_card_revision", true},
              {"sheet_session_card_set_isolation", true},

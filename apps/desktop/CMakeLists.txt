@@ -87,7 +87,9 @@ qt_add_qml_module(deck-desktop URI Deck.Desktop VERSION 1.0
         qml/components/CardBackEditor.qml qml/components/CardTemplateFields.qml
         qml/components/CardPaletteEditor.qml qml/components/CardColorPicker.qml qml/components/CardPalette.js
         qml/components/CodexChatPanel.qml qml/components/CodexModelPicker.qml
-        qml/components/CardChatActions.qml qml/components/CardChatPlan.js
+        qml/components/CodexComposerPopup.qml qml/components/CodexQuotaPicker.qml
+        qml/components/CodexTurnUsage.qml
+        qml/components/CardChatActions.qml qml/components/CardChatPlan.js qml/components/CardChatEdits.js
         qml/components/CardBlockEditor.qml qml/components/CardBlockOverlay.qml
     RESOURCES ${icons})
 # Keep runtime/window branding and the macOS bundle on the same approved artwork.

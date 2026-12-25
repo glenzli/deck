@@ -28,6 +28,7 @@ class CardKitController : public QObject {
     Q_PROPERTY(bool versionSaving READ versionSaving NOTIFY versionSavingChanged)
     Q_PROPERTY(bool reviewing READ reviewing NOTIFY reviewingChanged)
     Q_PROPERTY(quint64 reviewGeneration READ reviewGeneration NOTIFY previewChanged)
+    Q_PROPERTY(quint64 draftGeneration READ draftGeneration NOTIFY draftGenerationChanged)
   public:
     explicit CardKitController(DesktopBackend& backend, QObject* parent = nullptr);
     ~CardKitController() override;
@@ -63,7 +64,14 @@ class CardKitController : public QObject {
     Q_INVOKABLE bool beginNew();
     Q_INVOKABLE bool load(const QString& artifactId);
     Q_INVOKABLE bool save(const QVariantMap& composition);
+    Q_INVOKABLE QVariantMap frameGeometry();
+    Q_INVOKABLE QVariantMap frameSource(int offset);
+    Q_INVOKABLE bool validateDraft(const QVariantMap& composition);
+    Q_INVOKABLE QVariantMap previewFrame(const QString& cardId, const QVariantList& patches);
+    Q_INVOKABLE bool applyFrame(const QString& digest, const QString& previewDigest,
+                                const QVariantList& patches);
     Q_INVOKABLE void invalidateReview();
+    Q_INVOKABLE void invalidateDraft();
     Q_INVOKABLE bool review(const QString& cardId);
     Q_INVOKABLE bool showCard(const QString& cardId);
     Q_INVOKABLE bool accept();
@@ -79,6 +87,9 @@ class CardKitController : public QObject {
     quint64 reviewGeneration() const {
         return review_generation_;
     }
+    quint64 draftGeneration() const {
+        return draft_generation_;
+    }
     Q_INVOKABLE bool exportFiles(const QUrl& destination);
     Q_INVOKABLE void copyDraft(const QVariantMap& composition);
     void retranslate() {
@@ -88,6 +99,7 @@ class CardKitController : public QObject {
     void documentChanged();
     void draftsChanged();
     void previewChanged();
+    void draftGenerationChanged();
     void statusChanged();
     void currentAcceptedChanged();
     void versionSavingChanged();
@@ -117,4 +129,5 @@ class CardKitController : public QObject {
     QFutureWatcherBase* version_task_ = nullptr;
     VersionTask version_task_kind_ = VersionTask::Review;
     quint64 review_generation_ = 0;
+    quint64 draft_generation_ = 0;
 };

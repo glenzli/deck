@@ -44,6 +44,9 @@ this Mac. The New conversation button begins a fresh logical conversation for th
    preview so Deck can check the new contents.
 
 For a new text set, paste notes or attach a text file and ask for one study card per topic.
+For example, use **Create with chat…** and send “Create six text-only cards about cloud types,
+with one observation prompt on each card.” A request can draft multiple cards in one turn, up
+to the set's remaining capacity of 64. Illustration generation offers one card candidate at a time.
 The separate **Draft with Infer…** command is available from the card list's **+** menu.
 On flexible cards, ask for changes to type size, alignment, image placement or existing
 blocks. Shared SVG cards expose their bound text slots and palettes. Their frame stays
@@ -73,8 +76,29 @@ face when discussing a visual issue. You can also select PNG, JPEG or UTF-8 text
 (`.txt`, `.md`, `.markdown`, `.csv`, `.tsv` or `.json`). A message can have up to four attachments
 including the rendered face. Text attachments share a 64 KiB budget. Selected image files
 can be up to 5 MiB each and 4,096 pixels on either axis, with an 8 MiB combined image
-budget. Deck sends the image pixels and strips file metadata. Review the attachments
+budget. Choose files with **+**, drop files on the composer, or paste an image into the
+message. Deck sends the image pixels and strips file metadata. Review the attachments
 and scope before sending. Write the intended changes in the message itself.
+
+The ring beside the model picker shows the lowest reported account allowance. Click it to see
+each quota window, its remaining percentage and reset time, or refresh the account reading.
+Expand a reply's token usage for its input, output, caching, context and quota at the time of
+that turn.
+
+Codex can use Deck's editor tools to inspect the current draft and submit an edit. It reads
+only the requested card details, frame geometry or project materials. For example, ask “The
+illustration still leaves a thin gap around the edge. Fill it and let me preview the result.”
+The model can inspect the shared image slot and its clips, then propose a frame change.
+Choose **Apply to all cards** after comparing the candidate. Deck keeps the original artwork
+version and saves the new frame to the draft. Other card sets keep their own frame pins.
+Use the save icon in the toolbar to save a version. Enable **Automatically save card versions**
+in **Deck preferences → Saving** to save after editing pauses. Deck waits for the response and
+any pending approval on the current draft.
+
+Use the same conversation to rename the set, edit its default layout or back, replace a card's
+artwork with an accepted project image, or duplicate, move and remove cards. General set edits
+show a review with the affected cards, shared settings and order changes. Applying the reviewed
+proposal makes one draft edit that can be undone from the workbench.
 
 The model picker reads the CLI catalog. Refresh it from the chat menu after an account
 change. Hidden entries can be displayed separately. A catalog entry does not establish

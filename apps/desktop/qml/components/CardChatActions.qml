@@ -14,6 +14,9 @@ QtObject {
     property var activeRequest: null
     property var pendingCheck: null
     property var pendingArtwork: null
+    property var pendingFrame: null
+    property var pendingDraftEdit: null
+    property var pendingUsage: null
     property var recentActions: []
     property var recentQuestions: []
     property var insertedCardIds: []
@@ -45,6 +48,10 @@ QtObject {
         && !!workspace.draftSnapshot.artifact_id && !workspace.versionSaving && !workspace.controller.reviewing
         && !workspace.cardPrint.running && !workspace.cardPrint.preparing && !workspace.chatPresentationBusy
     readonly property bool canSend: conversationReady && workspaceReady && !working
+    readonly property bool awaitingDraftDecision: [pendingFrame, pendingDraftEdit]
+        .some(candidate => candidate && currentDraftTarget(candidate.request))
+        || (artworkReady && artworkTargetCurrent)
+        || (printPreviewNeedsAdoption && messages.some(printPreviewCurrent))
     readonly property bool printPreviewNeedsAdoption: !!workspace && !workspace.controller.currentAccepted
     readonly property var artworkController: workspace ? workspace.codexArtwork : null
     readonly property string artworkRequestId: pendingArtwork && artworkController
@@ -98,6 +105,9 @@ QtObject {
     }
     function stopWork() {
         activeRequest = null
+        pendingFrame = null
+        pendingDraftEdit = null
+        pendingUsage = null
         cancelCheck(false)
         const artworkId = artworkRequestId
         pendingArtwork = null
@@ -194,13 +204,14 @@ QtObject {
         const user = messages.find(item => item.role === "user" && item.requestId === message.requestId)
         // References are live input only. Remove any attached local URL echoed in the visible text.
         for (const file of (user && user.attachments || [])) {
-            const url = String(file)
+            const url = String(attachmentUrl(file))
             if (!url.startsWith("file:///")) continue
             text = text.split(url).join("…")
             try { text = text.split(decodeURIComponent(url.slice(7))).join("…") } catch (error) { }
         }
         if (message.artworkNote) text += "\n" + message.artworkNote
         const stored = {role: message.role, text: Plan.byteExcerpt(text, 64 * 1024), requestId: message.requestId || ""}
+        if (message.usage) stored.usage = message.usage
         if (message.role === "user") {
             stored.scope = message.scope
             stored.selectedIds = (message.selectedIds || []).slice(0, 64)
@@ -261,7 +272,7 @@ QtObject {
         if (check.kind === "review" && workspace.controller.reviewing
             && check.request.document === documentIdentity && workspace.currentSession
             && workspace.draftSnapshot.draft_digest === check.request.digest
-            && workspace.controller.reviewGeneration === check.request.editGeneration)
+            && workspace.controller.reviewGeneration === check.reviewGeneration)
             workspace.controller.invalidateReview()
         if (check.kind === "print" && check.version === workspace.cardPrint.version)
             workspace.cardPrint.closePreview()
@@ -278,6 +289,10 @@ QtObject {
         appendMessage({role, text, requestId, printPreview, artwork})
     }
     function appendMessage(message, persist = true) {
+        if (message.role !== "user" && pendingUsage?.id === message.requestId) {
+            message.usage = pendingUsage.values
+            pendingUsage = null
+        }
         const kept = messages.slice(-99)
         const artworkEntry = messages.find(entry => entry.artwork && entry.requestId === artworkRequestId)
         if (artworkEntry && !kept.includes(artworkEntry)) {
@@ -343,17 +358,27 @@ QtObject {
         case "shared_back": return qsTr("Use a valid RGB color and settings for the selected card back mode.")
         case "shared_back_pin": return qsTr("The existing back image was kept. Use the card back editor to replace it with a solid color.")
         case "shared_back_image": return qsTr("Choose Image in the card back editor before adjusting its fit or background.")
+        case "shared_frame": return qsTr("Deck could not match the frame edit to the shared shapes in this request.")
+        case "draft_path": return qsTr("This edit uses a field that is unavailable in the current card set.")
+        case "draft_material": return qsTr("Choose an accepted image or text material from this project.")
+        case "draft_no_change": return qsTr("The card set already matches those changes.")
+        case "draft_edit": return qsTr("Deck could not validate this card set edit.")
+        case "editor_tool": return qsTr("Ask Codex to retry the edit with Deck’s editor tools.")
         default: return qsTr("Deck could not validate this response. Try again with a more specific request.")
         }
     }
     function stale(request) {
         if (request.selectionGeneration !== selectionGeneration)
             return fail(qsTr("The chat selection changed. Send the request again for the selected cards."), request.id, "rejected")
+        if (currentDraftTarget(request) && request.focusGeneration !== focusGeneration)
+            return fail(qsTr("The reference card changed. Send the request again from the intended card."), request.id, "rejected")
         return fail(qsTr("The card or draft changed while Codex was working. Send the request again for the current draft."), request.id, "rejected")
     }
     function currentTarget(request) {
-        return workspace.visible && !workspace.chatPresentationBusy && currentDraftTarget(request)
-            && focusGeneration === request.focusGeneration && selectionGeneration === request.selectionGeneration
+        return !workspace.chatPresentationBusy && currentSetTarget(request) && focusGeneration === request.focusGeneration
+    }
+    function currentSetTarget(request) {
+        return workspace.visible && currentDraftTarget(request) && selectionGeneration === request.selectionGeneration
     }
     function currentDraftTarget(request) {
         return conversationReady && request.conversationId === conversationId
@@ -362,7 +387,7 @@ QtObject {
             && workspace.draftSnapshot.draft_digest === request.digest
             && workspace.draftSnapshot.expected_head === request.expectedHead
             && workspace.controller.source.revision_id === request.acceptedVersion
-            && workspace.controller.reviewGeneration === request.editGeneration
+            && workspace.controller.draftGeneration === request.draftGeneration
     }
     function reportRecentAction(request, operations, ids, changes = [], intent = null, backChanged = false) {
         const intentBytes = request.allowIntent && intent ? CardListImport.utf8Length(JSON.stringify(intent)) : 0
@@ -487,6 +512,9 @@ QtObject {
         // clears its own review whenever a draft edit or document change invalidates it.
         return workspace.browseDraftCurrent ? workspace.previewSnapshot : workspace.reviewedPreview
     }
+    function attachmentUrl(attachment) {
+        return attachment && attachment.clipboardUrl ? attachment.clipboardUrl : attachment
+    }
     function resolveAttachments(request, attachments) {
         const files = []
         let includedFace = false
@@ -498,13 +526,96 @@ QtObject {
                     || typeof preview.svg !== "string" || !preview.svg.length) return null
                 files.push({cardFaceSvg: preview.svg})
                 includedFace = true
-            } else files.push(attachment)
+            } else files.push(attachmentUrl(attachment))
         }
         return files
     }
     function historySnapshot(redo, request) {
         const next = Plan.restoreTarget(draftHistory, redo, workspace.composition, request, insertedCardIds)
         return next && !workspace.templateTextError(next).length ? next : null
+    }
+    function readEditor(request, args) {
+        if (!args || typeof args.query !== "string" || args.query.length > 160
+            || !Number.isInteger(args.start) || args.start < 0 || args.start > 128 * 1024)
+            return {ok: false, error: "Use a section, a short query and a valid start offset."}
+        const query = args.query.trim().toLowerCase()
+        if (args.section === "frame") {
+            if (!workspace.frontTemplate) return {ok: false, error: "This set uses flexible card layouts."}
+            const geometry = Plan.focusFrameGeometry(workspace.controller.frameGeometry(), query)
+            if (!geometry.elements?.length) return {ok: false, error: "No shared frame geometry is available."}
+            request.frameElements = [...new Set((request.frameElements || []).concat(geometry.elements.map(item => item.element)))]
+            return {ok: true, frame: geometry}
+        }
+        if (args.section === "frame_source") {
+            const page = workspace.frontTemplate ? workspace.controller.frameSource(args.start) : null
+            if (typeof page?.source !== "string") return {ok: false, error: "No shared frame source at this offset."}
+            request.frameSourcePages = [...(request.frameSourcePages || []), page.source]
+            return {ok: true, page}
+        }
+        if (args.section === "materials") {
+            const materials = workspace.backend.artifacts.filter(artifact => artifact.hasAcceptedRevision
+                && ["image_raster", "text_document"].includes(artifact.kindKey)
+                && (!query || artifact.name.toLowerCase().includes(query) || artifact.id === query))
+            const page = materials.slice(args.start, args.start + 16).map(artifact => ({
+                name: Plan.excerpt(artifact.name, 160), kind: artifact.kindKey,
+                artifact_id: artifact.id, revision_id: artifact.acceptedRevisionId}))
+            request.materialPins = [...new Set((request.materialPins || []).concat(page.map(item =>
+                JSON.stringify([item.artifact_id, item.revision_id]))))]
+            return {ok: true, materials: page, next_offset: args.start + page.length < materials.length ? args.start + page.length : null}
+        }
+        if (args.section === "cards") {
+            const kit = workspace.composition
+            const cards = kit.cards.filter(card => request.ids.includes(card.id)
+                && (!query || card.id === query || workspace.cardName(card).toLowerCase().includes(query)))
+            const page = []
+            let budget = 7600
+            for (const card of cards.slice(args.start)) {
+                const bytes = CardListImport.utf8Length(JSON.stringify(card)) + 1
+                if (page.length && bytes > budget) break
+                if (bytes > 11000) {
+                    page.push({id: card.id, name: workspace.cardName(card), layout: card.layout || null,
+                        text_truncated: true})
+                    break
+                }
+                page.push(card)
+                budget -= bytes
+            }
+            return {ok: true, cards: page, next_offset: args.start + page.length < cards.length ? args.start + page.length : null,
+                set: {name: kit.name, cards: kit.cards.length, canvas_width: kit.canvas_width, canvas_height: kit.canvas_height,
+                    layout: kit.layout || null, back: kit.back || null, shared_frame: !!kit.front_template}}
+        }
+        return {ok: false, error: "Use frame, frame_source, cards or materials."}
+    }
+    function runEditorTool(request, name, encoded) {
+        try {
+            if (activeRequest !== request || request.cancelled || !currentSetTarget(request))
+                return JSON.stringify({ok: false, error: "The Deck draft or target selection changed."})
+            const args = JSON.parse(encoded)
+            if (name === "read_deck") return JSON.stringify(readEditor(request, args))
+            if (name !== "edit_deck" || typeof args.actions_json !== "string" || Object.keys(args).length !== 1
+                || CardListImport.utf8Length(args.actions_json) > 62 * 1024)
+                return JSON.stringify({ok: false, error: "Supply one actions_json operation array."})
+            if (request.toolPlan) return JSON.stringify({ok: false, error: "Deck already has a validated plan for this turn."})
+            const response = {request_id: request.id, reply: "", actions: JSON.parse(args.actions_json)}
+            if (!Array.isArray(response.actions) || !response.actions.length)
+                return JSON.stringify({ok: false, error: "Use a nonempty action array to edit."})
+            if (focusGeneration !== request.focusGeneration && response.actions[0]?.type !== "edit_shared_frame")
+                return JSON.stringify({ok: false, error: "The reference card changed during this request. A shared frame edit can still use the original reference."})
+            const plan = Plan.prepare(response, request, workspace.composition, request.sourceColors,
+                ids => workspace.nextCardId(ids))
+            if (plan.kind === "edit_shared_frame") {
+                plan.preview = workspace.controller.previewFrame(request.referenceId, plan.action.patches)
+                if (!plan.preview.preview_digest || !plan.preview.image)
+                    return JSON.stringify({ok: false, error: "Deck rejected this frame. Check the exact elements, bindings, colors and passive SVG syntax."})
+            }
+            if ((plan.kind === "edit_card_set" || plan.kind === "edit") && !workspace.controller.validateDraft(plan.next))
+                return JSON.stringify({ok: false, error: "Deck rejected this draft. Check the CardKit layout, template and accepted material values."})
+            request.toolPlan = plan
+            return JSON.stringify({ok: true, status: "validated", operation: response.actions[0].type,
+                shared: plan.kind === "edit_shared_frame" || !!plan.shared?.length})
+        } catch (error) {
+            return JSON.stringify({ok: false, error: failureMessage(error.message)})
+        }
     }
     function submit(text, scope, selectedIds = [], attachments = []) {
         if (!canSend || !chat || chat.busy || chat.loadingModels) return false
@@ -520,7 +631,7 @@ QtObject {
             id: newIdentity("card-chat"), conversationId,
             scope, ids, referenceId: workspace.selectedCardId, document: documentIdentity,
             digest: workspace.draftSnapshot.draft_digest, expectedHead: workspace.draftSnapshot.expected_head,
-            acceptedVersion: workspace.controller.source.revision_id, editGeneration: workspace.controller.reviewGeneration,
+            acceptedVersion: workspace.controller.source.revision_id, draftGeneration: workspace.controller.draftGeneration,
             focusGeneration, selectionGeneration, allowIntent: attachments.length === 0,
             question: attachments.length ? "" : Plan.portableText(text, 800)
         }
@@ -544,7 +655,8 @@ QtObject {
         activeRequest = request
         appendMessage({role: "user", text, scope, selectedIds: [...selectedIds],
             attachments: [...attachments], hadAttachments: attachments.length > 0, targetNames, requestId: request.id})
-        if (chat.send(request.id, text, Plan.copy(context), Plan.wireSchema(request.id), Plan.instructions(), files)) return true
+        if (chat.send(request.id, text, Plan.copy(context), Plan.wireSchema(request.id), Plan.instructions(), files,
+            (name, input) => root.runEditorTool(request, name, input))) return true
         if (activeRequest !== request) return false
         activeRequest = null
         return fail(chat.error || qsTr("Deck could not send this message to Codex."), request.id)
@@ -644,7 +756,8 @@ QtObject {
         const primary = request.ids.includes(request.referenceId) ? request.referenceId : request.ids[0]
         if (!workspace.controller.reviewAsync(primary))
             return fail(qsTr("Deck could not start checking these cards."), request.id)
-        pendingCheck = {kind: "review", request, kitId: workspace.draftSnapshot.artifact_id, print}
+        pendingCheck = {kind: "review", request, kitId: workspace.draftSnapshot.artifact_id,
+            reviewGeneration: workspace.controller.reviewGeneration, print}
         return true
     }
     function finishReview(kitId, digest, success) {
@@ -780,14 +893,14 @@ QtObject {
             return fail(qsTr("The chat selection changed. Send the artwork request again."), request.id)
         if (artworkController.busy || artworkController.ready)
             return fail(qsTr("Finish the other artwork task before starting a new one."), request.id)
-        const reference = action.reference === "attachment"
+        const reference = action.reference === "attachment" || action.reference === "use_attachment"
             ? chat.artworkReference(request.id, request.artworkReferences[0]) : ""
         const name = workspace.cardName(workspace.cards.find(card => card.id === action.card_id))
         const started = artworkController.startFromChat(request.id, action.card_id, request.digest,
-            artworkPrompt(action), action.reference, reference)
+            action.type === "use_attached_artwork" ? "" : artworkPrompt(action), action.reference, reference)
         if (artworkController.chatRequestId !== request.id)
             return fail(qsTr("Deck could not start artwork generation for this card."), request.id)
-        pendingArtwork = {request, name, cardId: action.card_id}
+        pendingArtwork = {request, name, cardId: action.card_id, operation: action.type}
         recordOutcome(request.id, "artwork_pending", qsTr("Artwork generation is pending review."), [action.card_id])
         if (started && followUp.length) append("assistant", followUp, request.id)
         append("assistant", qsTr("Artwork for %1").arg(name), request.id, null, true)
@@ -835,7 +948,7 @@ QtObject {
     }
     function applyArtwork(message) {
         if (!ownsArtwork(message) || !artworkCanApply) return false
-        const {request, name, cardId} = pendingArtwork
+        const {request, name, cardId, operation} = pendingArtwork
         const before = workspace.composition
         decidingArtwork = true
         let applied
@@ -847,8 +960,90 @@ QtObject {
         }
         pendingArtwork = null
         const changes = Plan.cardChanges(before, workspace.composition)
-        reportRecentAction(request, ["generate_artwork"], [cardId], changes)
+        reportRecentAction(request, [operation], [cardId], changes)
         appendOutcome("assistant", qsTr("Updated the artwork for %1.").arg(name), request.id, "applied", [cardId])
+        return true
+    }
+    function beginFrame(action, request, prepared) {
+        const preview = prepared || workspace.controller.previewFrame(request.referenceId, action.patches)
+        if (!preview.preview_digest || !preview.image)
+            return fail(workspace.controller.error || qsTr("Deck could not preview the shared frame."), request.id, "rejected")
+        pendingFrame = {request, patches: action.patches, digest: preview.preview_digest, image: preview.image}
+        const heading = qsTr("Shared frame preview · %n card(s)", "", workspace.cards.length)
+        const detail = Plan.portableText(action.summary, 500)
+        recordOutcome(request.id, "replied", heading, [])
+        appendMessage({role: "assistant", text: detail ? heading + "\n" + detail : heading,
+            requestId: request.id, frame: true})
+        return true
+    }
+    function frameFor(message) {
+        return message?.frame && pendingFrame?.request.id === message.requestId ? pendingFrame : null
+    }
+    function frameCanApply(message) {
+        const candidate = frameFor(message)
+        return !!candidate && !working && workspaceReady && currentDraftTarget(candidate.request)
+    }
+    function discardFrame(message) {
+        if (!frameFor(message)) return false
+        pendingFrame = null
+        appendOutcome("assistant", qsTr("Kept the previous shared frame."), message.requestId, "declined")
+        return true
+    }
+    function applyFrame(message) {
+        if (!frameCanApply(message)) return false
+        const candidate = pendingFrame
+        if (!workspace.applySharedFrame(candidate.request.digest, candidate.digest, candidate.patches, message.requestId))
+            return fail(workspace.controller.error || qsTr("Deck could not save the shared frame."), message.requestId)
+        pendingFrame = null
+        const ids = workspace.cards.map(card => card.id)
+        reportRecentAction(candidate.request, ["edit_shared_frame"], ids)
+        appendOutcome("assistant", qsTr("Updated the shared frame for %n card(s).", "", workspace.cards.length),
+            message.requestId, "applied", ids)
+        return true
+    }
+    function beginDraftEdit(plan, request) {
+        if (!request.toolPlan && !workspace.controller.validateDraft(plan.next))
+            return fail(workspace.controller.error || failureMessage("draft_edit"), request.id, "rejected")
+        pendingDraftEdit = {plan, request}
+        const changes = Plan.cardChanges(workspace.composition, plan.next)
+        const lines = [summarizeChanges(qsTr("Review card set edits"), changes)]
+        if (plan.shared.length) lines.push(qsTr("Shared settings affect all %n card(s).", "", workspace.cards.length))
+        if (plan.reordered) lines.push(qsTr("Card order will change."))
+        const summary = lines.join("\n")
+        recordOutcome(request.id, "replied", summary, [])
+        appendMessage({role: "assistant", text: summary, requestId: request.id, draftProposal: true})
+        return true
+    }
+    function draftFor(message) {
+        return message?.draftProposal && pendingDraftEdit?.request.id === message.requestId ? pendingDraftEdit : null
+    }
+    function draftCanApply(message) {
+        const candidate = draftFor(message)
+        return !!candidate && !working && !chat.busy && workspaceReady && currentTarget(candidate.request)
+    }
+    function discardDraftEdit(message) {
+        if (!draftFor(message)) return false
+        pendingDraftEdit = null
+        appendOutcome("assistant", qsTr("Kept the card set unchanged."), message.requestId, "declined")
+        return true
+    }
+    function applyDraftEdit(message) {
+        if (!draftCanApply(message)) return false
+        const {plan, request} = pendingDraftEdit
+        if (plan.kind === "edit") {
+            if (!workspace.controller.validateDraft(plan.next))
+                return fail(workspace.controller.error || failureMessage("draft_edit"), request.id)
+            pendingDraftEdit = null
+            return applyEdit(plan, request)
+        }
+        const before = workspace.composition
+        if (!workspace.controller.validateDraft(plan.next) || !workspace.saveEdit(plan.next, request.id))
+            return fail(workspace.localError || workspace.controller.error || failureMessage("draft_edit"), request.id)
+        pendingDraftEdit = null
+        insertedCardIds = [...new Set([...insertedCardIds, ...plan.inserted])].slice(-64)
+        const ids = [...new Set([...plan.affected, ...plan.inserted, ...(plan.shared.length ? workspace.cards.map(card => card.id) : [])])]
+        reportRecentAction(request, ["edit_card_set"], ids, Plan.cardChanges(before, workspace.composition))
+        appendOutcome("assistant", qsTr("Applied the reviewed card set edits."), message.requestId, "applied", ids)
         return true
     }
     function finish(requestId, result) {
@@ -856,21 +1051,29 @@ QtObject {
         if (!request || request.id !== requestId) return
         try {
             if (request.cancelled) return fail(qsTr("Stopped waiting for Codex."), request.id, "cancelled")
+            const usage = typeof chat.completedUsage === "function" ? chat.completedUsage() : null
+            if (usage && Object.keys(usage).length) pendingUsage = {id: requestId, values: usage}
             return applyResponse(request, result)
         } finally {
             if (activeRequest === request) activeRequest = null
         }
     }
     function applyResponse(request, result) {
-        if (!currentTarget(request) || !workspaceReady) return stale(request)
+        if (!currentSetTarget(request)
+            || (request.toolPlan?.kind !== "edit_shared_frame" && focusGeneration !== request.focusGeneration))
+            return stale(request)
         let plan
         try {
             const response = Plan.decodeResponse(result, request.id)
-            plan = Plan.prepare(response, request, workspace.composition, request.sourceColors,
+            if (!request.toolPlan && ["edit_card_set", "edit_shared_frame"].includes(response.actions[0]?.type))
+                throw new Error("editor_tool")
+            plan = request.toolPlan || Plan.prepare(response, request, workspace.composition, request.sourceColors,
                 ids => workspace.nextCardId(ids))
         } catch (error) {
             return fail(failureMessage(error.message), request.id, "rejected")
         }
+        if (!workspaceReady && !["answer", "edit", "edit_shared_frame", "edit_card_set"].includes(plan.kind))
+            return fail(qsTr("Deck is still finishing another operation. Try again when it completes."), request.id)
         switch (plan.kind) {
         case "answer":
             const answer = Plan.portableText(plan.text, 1200)
@@ -878,12 +1081,23 @@ QtObject {
                 scope: request.scopeKey, digest: request.digest, question: request.question, answer}]
             appendOutcome("assistant", plan.text, request.id, "replied")
             return
-        case "edit": return applyEdit(plan, request)
+        case "edit": {
+            const wholeSet = workspace.cards.length > 1 && Plan.printScope(workspace.cards, request) === "all"
+            if ((!workspaceReady || (request.toolPlan && wholeSet && !plan.operations.includes("add_cards")))
+                && !Plan.equal(workspace.composition, plan.next)) {
+                plan.shared = plan.operations.includes("set_shared_back") ? ["back"] : []
+                return beginDraftEdit(plan, request)
+            }
+            return applyEdit(plan, request)
+        }
         case "undo": return restore(false, request)
         case "redo": return restore(true, request)
         case "review": return beginReview(request)
         case "print_preflight": return beginPreflight(plan.action, request, plan.printScope)
-        case "generate_artwork": return beginArtwork(plan.action, request, plan.followUp)
+        case "generate_artwork":
+        case "use_attached_artwork": return beginArtwork(plan.action, request, plan.followUp)
+        case "edit_shared_frame": return beginFrame(plan.action, request, plan.preview)
+        case "edit_card_set": return beginDraftEdit(plan, request)
         }
     }
 

@@ -5,7 +5,7 @@ mod export;
 mod layout;
 mod preview;
 mod template;
-pub use template::CardTemplateSvg;
+pub use template::{CardFramePatch, CardTemplateSvg};
 mod print;
 
 pub use draft::CardKitDraft;
@@ -81,6 +81,11 @@ pub enum CardKitAction {
         draft_digest: String,
         composition: CardKitRequest,
     },
+    DraftValidate {
+        artifact_id: ArtifactId,
+        draft_digest: String,
+        composition: CardKitRequest,
+    },
     DraftDiscard {
         artifact_id: ArtifactId,
         draft_digest: String,
@@ -100,6 +105,27 @@ pub enum CardKitAction {
         artifact_id: ArtifactId,
         draft_digest: String,
         card_ids: Vec<String>,
+    },
+    FrameGeometry {
+        artifact_id: ArtifactId,
+        draft_digest: String,
+    },
+    FrameSource {
+        artifact_id: ArtifactId,
+        draft_digest: String,
+        offset: usize,
+    },
+    FramePreview {
+        artifact_id: ArtifactId,
+        draft_digest: String,
+        card_id: String,
+        patches: Vec<CardFramePatch>,
+    },
+    FrameApply {
+        artifact_id: ArtifactId,
+        draft_digest: String,
+        preview_digest: String,
+        patches: Vec<CardFramePatch>,
     },
     Accept {
         artifact_id: ArtifactId,
@@ -193,6 +219,32 @@ impl ShapeProject {
             } => Ok(
                 json!({"draft":self.save_card_kit_draft(artifact_id, &draft_digest, &composition)?}),
             ),
+            CardKitAction::DraftValidate {
+                artifact_id,
+                draft_digest,
+                composition,
+            } => {
+                let draft = self.checked_card_kit_draft(artifact_id, &draft_digest)?;
+                let old_inputs = draft.composition.inputs();
+                for source in composition.inputs() {
+                    if !old_inputs.contains(&source)
+                        && self
+                            .store
+                            .artifact(source.artifact_id)
+                            .map_err(CoreError::from)?
+                            .and_then(|artifact| artifact.accepted_revision)
+                            != Some(source.revision_id)
+                    {
+                        return Err(invalid("choose an accepted project material version"));
+                    }
+                }
+                self.card_kit_materials_with_artwork(
+                    &composition,
+                    false,
+                    ArtworkBytes::Selected(None),
+                )?;
+                Ok(json!({"valid":true}))
+            }
             CardKitAction::DraftDiscard {
                 artifact_id,
                 draft_digest,
@@ -230,6 +282,34 @@ impl ShapeProject {
                 let draft = self.checked_card_kit_draft(artifact_id, &draft_digest)?;
                 let preview = self.browse_card_kit(&draft.composition, Some(&card_id))?;
                 Ok(json!({"preview":preview}))
+            }
+            CardKitAction::FrameGeometry {
+                artifact_id,
+                draft_digest,
+            } => self.card_frame_geometry(artifact_id, &draft_digest),
+            CardKitAction::FrameSource {
+                artifact_id,
+                draft_digest,
+                offset,
+            } => self.card_frame_source_page(artifact_id, &draft_digest, offset),
+            CardKitAction::FramePreview {
+                artifact_id,
+                draft_digest,
+                card_id,
+                patches,
+            } => self.preview_card_frame(artifact_id, &draft_digest, &card_id, &patches),
+            CardKitAction::FrameApply {
+                artifact_id,
+                draft_digest,
+                preview_digest,
+                patches,
+            } => {
+                let draft = self.checked_card_kit_draft(artifact_id, &draft_digest)?;
+                let svg = self.patched_card_frame(&draft, &patches)?;
+                if blake3::hash(svg.as_bytes()).to_hex().as_str() != preview_digest {
+                    return Err(invalid("shared frame differs from its preview"));
+                }
+                Ok(json!({"draft":self.replace_card_frame(artifact_id, &draft_digest, svg)?}))
             }
             CardKitAction::Accept {
                 artifact_id,

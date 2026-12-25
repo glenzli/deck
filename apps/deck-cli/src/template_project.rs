@@ -242,26 +242,16 @@ pub fn replace(project_path: &Path, request: &Path) -> Result<Value> {
     let request: Replace = serde_json::from_slice(&files::read(request, 64 * 1024)?)?;
     project::require_card_project(project_path)?;
     let mut project = ShapeProject::open(project_path)?;
-    let mut draft = project.checked_card_kit_draft(request.artifact_id, &request.draft_digest)?;
-    let template = draft
+    if project
+        .checked_card_kit_draft(request.artifact_id, &request.draft_digest)?
         .composition
         .front_template
-        .as_mut()
-        .ok_or_else(no_template)?;
-    let svg = String::from_utf8(files::read(&request.template, CARD_TEMPLATE_MAX_BYTES)?)?;
-    let parsed = CardTemplateSvg::parse(&svg, Some(&template.bindings))?;
-    parsed.validate_palettes(&template.palettes)?;
-    draft.composition.canvas_width = parsed.canvas_width;
-    draft.composition.canvas_height = parsed.canvas_height;
-    let previous = project.read_revision_content(template.source.revision_id)?;
-    if previous.bytes.as_slice() != svg.as_bytes() {
-        template.source = pin(&project.create_text_document("Card front SVG", svg)?);
+        .is_none()
+    {
+        return Err(no_template());
     }
-    let draft = project.save_card_kit_draft(
-        request.artifact_id,
-        &request.draft_digest,
-        &draft.composition,
-    )?;
+    let svg = String::from_utf8(files::read(&request.template, CARD_TEMPLATE_MAX_BYTES)?)?;
+    let draft = project.replace_card_frame(request.artifact_id, &request.draft_digest, svg)?;
     Ok(json!({"draft":draft}))
 }
 

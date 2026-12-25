@@ -1,8 +1,9 @@
 //! macOS title-bar integration. The implementation keeps native window
-//! controls while vertically aligning them with Shape's QML toolbar.
+//! controls vertically aligned with Deck's QML toolbar.
 
 #pragma once
 
-class QWindow;
+class QQuickItem;
+class QQuickWindow;
 
-void installMacTitleBarAlignment(QWindow* window, int title_bar_height);
+void installMacTitleBarAlignment(QQuickWindow* window, QQuickItem* title_bar);

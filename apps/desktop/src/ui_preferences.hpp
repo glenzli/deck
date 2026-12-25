@@ -29,6 +29,7 @@ class UiPreferences final : public QObject {
     Q_PROPERTY(QString imageModel READ imageModel WRITE setImageModel NOTIFY imageModelChanged)
     Q_PROPERTY(QString textEffort READ textEffort WRITE setTextEffort NOTIFY textEffortChanged)
     Q_PROPERTY(QString imageEffort READ imageEffort WRITE setImageEffort NOTIFY imageEffortChanged)
+    Q_PROPERTY(bool autoSaveVersions READ autoSaveVersions WRITE setAutoSaveVersions NOTIFY autoSaveVersionsChanged)
 
   public:
     enum class AppearanceMode {
@@ -60,6 +61,8 @@ class UiPreferences final : public QObject {
     void setTextEffort(const QString& effort);
     QString imageEffort() const;
     void setImageEffort(const QString& effort);
+    bool autoSaveVersions() const { return auto_save_versions_; }
+    void setAutoSaveVersions(bool enabled);
 
     void attachEngine(QQmlEngine& engine);
 
@@ -71,6 +74,7 @@ class UiPreferences final : public QObject {
     void imageModelChanged();
     void textEffortChanged();
     void imageEffortChanged();
+    void autoSaveVersionsChanged();
 
   private:
     void refreshEffectiveAppearance();
@@ -87,4 +91,5 @@ class UiPreferences final : public QObject {
     QString image_model_ = QStringLiteral("gpt_5_6_luna");
     QString text_effort_ = QStringLiteral("low");
     QString image_effort_;
+    bool auto_save_versions_ = false;
 };

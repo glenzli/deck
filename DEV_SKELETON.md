@@ -21,6 +21,9 @@ own implementation facts. This initial repository is under active development.
   restores the latest removed card by stable ID and saves it through the same draft service.
   The workbench keeps a bounded session undo/redo history of draft edits. Restoring an entry uses
   the same exact-draft save as editing, including its stale-draft checks.
+  The application preference for automatic version saving is off by default. The workspace waits
+  for a settled draft and any active conversation or current proposal, then uses the toolbar's
+  version acceptance path once for that draft.
 - Block layouts extend the existing CardKit layout contract. Ordered, bounded rectangles bind
   to card fields rather than copying content. The domain validates geometry and styles, and the
   core renders both the authoring SVG and physical PDF faces. The QML editor owns selection,
@@ -47,6 +50,10 @@ own implementation facts. This initial repository is under active development.
   paints. The preview exposes the rule choices with its exact frame pin. The workspace caches that
   metadata by frame identity for both the field inspector and scoped chat; both edit the same
   saved field without a second icon state. The document controller calls the portable source service.
+  Frame inspection returns bounded geometry and optional passive SVG source pages for an exact saved draft.
+  The one bound artwork slot, its crop and its clipping geometry can be reviewed together.
+  Shared frame edits are previewed through the same SVG renderer. The reviewed frame digest and
+  saved-draft comparison fence the replacement, which reuses the manual SVG replacement service.
 - The Codex artwork controller owns a single local App Server task, validated temporary
   images and the explicit apply action for manual and chat requests. Chat can reference
   the card's pinned original or a selected image. The CLI previews one candidate through
@@ -63,7 +70,11 @@ own implementation facts. This initial repository is under active development.
   a card operation and an artwork request. An artwork request starts the controller and
   returns a candidate to chat for review. An edit goes through the workbench's existing save
   and history path as one change. A restored draft can have the same digest as an earlier
-  draft, so an outstanding turn also depends on the editing generation.
+  draft, so an outstanding turn also depends on the editing generation. Preview invalidation has
+  a separate generation. A shared SVG proposal stays bound to the exact card set and can use
+  its original reference preview while the user browses another card.
+  `CardChatEdits` prepares detached layout, content, material and card-order changes for review.
+  Native CardKit validates the resulting draft before the existing exact-digest save.
   Chat preflight must never enter the print dialog's automatic draft adoption path.
 - `CodexConversationStore` owns bounded, atomic local chat records beside Deck settings,
   keyed by project identity, canonical bundle path and card set. CardChatActions attaches
@@ -75,10 +86,16 @@ own implementation facts. This initial repository is under active development.
   transport, verified thread continuity and cancellation. Native threads stay isolated and
   follow the matching logical conversation, predecessor and scope. A fresh verified
   thread can use a bounded transcript supplied by Deck after reopening. Chat and artwork
-  share the installed CLI selection. A chat
-  response carries data for Deck to validate. Only Deck can save a card, start artwork
+  share the installed CLI selection. The App Server can dispatch the bounded `read_deck` and
+  `edit_deck` tools in the matching turn. Their inputs are scoped to the captured draft and
+  their results are local editor data or a validated, unapplied plan. A tool acknowledgement
+  never performs an edit. Only Deck can save a card, start artwork
   generation, adopt a version or export a file. Keep file selection and attachment decoding
-  separate from model-proposed operations.
+  separate from model-proposed operations. The native composer stages clipboard images as
+  temporary attachments. Replies may record only the numeric usage and quota metadata reported
+  by the matching App Server turn and account. The composer reads account quota
+  without starting a model turn. Its most recent account snapshot and the historical
+  readings attached to replies have separate lifetimes.
 - CLI/AI actions use the same card services as the desktop. Actual PDF export must consume the
   existing print plan and writer; a plan or material ZIP is not a PDF.
 - The engine, storage and native bridge compile from local Cargo packages. The original
