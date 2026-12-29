@@ -10,6 +10,7 @@
 #include <QImage>
 #include <QImageReader>
 #include <QJsonDocument>
+#include <QPainter>
 #include <QSaveFile>
 #include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
@@ -25,6 +26,9 @@ constexpr int startupTimeout = 25 * 1000;
 constexpr int generationTimeout = 10 * 60 * 1000;
 constexpr auto preferredArtworkModel = "gpt-6.2-sol";
 constexpr int preferredModelPriority = 3;
+constexpr QStringView styleImagePrefix = u"data:image/jpeg;base64,";
+constexpr qsizetype styleImageLimit = 256 * 1024;
+constexpr qsizetype chatStyleImageLimit = 16 * 1024;
 enum RequestId {
     Initialize = 1,
     ReadConfig,
@@ -72,6 +76,13 @@ QByteArray decodeImage(QStringView encoded) {
     if (!decoded || decoded.decoded.size() > imageLimit)
         return {};
     return std::move(decoded.decoded);
+}
+
+QString encodeStyleImage(const QImage& image, int quality) {
+    QBuffer jpeg;
+    if (!jpeg.open(QIODevice::WriteOnly) || !image.save(&jpeg, "JPEG", quality))
+        return {};
+    return styleImagePrefix.toString() + QString::fromLatin1(jpeg.data().toBase64());
 }
 
 QJsonObject rpc(int id, const QString& method, const QJsonObject& params) {
@@ -139,7 +150,7 @@ CodexArtworkController::CodexArtworkController(
     connect(&cards_, &CardKitController::previewChanged, this, &CodexArtworkController::changed);
     connect(
         &reference_,
-        &QFutureWatcher<QString>::finished,
+        &QFutureWatcher<QStringList>::finished,
         this,
         &CodexArtworkController::finishReference
     );
@@ -367,7 +378,7 @@ bool CodexArtworkController::start(
         cards_.draft().value("draft_digest").toString(),
         prompt,
         reference.isEmpty() ? Reference::None : Reference::LocalFile,
-        path
+        reference.isEmpty() ? QStringList{} : QStringList{path}
     );
 }
 
@@ -377,7 +388,8 @@ bool CodexArtworkController::startFromChat(
     const QString& expectedDraftDigest,
     const QString& prompt,
     const QString& referenceKind,
-    const QString& attachmentData
+    const QStringList& attachmentData,
+    const QStringList& styleImages
 ) {
     if (ready() || !deck_codex::safeIdentifier(requestId, 128))
         return false;
@@ -390,7 +402,88 @@ bool CodexArtworkController::startFromChat(
         kind = Reference::Attachment;
     else if (referenceKind == "use_attachment")
         kind = Reference::DirectAttachment;
-    return startJob(requestId, cardId, expectedDraftDigest, prompt, kind, attachmentData);
+    return startJob(requestId, cardId, expectedDraftDigest, prompt, kind, attachmentData, styleImages);
+}
+
+QByteArray CodexArtworkController::readPinnedArtwork(
+    const DeckCliClient& cli, const Target& target, const QJsonObject& source,
+    const QTemporaryDir& files, int timeoutMs
+) {
+    if (source.value("artifact_id").toString().isEmpty() || source.value("revision_id").toString().isEmpty())
+        return {};
+    try {
+        const auto request = files.filePath("reference.json");
+        DeckCliClient::publishJson(
+            request,
+            {{"project_id", target.project},
+             {"target", QJsonObject{{"artifact_id", target.kit}, {"draft_digest", target.digest},
+                                    {"card_id", target.card}}}}
+        );
+        const auto result = cli.run({"artwork-reference", target.path, request}, timeoutMs);
+        if (result.value("source").toObject() == source)
+            return decodeImage(result.value("png").toString());
+    } catch (const std::exception&) {
+        return {};
+    }
+    return {};
+}
+
+QString CodexArtworkController::stylePreview(const QString& cardId, const QString& expectedDraftDigest) const {
+    const auto draft = cards_.draft();
+    const Target target{backend_.projectId(), backend_.bundlePath(), draft.value("artifact_id").toString(),
+                        expectedDraftDigest, cardId, cards_.reviewGeneration()};
+    if (target.project.isEmpty() || target.path.isEmpty() || target.kit.isEmpty() || target.digest.isEmpty()
+        || draft.value("draft_digest").toString() != target.digest)
+        return {};
+    const auto cards = draft.value("composition").toMap().value("cards").toList();
+    const auto card = std::find_if(cards.cbegin(), cards.cend(), [&cardId](const QVariant& card) {
+        return card.toMap().value("id").toString() == cardId;
+    });
+    if (card == cards.cend())
+        return {};
+    const QTemporaryDir files(QDir::temp().filePath("deck-style-reference-XXXXXX"));
+    if (!files.isValid())
+        return {};
+    const auto source = QJsonObject::fromVariantMap(card->toMap().value("artwork").toMap());
+    QBuffer input;
+    input.setData(readPinnedArtwork(cli_, target, source, files, 5000));
+    input.open(QIODevice::ReadOnly);
+    QImageReader reader(&input, "PNG");
+    const auto size = reader.size();
+    if (!size.isValid() || size.isEmpty() || size.width() > 4096 || size.height() > 4096)
+        return {};
+    if (size.width() > 512 || size.height() > 512)
+        reader.setScaledSize(size.scaled(512, 512, Qt::KeepAspectRatio).expandedTo({1, 1}));
+    const auto image = reader.read();
+    if (image.isNull())
+        return {};
+    QImage preview(image.size(), QImage::Format_RGB32);
+    preview.fill(Qt::white);
+    {
+        QPainter painter(&preview);
+        painter.drawImage(0, 0, image);
+    }
+    const auto data = encodeStyleImage(preview, 80);
+    return data.size() <= styleImageLimit ? data : QString{};
+}
+
+QString CodexArtworkController::chatStylePreview(const QString& reference) const {
+    if (!reference.startsWith(styleImagePrefix) || reference.size() > styleImageLimit)
+        return {};
+    const auto image = QImage::fromData(decodeImage(QStringView(reference).sliced(styleImagePrefix.size())), "JPEG");
+    if (image.isNull())
+        return {};
+    const auto preview = image.width() > 320 || image.height() > 320
+        ? image.scaled(image.size().scaled(320, 320, Qt::KeepAspectRatio).expandedTo({1, 1}),
+                       Qt::IgnoreAspectRatio, Qt::SmoothTransformation) : image;
+    for (int quality : {72, 55, 38}) {
+        const auto data = encodeStyleImage(preview, quality);
+        if (data.size() <= chatStyleImageLimit)
+            return data;
+    }
+    const auto reduced = preview.scaled(192, 192, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    const auto data = encodeStyleImage(reduced, 35);
+    return data.size() <= chatStyleImageLimit ? data : QString{};
 }
 
 bool CodexArtworkController::startJob(
@@ -399,7 +492,8 @@ bool CodexArtworkController::startJob(
     const QString& expectedDraftDigest,
     const QString& prompt,
     Reference referenceKind,
-    const QString& reference
+    const QStringList& references,
+    const QStringList& styleImages
 ) {
     if (busy())
         return false;
@@ -438,11 +532,19 @@ bool CodexArtworkController::startJob(
         );
         return false;
     }
-    if (referenceKind == Reference::Invalid
-        || ((referenceKind == Reference::None || referenceKind == Reference::Current)
-            && !reference.isEmpty())
-        || ((referenceKind == Reference::Attachment || direct) && reference.isEmpty())) {
-        fail(tr("Choose one artwork reference for this request."));
+    const auto count = references.size();
+    const bool validReferences = referenceKind == Reference::None || referenceKind == Reference::Current
+        ? count == 0
+        : referenceKind == Reference::Attachment ? count >= 1 && count <= 4
+        : (direct || referenceKind == Reference::LocalFile) && count == 1;
+    const auto primaryCount = referenceKind == Reference::Current ? 1 : count;
+    if (!validReferences || references.contains(QString{}) || styleImages.size() > 3
+        || primaryCount + styleImages.size() > 4
+        || (!styleImages.isEmpty() && (direct || referenceKind == Reference::LocalFile))
+        || std::any_of(styleImages.cbegin(), styleImages.cend(), [](const QString& image) {
+            return !image.startsWith(styleImagePrefix) || image.size() > styleImageLimit;
+        })) {
+        fail(tr("Choose valid artwork references for this request."));
         return false;
     }
     const auto source = QJsonObject::fromVariantMap(card->toMap().value("artwork").toMap());
@@ -460,10 +562,14 @@ bool CodexArtworkController::startJob(
         return false;
     }
     profile_ = "deck_artwork_" + QUuid::createUuid().toString(QUuid::Id128);
+    const auto brief = styleImages.isEmpty() ? prompt : prompt + QStringLiteral(
+        "\n\nUse the last %1 supplied image(s) only as style references for linework, palette, and shading. "
+        "Follow the brief for the subject, setting, and composition."
+    ).arg(styleImages.size());
     input_ = QJsonArray{
-        QJsonObject{{"type", "text"}, {"text", prompt}, {"text_elements", QJsonArray{}}}
+        QJsonObject{{"type", "text"}, {"text", brief}, {"text_elements", QJsonArray{}}}
     };
-    if (referenceKind == Reference::None) {
+    if (referenceKind == Reference::None && styleImages.isEmpty()) {
         launchServer();
         return true;
     }
@@ -472,60 +578,59 @@ bool CodexArtworkController::startJob(
     referencePending_ = true;
     reference_.setFuture(
         QtConcurrent::run(
-            [cli = cli_, target = target_, source, referenceKind, reference, files = session_] {
-                QByteArray bytes;
-                QByteArray expectedFormat;
+            [cli = cli_, target = target_, source, referenceKind, references, styleImages, files = session_]
+            () -> QStringList {
+                QStringList paths;
                 if (referenceKind == Reference::Current) {
-                    try {
-                        const auto request = files->filePath("reference.json");
-                        DeckCliClient::publishJson(
-                            request,
-                            {{"project_id", target.project},
-                             {"target",
-                              QJsonObject{
-                                  {"artifact_id", target.kit},
-                                  {"draft_digest", target.digest},
-                                  {"card_id", target.card}
-                              }}}
-                        );
-                        const auto result =
-                            cli.run({"artwork-reference", target.path, request}, 15000);
-                        if (result.value("source").toObject() != source)
-                            return QString{};
-                        bytes = decodeImage(result.value("png").toString());
-                        expectedFormat = "png";
-                    } catch (const std::exception&) {
-                        return QString{};
-                    }
-                } else if (referenceKind == Reference::Attachment || referenceKind == Reference::DirectAttachment) {
-                    constexpr QStringView png = u"data:image/png;base64,";
-                    constexpr QStringView jpeg = u"data:image/jpeg;base64,";
-                    if (reference.startsWith(png)) {
-                        bytes = decodeImage(QStringView(reference).sliced(png.size()));
-                        expectedFormat = "png";
-                    } else if (reference.startsWith(jpeg)) {
-                        bytes = decodeImage(QStringView(reference).sliced(jpeg.size()));
-                        expectedFormat = "jpeg";
-                    }
-                } else if (!reference.isEmpty()) {
-                    bytes = readImage(reference);
+                    const auto bytes = readPinnedArtwork(cli, target, source, *files, 15000);
+                    const auto path = files->filePath("input/reference.png");
+                    if (imageFormat(bytes, true) != "png" || !saveFile(path, bytes))
+                        return {};
+                    paths.append(path);
                 }
-                const auto format = imageFormat(bytes, false);
-                if (format.isEmpty() || (!expectedFormat.isEmpty() && format != expectedFormat))
-                    return QString{};
-                if (referenceKind == Reference::DirectAttachment) {
-                    if (format == "jpeg") {
+
+                for (const auto& reference : references) {
+                    QByteArray bytes;
+                    QByteArray expectedFormat;
+                    if (referenceKind == Reference::LocalFile) {
+                        bytes = readImage(reference);
+                    } else {
+                        constexpr QStringView png = u"data:image/png;base64,";
+                        constexpr QStringView jpeg = u"data:image/jpeg;base64,";
+                        if (reference.startsWith(png)) {
+                            bytes = decodeImage(QStringView(reference).sliced(png.size()));
+                            expectedFormat = "png";
+                        } else if (reference.startsWith(jpeg)) {
+                            bytes = decodeImage(QStringView(reference).sliced(jpeg.size()));
+                            expectedFormat = "jpeg";
+                        }
+                    }
+                    const auto format = imageFormat(bytes, false);
+                    if (format.isEmpty() || (!expectedFormat.isEmpty() && format != expectedFormat))
+                        return {};
+                    if (referenceKind == Reference::DirectAttachment && format == "jpeg") {
                         const auto image = QImage::fromData(bytes, "JPEG");
                         bytes.clear();
                         QBuffer output(&bytes);
                         if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG"))
-                            return QString{};
+                            return {};
                     }
-                    const auto path = files->filePath("attached-" + target.card + ".png");
-                    return bytes.size() <= imageLimit && saveFile(path, bytes) ? path : QString{};
+                    const auto path = referenceKind == Reference::DirectAttachment
+                        ? files->filePath("attached-" + target.card + ".png")
+                        : files->filePath(QStringLiteral("input/reference-%1.%2")
+                              .arg(paths.size() + 1).arg(QString::fromLatin1(format)));
+                    if (bytes.size() > imageLimit || !saveFile(path, bytes))
+                        return {};
+                    paths.append(path);
                 }
-                const auto path = files->filePath("input/reference." + QString::fromLatin1(format));
-                return saveFile(path, bytes) ? path : QString{};
+                for (const auto& image : styleImages) {
+                    const auto bytes = decodeImage(QStringView(image).sliced(styleImagePrefix.size()));
+                    const auto path = files->filePath(QStringLiteral("input/style-%1.jpg").arg(paths.size() + 1));
+                    if (imageFormat(bytes, false) != "jpeg" || !saveFile(path, bytes))
+                        return {};
+                    paths.append(path);
+                }
+                return paths;
             }
         )
     );
@@ -547,8 +652,8 @@ void CodexArtworkController::finishReference() {
         fail(tr("The saved draft changed. Generate again from the current card."));
         return;
     }
-    const auto path = reference_.result();
-    if (path.isEmpty()) {
+    const auto paths = reference_.result();
+    if (paths.isEmpty()) {
         fail(
             referenceKind_ == Reference::Current
                 ? tr("Deck could not read the card’s saved artwork as a reference.")
@@ -558,6 +663,7 @@ void CodexArtworkController::finishReference() {
         return;
     }
     if (referenceKind_ == Reference::DirectAttachment) {
+        const auto& path = paths.first();
         const auto bytes = readImage(path);
         if (bytes.isEmpty()) {
             fail(tr("Deck could not read the attached artwork."));
@@ -568,7 +674,8 @@ void CodexArtworkController::finishReference() {
         renderCandidate();
         return;
     }
-    input_.append(QJsonObject{{"type", "localImage"}, {"path", path}});
+    for (const auto& path : paths)
+        input_.append(QJsonObject{{"type", "localImage"}, {"path", path}});
     launchServer();
 }
 

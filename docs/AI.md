@@ -53,7 +53,10 @@ blocks. Shared SVG cards expose their bound text slots and palettes. Their frame
 shared. Ask for a new illustration or a redraw to start generation from the conversation.
 For example, select the Lantern Fox and ask “Redraw this card's illustration at dusk.
 Keep the fox and its lantern.” Deck uses the card's pinned illustration as the image
-reference. Double-click the candidate or choose the magnifying glass to inspect the
+reference. To match the style of another illustration, name one or more cards in the
+same set. Chat can look up and compare their artwork even in **Current card** scope.
+For a redraw, Deck can pass the saved references to image generation without adding
+their previews to the conversation. Double-click the candidate or choose the magnifying glass to inspect the
 original image. Back in Chat, choose **Use artwork** to put it in the draft. If the
 request includes other card edits, review the image first and ask for those edits in a
 follow-up. Questions, advice and requests to write a prompt receive a text reply.

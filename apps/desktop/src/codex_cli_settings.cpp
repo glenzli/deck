@@ -140,7 +140,7 @@ QStringList deck_codex::serverArguments(
         "-c",
         "sandbox_mode=\"read-only\"",
         "-c",
-        "web_search=\"disabled\"",
+        mode == SessionMode::Chat ? "web_search=\"live\"" : "web_search=\"disabled\"",
         "-c",
         "notify=[]",
         "-c",
@@ -190,9 +190,12 @@ bool deck_codex::isolatedConfiguration(
     const auto network = permissions.value("network").toObject();
     const auto extends = permissions.value("extends");
     const auto imageGeneration = features.value("image_generation");
+    const auto webSearch = config.value("web_search").toString();
+    const bool knownWebSearch = webSearch == "disabled" || (mode == SessionMode::Chat
+        && (webSearch == "live" || webSearch == "indexed" || webSearch == "cached"));
     if (config.value("approval_policy").toString() != "never"
         || config.value("sandbox_mode").toString() != "read-only"
-        || config.value("web_search").toString() != "disabled"
+        || !knownWebSearch
         || config.value("project_doc_max_bytes").toInt(-1) != 0
         || !disabled(plugins.value("_default").toObject().value("enabled"))
         || !disabled(network.value("enabled")) || (!extends.isUndefined() && !extends.isNull())

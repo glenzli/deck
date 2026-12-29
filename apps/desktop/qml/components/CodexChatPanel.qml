@@ -41,6 +41,7 @@ Item {
     signal openProjectRequested()
     signal focusReturned()
     signal artworkPreviewRequested(var reply, Item focusItem)
+    signal attachmentPreviewRequested(url source, string name, Item focusItem)
 
     readonly property bool promptFocused: open && prompt.activeFocus
     readonly property bool promptComposing: promptFocused && prompt.inputMethodComposing
@@ -132,6 +133,9 @@ Item {
     function isCardFace(file) { return file && file.includeCurrentFace === true }
     function isImageAttachment(file) {
         return isCardFace(file) || /\.(png|jpe?g)$/i.test(String(actions.attachmentUrl(file)))
+    }
+    function attachmentImage(file) {
+        return !isCardFace(file) && isImageAttachment(file) ? actions.attachmentUrl(file) : ""
     }
     function displayFileName(file) {
         if (isCardFace(file)) return qsTr("Card face · %1").arg(currentCardName)
@@ -341,6 +345,45 @@ Item {
         onClicked: root.actions.openPrintPreview(reply)
     }
 
+    component AttachmentPreviewButton: Button {
+        id: preview
+        required property url imageSource
+        required property string imageName
+        objectName: "deckCodexChatAttachmentPreview"
+        implicitWidth: 24; implicitHeight: 24
+        padding: 2
+        hoverEnabled: true
+        Accessible.name: qsTr("Preview %1").arg(imageName)
+        onClicked: root.attachmentPreviewRequested(imageSource, imageName, preview)
+        ToolTip.visible: hovered || visualFocus
+        ToolTip.delay: 450
+        ToolTip.text: Accessible.name
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        background: Rectangle {
+            radius: Theme.compactControlRadius
+            color: preview.hovered ? Theme.buttonHoverSurface : Theme.panelInset
+            border.color: Theme.focusRing
+            border.width: preview.visualFocus ? 1 : 0
+        }
+        contentItem: Item {
+            Image {
+                id: thumbnail
+                objectName: "deckCodexChatAttachmentThumbnail"
+                anchors.fill: parent
+                source: preview.imageSource
+                sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                autoTransform: true
+            }
+            ShapeIcon {
+                anchors.centerIn: parent
+                visible: thumbnail.status !== Image.Ready
+                source: "../../icons/image.svg"
+                size: 14; color: Theme.muted
+            }
+        }
+    }
     component ArtworkReview: Column {
         id: review
         required property var reply
@@ -453,7 +496,7 @@ Item {
             }
             ShapeButton {
                 objectName: "deckCodexChatArtworkDiscard"
-                text: qsTr("Keep current")
+                text: root.actions.artworkInBatch ? qsTr("Skip") : qsTr("Keep current")
                 compact: true
                 quiet: true
                 visible: review.ready
@@ -464,10 +507,10 @@ Item {
             }
             ShapeButton {
                 objectName: "deckCodexChatArtworkCancel"
-                text: qsTr("Cancel")
+                text: review.ready ? qsTr("Stop") : qsTr("Cancel")
                 compact: true
                 quiet: true
-                visible: review.generating
+                visible: review.generating || (review.ready && root.actions.artworkInBatch)
                 onClicked: root.actions.cancelArtwork(review.reply)
             }
         }
@@ -687,6 +730,23 @@ Item {
                             selectedTextColor: Theme.text
                             font.pixelSize: Theme.fontBody
                         }
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spaceXs
+                            visible: attachmentPreviews.count > 0
+                            Repeater {
+                                id: attachmentPreviews
+                                model: message.user
+                                    ? (message.entry?.attachments || []).filter(file => String(root.attachmentImage(file)).length > 0)
+                                    : []
+                                AttachmentPreviewButton {
+                                    required property var modelData
+                                    width: 32; height: 32
+                                    imageSource: root.attachmentImage(modelData)
+                                    imageName: root.displayFileName(modelData)
+                                }
+                            }
+                        }
                         PrintPreviewButton {
                             objectName: "deckCodexChatHistoryPrintPreview"
                             reply: message.entry
@@ -814,6 +874,19 @@ Item {
                 anchors.topMargin: 9
                 anchors.bottomMargin: 8
                 spacing: 2
+                ShapeButton {
+                    objectName: "deckCodexChatReviewPendingArtwork"
+                    visible: root.actions.artworkReady
+                    text: qsTr("Review pending artwork")
+                    iconSource: "../../icons/image.svg"
+                    quiet: true; compact: true
+                    onClicked: {
+                        const index = root.actions.messages.findIndex(message => root.actions.ownsArtwork(message))
+                        if (index < 0) return
+                        conversation.forceActiveFocus(Qt.ShortcutFocusReason)
+                        conversation.positionViewAtIndex(index, ListView.End)
+                    }
+                }
                 Flow {
                     id: attachmentList
                     visible: root.attachments.length > 0
@@ -829,7 +902,8 @@ Item {
                             required property var modelData
                             height: 24
                             width: Math.max(0, Math.min(attachmentList.maximumChipWidth,
-                                attachmentName.implicitWidth + remove.width + 2 * Theme.spaceSm))
+                                attachmentName.implicitWidth + remove.width + 2 * Theme.spaceSm
+                                    + (attachmentPreview.visible ? attachmentPreview.implicitWidth + Theme.spaceXs : 0)))
                             radius: Theme.compactControlRadius
                             border.color: Theme.border
                             color: Theme.controlQuiet
@@ -837,6 +911,12 @@ Item {
                                 anchors.fill: parent
                                 anchors.leftMargin: Theme.spaceSm
                                 spacing: Theme.spaceXs
+                                AttachmentPreviewButton {
+                                    id: attachmentPreview
+                                    imageSource: root.attachmentImage(attachment.modelData)
+                                    imageName: root.displayFileName(attachment.modelData)
+                                    visible: imageSource.toString().length > 0
+                                }
                                 Label {
                                     id: attachmentName
                                     Layout.fillWidth: true

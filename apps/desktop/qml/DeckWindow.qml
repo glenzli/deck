@@ -39,9 +39,9 @@ ApplicationWindow {
     visible: true
     title: Qt.platform.os === "osx" ? "" : backend.projectOpen ? backend.projectName + " — Deck" : "Deck"
     flags: Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
-    color: Theme.window
+    color: backend.projectOpen ? Theme.window : welcomePage.color
     font.pixelSize: Theme.fontBody
-    palette.window: Theme.window; palette.windowText: Theme.text; palette.text: Theme.text
+    palette.window: window.color; palette.windowText: Theme.text; palette.text: Theme.text
     palette.button: Theme.buttonSurface; palette.buttonText: Theme.text
     palette.base: Theme.control; palette.highlight: Theme.accent; palette.highlightedText: Theme.accentText
 
@@ -423,8 +423,7 @@ ApplicationWindow {
         leftPadding: Math.max(SafeArea.margins.left, Qt.platform.os === "osx" && window.visibility !== Window.FullScreen ? 96 : 16)
         rightPadding: Math.max(SafeArea.margins.right, Qt.platform.os === "windows" ? 152 : 16)
         background: Rectangle {
-            color: Theme.chrome
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
+            color: window.backend.projectOpen ? Theme.chrome : welcomePage.color
         }
         contentItem: Item {
             RowLayout {
@@ -440,12 +439,11 @@ ApplicationWindow {
                         onActiveChanged: if (active) window.startSystemMove()
                     }
                 }
-                Rectangle { implicitWidth: 1; implicitHeight: 16; color: Theme.border; Layout.alignment: Qt.AlignVCenter; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                 TitleBarMenuButton {
                     id: projectButton
                     objectName: "deckProjectMenuButton"
                     labelObjectName: "deckProjectHeading"
-                    Layout.minimumWidth: 92
+                    Layout.minimumWidth: 92; Layout.leftMargin: 8
                     text: window.backend.projectOpen ? window.backend.projectName : qsTr("Projects")
                     menuOpen: projectMenu.opened
                     Accessible.name: qsTr("Project menu")
@@ -512,12 +510,11 @@ ApplicationWindow {
                     toolTipText: qsTr("Deck preferences")
                     onClicked: settingsDialog.open()
                 }
-                Rectangle { visible: window.backend.projectOpen; implicitWidth: 1; implicitHeight: 16; color: Theme.border; Layout.alignment: Qt.AlignVCenter; Layout.leftMargin: 4; Layout.rightMargin: 4 }
                 Label {
                     objectName: "deckSaveStatus"
                     readonly property bool draftSaveFailed: cards.dirty && (window.cardKit.error.length || cards.templateDraftError.length)
                     visible: window.backend.projectOpen
-                    Layout.alignment: Qt.AlignVCenter
+                    Layout.alignment: Qt.AlignVCenter; Layout.leftMargin: 8
                     text: draftSaveFailed ? qsTr("Not saved")
                         : cards.versionSaving ? qsTr("Saving version…")
                         : window.cardKit.reviewing ? qsTr("Checking cards…")
@@ -674,129 +671,127 @@ ApplicationWindow {
             visible: !window.backend.projectOpen
             Layout.fillWidth: true; Layout.fillHeight: true
             color: Theme.effectiveDark ? Theme.window : Theme.chrome
-            ColumnLayout {
+            RowLayout {
                 anchors.centerIn: parent
+                anchors.verticalCenterOffset: -Math.min(titleBar.height / 2, Math.max(0, (welcomePage.height - height) / 2))
                 width: Math.max(0, Math.min(782, welcomePage.width - 80))
                 height: implicitHeight
-                spacing: 22
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-                    Rectangle {
-                        Layout.preferredWidth: 42; Layout.preferredHeight: 42
-                        Layout.alignment: Qt.AlignVCenter
-                        radius: Theme.controlRadius
-                        color: Theme.surfaceSubtle
-                        ShapeIcon {
-                            anchors.centerIn: parent
-                            size: 24; color: Theme.text
-                            source: "qrc:/qt/qml/Deck/Desktop/icons/duplicate.svg"
+                spacing: 32
+                ColumnLayout {
+                    id: welcomeActions
+                    Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1
+                    Layout.alignment: Qt.AlignTop
+                    spacing: 8
+                    RowLayout {
+                        objectName: "deckWelcomeBrand"
+                        Layout.fillWidth: true; Layout.bottomMargin: 14
+                        spacing: 12
+                        Rectangle {
+                            Layout.preferredWidth: 42; Layout.preferredHeight: 42
+                            Layout.alignment: Qt.AlignVCenter
+                            radius: Theme.controlRadius
+                            color: Theme.surfaceSubtle
+                            ShapeIcon {
+                                anchors.centerIn: parent
+                                size: 24; color: Theme.text
+                                source: "qrc:/qt/qml/Deck/Desktop/icons/duplicate.svg"
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 1
+                            Label {
+                                objectName: "deckWelcomeWordmark"
+                                Layout.fillWidth: true
+                                text: "Deck"; color: Theme.text
+                                font.pixelSize: Theme.fontDisplay; font.weight: Font.DemiBold
+                            }
+                            Label {
+                                Layout.fillWidth: true; text: qsTr("Card editor & printing")
+                                font.pixelSize: Theme.fontEditor; color: Theme.muted
+                            }
                         }
                     }
-                    ColumnLayout {
-                        Layout.fillWidth: true; spacing: 1
-                        Label {
-                            objectName: "deckWelcomeWordmark"
-                            Layout.fillWidth: true
-                            text: "Deck"; color: Theme.text
-                            font.pixelSize: Theme.fontDisplay; font.weight: Font.DemiBold
-                        }
-                        Label {
-                            Layout.fillWidth: true; text: qsTr("Card editor & printing")
-                            font.pixelSize: Theme.fontEditor; color: Theme.muted
-                        }
+                    WelcomeTile {
+                        objectName: "deckWelcomeChat"
+                        primary: true
+                        iconSource: "qrc:/qt/qml/Deck/Desktop/icons/sparkle.svg"
+                        text: qsTr("Create with chat…")
+                        subtitle: qsTr("Start with a brief for your card set")
+                        enabled: !window.documents.openingProject && !window.projectWorkActive
+                        onClicked: window.startProject("chat")
+                    }
+                    WelcomeTile {
+                        objectName: "deckWelcomeOpen"
+                        iconSource: "qrc:/qt/qml/Deck/Desktop/icons/folder.svg"
+                        text: qsTr("Open project…")
+                        subtitle: qsTr("Local .deck project folder")
+                        enabled: !window.documents.openingProject
+                        onClicked: openFolder.choose(true)
+                    }
+                    Label {
+                        Layout.fillWidth: true; Layout.leftMargin: 8; Layout.topMargin: 7
+                        text: qsTr("Create manually"); font.pixelSize: Theme.fontSection
+                        font.weight: Font.Medium; color: Theme.muted
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 2; uniformCellWidths: true
+                        columnSpacing: 4; rowSpacing: 4
+                        enabled: !window.documents.openingProject
+                        WelcomeAction { objectName: "deckWelcomeNew"; iconSource: "qrc:/qt/qml/Deck/Desktop/icons/add.svg"; text: qsTr("Blank project…"); onClicked: window.startProject("blank") }
+                        WelcomeAction { objectName: "deckWelcomeImages"; iconSource: "qrc:/qt/qml/Deck/Desktop/icons/image.svg"; text: qsTr("From images…"); onClicked: window.startProject("images") }
+                        WelcomeAction { objectName: "deckWelcomeList"; iconSource: "qrc:/qt/qml/Deck/Desktop/icons/edit.svg"; text: qsTr("From a list…"); onClicked: window.startProject("list") }
+                        WelcomeAction { objectName: "deckWelcomeTemplate"; iconSource: "qrc:/qt/qml/Deck/Desktop/icons/layout.svg"; text: qsTr("From template…"); onClicked: window.openTemplateFile() }
                     }
                 }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 24
+                Rectangle {
+                    objectName: "deckWelcomeRecentPanel"
+                    Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1
+                    Layout.preferredHeight: Math.max(welcomeActions.implicitHeight,
+                        60 + Math.min(recentProjects.count, 5) * 48)
+                    Layout.alignment: Qt.AlignTop
+                    radius: Theme.panelRadius; border.color: Theme.border
+                    color: Theme.panelRaised
                     ColumnLayout {
-                        id: welcomeActions
-                        Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 352
-                        Layout.alignment: Qt.AlignTop
-                        spacing: 8
-                        WelcomeTile {
-                            objectName: "deckWelcomeChat"
-                            primary: true
-                            iconSource: "qrc:/qt/qml/Deck/Desktop/icons/sparkle.svg"
-                            text: qsTr("Create with chat…")
-                            subtitle: qsTr("Start with a brief for your card set")
-                            enabled: !window.documents.openingProject && !window.projectWorkActive
-                            onClicked: window.startProject("chat")
-                        }
-                        WelcomeTile {
-                            objectName: "deckWelcomeOpen"
-                            iconSource: "qrc:/qt/qml/Deck/Desktop/icons/folder.svg"
-                            text: qsTr("Open project…")
-                            subtitle: qsTr("Local .deck project folder")
-                            enabled: !window.documents.openingProject
-                            onClicked: openFolder.choose(true)
-                        }
-                        Label {
-                            Layout.fillWidth: true; Layout.leftMargin: 8; Layout.topMargin: 7
-                            text: qsTr("Create manually"); font.pixelSize: Theme.fontSection
-                            font.weight: Font.Medium; color: Theme.muted
-                        }
-                        GridLayout {
-                            Layout.fillWidth: true
-                            columns: 2; uniformCellWidths: true
-                            columnSpacing: 4; rowSpacing: 4
-                            enabled: !window.documents.openingProject
-                            WelcomeAction { objectName: "deckWelcomeNew"; iconSource: "qrc:/qt/qml/Deck/Desktop/icons/add.svg"; text: qsTr("Blank project…"); onClicked: window.startProject("blank") }
-                            WelcomeAction { objectName: "deckWelcomeImages"; iconSource: "qrc:/qt/qml/Deck/Desktop/icons/image.svg"; text: qsTr("From images…"); onClicked: window.startProject("images") }
-                            WelcomeAction { objectName: "deckWelcomeList"; iconSource: "qrc:/qt/qml/Deck/Desktop/icons/edit.svg"; text: qsTr("From a list…"); onClicked: window.startProject("list") }
-                            WelcomeAction { objectName: "deckWelcomeTemplate"; iconSource: "qrc:/qt/qml/Deck/Desktop/icons/layout.svg"; text: qsTr("From template…"); onClicked: window.openTemplateFile() }
-                        }
-                    }
-                    Rectangle {
-                        objectName: "deckWelcomeRecentPanel"
-                        Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 406
-                        Layout.preferredHeight: Math.max(welcomeActions.implicitHeight,
-                            60 + Math.min(recentProjects.count, 5) * 48)
-                        Layout.alignment: Qt.AlignTop
-                        radius: Theme.panelRadius; border.color: Theme.border
-                        color: Theme.panelRaised
-                        ColumnLayout {
-                            anchors.fill: parent; anchors.margins: 12
-                            spacing: 6
-                            RowLayout {
-                                Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
-                                Layout.preferredHeight: 22
-                                spacing: 7
-                                ShapeIcon {
-                                    Layout.alignment: Qt.AlignVCenter
-                                    size: 15; color: Theme.muted
-                                    source: "qrc:/qt/qml/Deck/Desktop/icons/clock.svg"
-                                }
-                                Label {
-                                    objectName: "deckWelcomeRecentHeading"
-                                    Layout.fillWidth: true; text: qsTr("Recent projects")
-                                    font.pixelSize: Theme.fontEditor; font.weight: Font.DemiBold; color: Theme.text
-                                }
+                        anchors.fill: parent; anchors.margins: 12
+                        spacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
+                            Layout.preferredHeight: 22
+                            spacing: 7
+                            ShapeIcon {
+                                Layout.alignment: Qt.AlignVCenter
+                                size: 15; color: Theme.muted
+                                source: "qrc:/qt/qml/Deck/Desktop/icons/clock.svg"
                             }
-                            Rectangle {
-                                Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
-                                implicitHeight: 1; color: Theme.border
+                            Label {
+                                objectName: "deckWelcomeRecentHeading"
+                                Layout.fillWidth: true; text: qsTr("Recent projects")
+                                font.pixelSize: Theme.fontEditor; font.weight: Font.DemiBold; color: Theme.text
                             }
-                            Item {
-                                Layout.fillWidth: true; Layout.fillHeight: true
-                                ListView {
-                                    id: recentProjects
-                                    objectName: "deckWelcomeRecent"
-                                    anchors.fill: parent; clip: true; spacing: 2
-                                    boundsBehavior: Flickable.StopAtBounds
-                                    model: window.documents.recentProjects
-                                    delegate: RecentProjectRow {
-                                        required property string modelData
-                                        path: modelData; width: Math.max(0, ListView.view.width - 6)
-                                        onOpenRequested: window.requestDocument(window.documents.localProjectUrl(path))
-                                    }
-                                    ScrollBar.vertical: ScrollBar { width: 6 }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.leftMargin: 8; Layout.rightMargin: 8
+                            implicitHeight: 1; color: Theme.border
+                        }
+                        Item {
+                            Layout.fillWidth: true; Layout.fillHeight: true
+                            ListView {
+                                id: recentProjects
+                                objectName: "deckWelcomeRecent"
+                                anchors.fill: parent; clip: true; spacing: 2
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: window.documents.recentProjects
+                                delegate: RecentProjectRow {
+                                    required property string modelData
+                                    path: modelData; width: Math.max(0, ListView.view.width - 6)
+                                    onOpenRequested: window.requestDocument(window.documents.localProjectUrl(path))
                                 }
-                                Label {
-                                    anchors.centerIn: parent; visible: recentProjects.count === 0
-                                    text: qsTr("No recent projects"); font.pixelSize: Theme.fontBody; color: Theme.muted
-                                }
+                                ScrollBar.vertical: ScrollBar { width: 6 }
+                            }
+                            Label {
+                                anchors.centerIn: parent; visible: recentProjects.count === 0
+                                text: qsTr("No recent projects"); font.pixelSize: Theme.fontBody; color: Theme.muted
                             }
                         }
                     }

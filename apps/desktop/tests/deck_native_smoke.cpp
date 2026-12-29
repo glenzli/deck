@@ -232,7 +232,8 @@ verifyIcon(QObject& button, QQuickWindow& window, const QImage& capture, const Q
         {"mean_pixel_error", error}
     };
 }
-void click(QQuickWindow& window, QObject& control, int settleMs = 80) {
+void click(QQuickWindow& window, QObject& control, int settleMs = 80,
+           Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
     auto* item = qobject_cast<QQuickItem*>(&control);
     if (!item || !item->isVisible() || !item->isEnabled())
         throw std::runtime_error(
@@ -245,7 +246,7 @@ void click(QQuickWindow& window, QObject& control, int settleMs = 80) {
     );
     const auto global = window.mapToGlobal(position.toPoint());
     QMouseEvent
-        move(QEvent::MouseMove, position, global, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        move(QEvent::MouseMove, position, global, Qt::NoButton, Qt::NoButton, modifiers);
     QCoreApplication::sendEvent(&window, &move);
     QMouseEvent press(
         QEvent::MouseButtonPress,
@@ -253,7 +254,7 @@ void click(QQuickWindow& window, QObject& control, int settleMs = 80) {
         global,
         Qt::LeftButton,
         Qt::LeftButton,
-        Qt::NoModifier
+        modifiers
     );
     QCoreApplication::sendEvent(&window, &press);
     QMouseEvent release(
@@ -262,7 +263,7 @@ void click(QQuickWindow& window, QObject& control, int settleMs = 80) {
         global,
         Qt::LeftButton,
         Qt::NoButton,
-        Qt::NoModifier
+        modifiers
     );
     QCoreApplication::sendEvent(&window, &release);
     if (settleMs)
@@ -384,7 +385,22 @@ for line in sys.stdin:
         assert params["threadId"] == "fixture-thread" and params["approvalPolicy"] == "never"
         assert "sandboxPolicy" not in params and params["model"] == selected_model and params["effort"] == selected_effort
         prompt = params["input"][0]["text"]
-        if prompt.startswith(("generate one woodland illustration", "chat use current original", "chat use attachment")):
+        if prompt.startswith("chat use two references"):
+            references = params["input"][1:]
+            assert len(references) == 2 and all(image["type"] == "localImage" for image in references)
+            paths = [pathlib.Path(reference["path"]).resolve() for reference in references]
+            assert all(path.parent == cwd for path in paths) and paths[0] != paths[1]
+            assert [path.read_bytes() for path in paths] == [
+                (root / "attached-reference.png").read_bytes(), (root / "art-c.png").read_bytes()]
+        elif prompt.startswith("chat use deck style"):
+            references = params["input"][1:]
+            assert len(references) == 2 and all(image["type"] == "localImage" for image in references)
+            original, style = [pathlib.Path(reference["path"]).resolve() for reference in references]
+            assert original.parent == style.parent == cwd and original.suffix == ".png" and style.suffix == ".jpg"
+            assert struct.unpack(">II", original.read_bytes()[16:24]) == (64, 64)
+            assert style.read_bytes() == (root.parent / "chat-workflow" / "peer-style-preview.jpg").read_bytes()
+            assert "last 1 supplied image(s) only as style references" in prompt
+        elif prompt.startswith(("generate one woodland illustration", "chat use current original", "chat use attachment")):
             reference = params["input"][1]
             assert reference["type"] == "localImage" and len(params["input"]) == 2
             path = pathlib.Path(reference["path"]).resolve()
@@ -512,12 +528,22 @@ for line in sys.stdin:
     staged.close();
     const auto fallbackModel = folder.filePath("fallback-model");
     write(fallbackModel, {{"present", true}});
-    require(codex.startFromChat("attached-artwork", cardId, digest, "chat use attachment", "attachment", imageData)
+    require(codex.startFromChat("attached-artwork", cardId, digest, "chat use attachment", "attachment", {imageData})
                 && wait([&] { return !codex.busy(); }, 5000)
                 && codex.ready() && codex.chatRequestId() == "attached-artwork"
                 && cards.draft() == before && backend.artifacts() == materials,
             "chat stages the exact planner attachment and uses the compatible catalog fallback when Sol lacks High");
     require(QFile::remove(fallbackModel), "restore the preferred artwork model fixture");
+    codex.discard();
+    QFile secondReference(folder.filePath("art-c.png"));
+    require(secondReference.open(QIODevice::ReadOnly), "read the second exact artwork reference");
+    const auto secondImageData = QStringLiteral("data:image/png;base64,")
+        + QString::fromLatin1(secondReference.readAll().toBase64());
+    require(codex.startFromChat("multiple-artwork-references", cardId, digest, "chat use two references",
+                                "attachment", {imageData, secondImageData})
+                && wait([&] { return !codex.busy(); }, 8000)
+                && codex.ready() && cards.draft() == before && backend.artifacts() == materials,
+            "one production artwork request sends both immutable references in order");
     codex.discard();
     const auto foreignSource = folder.filePath("foreign-instruction");
     write(foreignSource, {{"present", true}});
@@ -659,6 +685,7 @@ bool verifyLiveProjectChat(
     const bool bleedDemo = qEnvironmentVariableIntValue("DECK_LIVE_CHAT_BLEED") == 1;
     const bool visibilityDemo = qEnvironmentVariableIntValue("DECK_LIVE_CHAT_VISIBILITY") == 1;
     const bool frameDemo = qEnvironmentVariableIntValue("DECK_LIVE_CHAT_FRAME") == 1;
+    const bool styleDemo = qEnvironmentVariableIntValue("DECK_LIVE_CHAT_STYLE") == 1;
     preferences.setLanguageMode(bleedDemo || visibilityDemo || frameDemo ? "zh_CN" : "en");
     window->resize(1280, 840);
     const auto settingsPath = root.property("settingsLocation").toUrl().toLocalFile();
@@ -676,6 +703,8 @@ bool verifyLiveProjectChat(
     const auto resumePath = qEnvironmentVariable("DECK_LIVE_CHAT_RESUME_REPORT");
     const bool reopening = !resumePath.isEmpty();
     require(!bleedDemo || !reopening, "the live bleed workflow starts in an isolated new project");
+    require(!styleDemo || (!reopening && !bleedDemo && !visibilityDemo && !frameDemo),
+            "the live style workflow uses its own isolated fixture");
     require(!(visibilityDemo || frameDemo) || (!reopening && !bleedDemo && !(visibilityDemo && frameDemo)),
             "each shared-frame proof uses its own fixture project");
     QJsonObject first;
@@ -685,12 +714,12 @@ bool verifyLiveProjectChat(
         "card has one short English nature-observation note in its rules field and quantity "
         "one. Keep the notes concise and choose a text-only layout."
     );
-    if (visibilityDemo || frameDemo) {
+    if (visibilityDemo || frameDemo || styleDemo) {
         require(backend.projectOpen() && !cards.draft().value("artifact_id").toString().isEmpty(),
                 "open the isolated conditional SVG fixture before the real chat turn");
         evaluate(workspace, "revealCard('a'); focusCodexChat()");
         require(wait([&] { return panel.property("open").toBool()
-                    && (frameDemo || evaluate(workspace, "(templateMetadata.visibility || []).length === 1").toBool()); }, 10000),
+                    && (!visibilityDemo || evaluate(workspace, "(templateMetadata.visibility || []).length === 1").toBool()); }, 10000),
                 "the real conversation is scoped to the fixture shared frame");
     } else if (reopening) {
         QFile previous(resumePath);
@@ -803,6 +832,27 @@ bool verifyLiveProjectChat(
         );
         turnStates.append(chat->sessionState());
     };
+    if (styleDemo) {
+        const auto draft = cards.draft();
+        require(cardList().size() == 2 && cardList().first().toObject().value("id") == "a"
+                    && cardList().last().toObject().value("id") == "b" && captureCard("01-original.png"),
+                "open both original synthetic artwork pins");
+        panel.setProperty("scope", "current");
+        send("Compare the illustrations on the current card and the other card in this set. "
+             "Look at their actual artwork and give the dominant color of each, with each card's name. "
+             "Only report your comparison.", "started");
+        const auto message = value(actions, "messages").toList().last().toMap();
+        const auto answer = message.value("text").toString();
+        require(answer.contains("Marsh lamp", Qt::CaseInsensitive) && answer.contains("Reed owl", Qt::CaseInsensitive)
+                    && answer.contains("blue", Qt::CaseInsensitive) && answer.contains("green", Qt::CaseInsensitive)
+                    && cards.draft() == draft && captureCard("02-compared.png"),
+                "real model sees the unselected card's green artwork and preserves both cards");
+        write(evidence.filePath("report.json"), {{"status", "passed"}, {"model", chat->model()},
+            {"effort", chat->effort()}, {"comparison", answer}, {"draft_preserved", true},
+            {"usage", QJsonObject::fromVariantMap(message.value("usage").toMap())}});
+        qInfo().noquote() << "Live Deck artwork comparison passed:" << directory;
+        return true;
+    }
     if (frameDemo) {
         const auto original = cardList();
         const auto originalDraft = cards.draft();
@@ -1199,19 +1249,34 @@ bool deck_native_smoke::verify(
             const QList<WelcomeCase> cases{
                 {{980, 680}, "zh_CN", 1, "deck-welcome-zh.png"},
                 {{980, 680}, "en", 2, "deck-welcome-en-dark.png"},
+                {{1280, 680}, "zh_CN", 1, "deck-welcome-wide-zh.png"},
+                {{980, 900}, "en", 2, "deck-welcome-tall-en-dark.png"},
                 {{1280, 840}, "en", 1, "deck-welcome-en-1280.png"},
                 {{1280, 840}, "zh_CN", 2, "deck-welcome-zh-1280-dark.png"}
+            };
+            const auto bounds = [&](const char* name) {
+                auto* item = qobject_cast<QQuickItem*>(&child(root, name));
+                require(item && item->isVisible(), "visible welcome control");
+                return item->mapRectToScene(item->boundingRect());
+            };
+            const auto verifyWelcomeAlignment = [&] {
+                const auto page = bounds("deckWelcomePage");
+                const auto brand = bounds("deckWelcomeBrand");
+                const auto recentPanel = bounds("deckWelcomeRecentPanel");
+                const auto lastAction = bounds("deckWelcomeTemplate");
+                const auto group = brand.united(recentPanel).united(lastAction);
+                require(std::abs(brand.width() - recentPanel.width()) <= 1
+                            && std::abs(brand.top() - recentPanel.top()) <= 1
+                            && std::abs(group.center().x() - page.center().x()) <= 1
+                            && std::abs(group.center().y() - window->height() / 2.0) <= 1,
+                        "equal welcome columns are centered on the full window at every aspect ratio");
             };
             for (const auto& entry : cases) {
                 window->resize(entry.size);
                 preferences.setLanguageMode(entry.language);
                 preferences.setAppearanceMode(entry.appearance);
                 settle();
-                const auto bounds = [&](const char* name) {
-                    auto* item = qobject_cast<QQuickItem*>(&child(root, name));
-                    require(item && item->isVisible(), "visible welcome control");
-                    return item->mapRectToScene(item->boundingRect());
-                };
+                verifyWelcomeAlignment();
                 const auto chatAction = bounds("deckWelcomeChat");
                 const auto openAction = bounds("deckWelcomeOpen");
                 const auto recentPanel = bounds("deckWelcomeRecentPanel");
@@ -1237,7 +1302,6 @@ bool deck_native_smoke::verify(
                 require(
                     recentPanel.left() >= chatAction.right() + 23
                         && recentPanel.right() - chatAction.left() <= 790
-                        && std::abs(recentPanel.top() - chatAction.top()) <= 1
                         && recentPanel.height() < 320 && recentPanel.bottom() >= frame.bottom() - 1,
                     "a separate recent-project panel aligns beside the project actions"
                 );
@@ -1255,10 +1319,17 @@ bool deck_native_smoke::verify(
                     require(button && button->width() + 1 >= button->implicitWidth(),
                             "all welcome entry labels fit in both languages");
                 }
-                require(
-                    window->grabWindow().save(QDir(directory).filePath(entry.screenshot)),
-                    "two-column welcome screenshot"
-                );
+                const auto capture = window->grabWindow();
+                const auto page = bounds("deckWelcomePage");
+                const auto scale = double(capture.width()) / window->width();
+                const auto x = qRound(page.center().x() * scale);
+                const auto seam = qRound(page.top() * scale);
+                require(!capture.isNull() && seam >= 4 && seam < capture.height()
+                            && capture.pixelColor(x, seam - 4) == capture.pixelColor(x, seam)
+                            && capture.pixelColor(x, seam - 1) == capture.pixelColor(x, seam),
+                        "the title bar and welcome page render as one surface");
+                require(capture.save(QDir(directory).filePath(entry.screenshot)),
+                        "two-column welcome screenshot");
             }
             preferences.setLanguageMode("zh_CN");
             preferences.setAppearanceMode(1);
@@ -1362,6 +1433,7 @@ bool deck_native_smoke::verify(
                 preferences.setAppearanceMode(entry.appearance);
                 window->resize(entry.size);
                 settle();
+                verifyWelcomeAlignment();
                 auto* view = qobject_cast<QQuickItem*>(&recentList);
                 auto* firstRow = evaluate(recentList, "itemAtIndex(0)").value<QQuickItem*>();
                 auto* lastRow = evaluate(recentList, "itemAtIndex(count - 1)").value<QQuickItem*>();
@@ -1918,6 +1990,64 @@ bool deck_native_smoke::verify(
             require(workspace.property("cardQuery").toString().isEmpty()
                         && workspace.property("selectedCardId") == "picture-text",
                     "Escape clears Find without moving to another card");
+            const auto order = [&] {
+                QStringList ids;
+                for (const auto& card : value(workspace, "cards").toList())
+                    ids.append(card.toMap().value("id").toString());
+                return ids.join(',');
+            };
+            const auto beforeOrder = order();
+            const auto undoOrder = [&] {
+                require(evaluate(workspace, "restoreDraft(false)").toBool() && order() == beforeOrder,
+                        "each order operation is one undo step");
+                settle();
+            };
+            click(*window, child(root, "cardKitRow-picture-text"));
+            sendKey(Qt::Key_Up, Qt::AltModifier);
+            require(order() == "spring,picture-text,landscape", "Alt+Up moves one position");
+            undoOrder();
+            sendKey(Qt::Key_Up, Qt::AltModifier | Qt::ShiftModifier);
+            require(order() == "picture-text,spring,landscape", "Alt+Shift+Up jumps to the top");
+            undoOrder();
+            click(*window, child(root, "cardKitRow-spring"));
+            click(*window, child(root, "cardKitRowMenu-spring"));
+            click(*window, child(root, "cardKitMoveBottom"));
+            require(order() == "landscape,picture-text,spring", "the menu moves a card straight to the bottom");
+            undoOrder();
+            click(*window, child(root, "cardKitRow-picture-text"));
+            sendKey(Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+            require(child(root, "cardKitMovePositionDialog").property("opened").toBool(),
+                    "the exact-position keyboard command opens its dialog");
+            child(root, "cardKitMovePosition").setProperty("value", 2);
+            click(*window, child(root, "cardKitApplyMovePosition"));
+            require(order() == "spring,picture-text,landscape", "an exact position uses the full set");
+            undoOrder();
+            click(*window, child(root, "cardKitRow-spring"));
+            click(*window, child(root, "cardKitRow-picture-text"), 80, Qt::ControlModifier);
+            require(value(workspace, "orderCardIds").toList().size() == 2,
+                    "the list supports modifier-click selection without changing chat scope");
+            click(*window, child(root, "cardKitRowMenu-picture-text"));
+            click(*window, child(root, "cardKitMoveTop"));
+            require(order() == "spring,picture-text,landscape", "moving several cards preserves their order");
+            undoOrder();
+            click(*window, child(root, "cardKitRow-picture-text"));
+            const auto start = workbenchBounds("cardKitOrderGrip-picture-text").center();
+            const auto target = QPointF(start.x(), workbenchBounds("cardKitRow-spring").top() + 7);
+            const auto mouse = [&](QEvent::Type type, QPointF point, Qt::MouseButton button, Qt::MouseButtons buttons) {
+                QMouseEvent event(type, point, window->mapToGlobal(point.toPoint()), button, buttons, Qt::NoModifier);
+                QCoreApplication::sendEvent(window, &event);
+                QCoreApplication::processEvents();
+            };
+            mouse(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+            mouse(QEvent::MouseMove, start - QPointF(0, 18), Qt::NoButton, Qt::LeftButton);
+            mouse(QEvent::MouseMove, target, Qt::NoButton, Qt::LeftButton);
+            mouse(QEvent::MouseButtonRelease, target, Qt::LeftButton, Qt::NoButton);
+            require(wait([&] { return order() == "picture-text,spring,landscape"; }, 2000),
+                    "dragging the row handle reorders the card at the indicated boundary");
+            undoOrder();
+            evaluate(workspace, "reloadSavedDraft()");
+            require(order() == beforeOrder && cards.currentAccepted() && cards.source() == source,
+                    "the original accepted order and export source still reopen after undo");
         }
         click(*window, child(root, "deckImageMenuButton"));
         evaluate(workspace, "selectedCardId = 'landscape'");

@@ -301,6 +301,18 @@
             <translation>这些修改会使卡组过大。请减少本次处理的卡片。</translation>
         </message>
         <message>
+            <source>Attach up to four PNG or JPEG reference images.</source>
+            <translation>请附上最多四张 PNG 或 JPEG 参考图。</translation>
+        </message>
+        <message>
+            <source>Choose up to three other illustrated cards from this set and use at most four images in total.</source>
+            <translation>可参考同组最多三张其他卡的立绘，参考图总数最多四张。</translation>
+        </message>
+        <message>
+            <source>Choose one image to place on the card.</source>
+            <translation>请选择一张要直接放到卡片上的图片。</translation>
+        </message>
+        <message>
             <source>Choose one card or All cards to run print preflight.</source>
             <translation>请选择一张卡片或整套卡片进行打印预检。</translation>
         </message>
@@ -567,6 +579,26 @@
             <translation>卡背出血 %1 毫米 · %2 · 背面水平偏移 %3 毫米，垂直偏移 %4 毫米。</translation>
         </message>
         <message>
+            <source>Set aside the previous artwork preview.</source>
+            <translation>已收起上一张立绘预览。</translation>
+        </message>
+        <message>
+            <source>Used artwork on %1 of %2 cards.</source>
+            <translation>已为 %2 张卡中的 %1 张采用立绘。</translation>
+        </message>
+        <message>
+            <source>Artwork generation stopped.</source>
+            <translation>已停止生成立绘。</translation>
+        </message>
+        <message>
+            <source>Deck could not read the selected artwork references.</source>
+            <translation>Deck 无法读取选定的立绘参考图。</translation>
+        </message>
+        <message>
+            <source>Artwork %1 of %2 · %3</source>
+            <translation>立绘 %1／%2 · %3</translation>
+        </message>
+        <message>
             <source>Deck could not preview the shared frame.</source>
             <translation>Deck 无法预览共享外框。</translation>
         </message>
@@ -661,10 +693,6 @@
         <message>
             <source>This card has no original artwork to use as a reference.</source>
             <translation>这张卡片还没有可用作参考的插图。</translation>
-        </message>
-        <message>
-            <source>Attach exactly one PNG or JPEG for the artwork reference.</source>
-            <translation>请添加一张 PNG 或 JPEG 图片作为插图参考。</translation>
         </message>
         <message>
             <source>The reference card changed. Send the request again from the intended card.</source>
@@ -1233,6 +1261,10 @@
             <translation>Codex 正在处理…</translation>
         </message>
         <message>
+            <source>Add cards with chat…</source>
+            <translation>通过会话添加卡牌…</translation>
+        </message>
+        <message>
             <source>Draft with Infer…</source>
             <translation>用 Infer 起草…</translation>
         </message>
@@ -1311,6 +1343,26 @@
         <message>
             <source>1 card · %1 copies</source>
             <translation>1 张卡 · %1 份</translation>
+        </message>
+        <message>
+            <source>Move to top</source>
+            <translation>移到顶部</translation>
+        </message>
+        <message>
+            <source>Move to bottom</source>
+            <translation>移到底部</translation>
+        </message>
+        <message>
+            <source>Move to position…</source>
+            <translation>移到指定位置…</translation>
+        </message>
+        <message>
+            <source>Position in the full card set</source>
+            <translation>在整个卡组中的位置</translation>
+        </message>
+        <message>
+            <source>Move</source>
+            <translation>移动</translation>
         </message>
         <message>
             <source>Remove image</source>
@@ -1531,6 +1583,20 @@
         <message>
             <source>Add cards</source>
             <translation>添加卡片</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n card(s) selected for ordering</source>
+            <translation>
+                <numerusform>已选中 %n 张卡进行排序</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Move…</source>
+            <translation>移动…</translation>
+        </message>
+        <message>
+            <source>Drag to reorder</source>
+            <translation>拖动排序</translation>
         </message>
         <message>
             <source>Card actions</source>
@@ -2854,10 +2920,6 @@
             <translation>请先保存草稿并选中要生成立绘的卡片。</translation>
         </message>
         <message>
-            <source>Choose one artwork reference for this request.</source>
-            <translation>请为这次生成选择一张参考图片。</translation>
-        </message>
-        <message>
             <source>This card has no artwork to use as a reference.</source>
             <translation>这张卡片还没有可用作参考的插图。</translation>
         </message>
@@ -2912,6 +2974,10 @@
         <message>
             <source>Deck could not isolate Codex from external instruction files.</source>
             <translation>Deck 无法将 Codex 与外部指令文件隔离。</translation>
+        </message>
+        <message>
+            <source>Choose valid artwork references for this request.</source>
+            <translation>请选择有效的立绘参考图。</translation>
         </message>
         <message>
             <source>Codex did not create an image task.</source>
@@ -3069,6 +3135,10 @@
             <translation>此 Codex 模型仅支持文本附件。</translation>
         </message>
         <message>
+            <source>Deck could not verify an isolated Codex session.</source>
+            <translation>Deck 未能验证 Codex 会话的隔离配置。</translation>
+        </message>
+        <message>
             <source>Could not create a temporary Codex workspace.</source>
             <translation>无法创建 Codex 的临时工作目录。</translation>
         </message>
@@ -3099,10 +3169,6 @@
         <message>
             <source>Codex requested a tool that Deck Chat does not allow.</source>
             <translation>Codex 请求了 Deck 对话不允许调用的工具。</translation>
-        </message>
-        <message>
-            <source>Deck could not verify a read-only Codex session with tools disabled.</source>
-            <translation>Deck 无法确认 Codex 会话为只读且已禁用工具。</translation>
         </message>
         <message>
             <source>Could not load Codex models. Check the CLI and try again.</source>
@@ -3220,6 +3286,10 @@
             <translation>打印预览</translation>
         </message>
         <message>
+            <source>Preview %1</source>
+            <translation>预览%1</translation>
+        </message>
+        <message>
             <source>Candidate card</source>
             <translation>候选卡面</translation>
         </message>
@@ -3256,6 +3326,14 @@
             <translation>正在检查草稿…</translation>
         </message>
         <message>
+            <source>Skip</source>
+            <translation>跳过</translation>
+        </message>
+        <message>
+            <source>Stop</source>
+            <translation>停止</translation>
+        </message>
+        <message>
             <source>Conversation continued</source>
             <translation>会话已续接</translation>
         </message>
@@ -3290,6 +3368,10 @@
         <message>
             <source>Codex uses the selected cards and attachments. Draft edits can be undone.</source>
             <translation>Codex 会使用选中的卡片和附件。草稿编辑可撤销。</translation>
+        </message>
+        <message>
+            <source>Review pending artwork</source>
+            <translation>查看待确认的立绘</translation>
         </message>
         <message>
             <source>Describe an edit…</source>

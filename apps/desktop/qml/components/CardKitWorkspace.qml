@@ -22,6 +22,8 @@ Page {
     required property CardLayoutPresetStore layoutPresets
     property var composition: ({cards: []})
     property string selectedCardId: ""
+    property var orderSelection: []
+    property string orderAnchorId: ""
     property bool dirty: false
     property string sessionProject: ""
     property string sessionPath: ""
@@ -77,6 +79,20 @@ Page {
     }
     onVisibleRowsChanged: thumbnailTimer.restart()
     readonly property var currentCard: cards.find(c => c.id === selectedCardId) || null
+    readonly property var orderCardIds: orderSelection.includes(selectedCardId)
+        ? cards.filter(card => orderSelection.includes(card.id)).map(card => card.id)
+        : currentCard ? [selectedCardId] : []
+    readonly property bool canReorderCards: visible && currentSession && !loadingKit && !versionSaving
+        && !editingSetLayout && !chatPresentationBusy && cards.length > 1
+    readonly property string orderIdentity: JSON.stringify([menuIdentity(false), controller.draftGeneration,
+        cards.map(card => card.id)])
+    readonly property string orderUpShortcut: Qt.platform.os === "osx" ? "⌥↑" : "Alt+↑"
+    readonly property string orderDownShortcut: Qt.platform.os === "osx" ? "⌥↓" : "Alt+↓"
+    readonly property string orderTopShortcut: Qt.platform.os === "osx" ? "⌥⇧↑" : "Alt+Shift+↑"
+    readonly property string orderBottomShortcut: Qt.platform.os === "osx" ? "⌥⇧↓" : "Alt+Shift+↓"
+    readonly property string orderPositionShortcut: Qt.platform.os === "osx" ? "⌘⇧M" : "Ctrl+Shift+M"
+    onCardQueryChanged: orderSelection = []
+    onAttentionOnlyChanged: orderSelection = []
     readonly property var frontTemplate: composition.front_template || null
     property var cachedTemplateMetadata: ({})
     readonly property var templateMetadata: templateMetadataMatches(previewSnapshot && previewSnapshot.template)
@@ -497,6 +513,7 @@ Page {
         return setBackConfiguration(next) && flush()
     }
     function openWorkspace(artifactId) {
+        orderSelection = []; orderAnchorId = ""
         clearCardFilter(); checkedDigest = ""; pendingReview = null
         if (sessionProject !== backend.projectId || sessionPath !== backend.bundlePath) {
             sessionProject = backend.projectId; sessionPath = backend.bundlePath; dirty = false; composition = ({cards: []})
@@ -529,6 +546,7 @@ Page {
         previewTimer.stop(); loadingKit = true
         const loaded = artifactId ? controller.load(artifactId) : controller.beginNew()
         if (loaded) {
+            orderSelection = []; orderAnchorId = ""
             history.clear(); layoutBatchUndo = null; checkedDigest = ""
             synchronize()
         }
@@ -653,10 +671,57 @@ Page {
         if (!saveAppendedCards(next, next.cards[next.cards.length - result.rows.length].id)) return false
         listApplied = true; listDialog.close(); return true
     }
+    function selectCardForOrder(id, modifiers) {
+        let ids = []
+        if (modifiers & Qt.ShiftModifier) {
+            const anchor = visibleRows.findIndex(row => row.card.id === (orderAnchorId || selectedCardId))
+            const target = visibleRows.findIndex(row => row.card.id === id)
+            if (anchor >= 0 && target >= 0)
+                ids = visibleRows.slice(Math.min(anchor, target), Math.max(anchor, target) + 1).map(row => row.card.id)
+        } else {
+            if (modifiers & Qt.ControlModifier)
+                ids = orderCardIds.includes(id) ? orderCardIds.filter(cardId => cardId !== id) : [...orderCardIds, id]
+            orderAnchorId = id
+        }
+        selectedCardId = ids.length && !ids.includes(id) ? ids[0] : id
+        orderSelection = ids.length > 1 ? ids : []
+    }
+    function applyOrder(next) {
+        if (!canReorderCards || !next.some((card, index) => card.id !== cards[index].id)) return false
+        return changed(Object.assign({}, composition, {cards: next}))
+    }
+    function canMoveCard(delta) {
+        return (delta === -1 || delta === 1) && canReorderCards && cards.some((card, index) => orderCardIds.includes(card.id)
+            && cards[index + delta] && !orderCardIds.includes(cards[index + delta].id))
+    }
     function moveCard(delta) {
-        const next = copy(composition), index = next.cards.findIndex(c => c.id === selectedCardId), to = index + delta
-        if (index < 0 || to < 0 || to >= next.cards.length) return
-        next.cards.splice(to, 0, next.cards.splice(index, 1)[0]); changed(next)
+        if (!canMoveCard(delta)) return false
+        const next = cards.slice()
+        // Move adjacent selections together without reversing their order.
+        for (let index = delta < 0 ? 1 : next.length - 2; index >= 0 && index < next.length; index -= delta) {
+            const other = index + delta
+            if (!orderCardIds.includes(next[index].id) || orderCardIds.includes(next[other].id)) continue
+            const card = next[index]
+            next[index] = next[other]
+            next[other] = card
+        }
+        return applyOrder(next)
+    }
+    function moveCardsTo(ids, position) {
+        if (!Number.isInteger(position) || position < 1 || position > cards.length - ids.length + 1) return false
+        const moving = cards.filter(card => ids.includes(card.id))
+        if (!moving.length || moving.length !== ids.length) return false
+        const remaining = cards.filter(card => !ids.includes(card.id))
+        remaining.splice(position - 1, 0, ...moving)
+        return applyOrder(remaining)
+    }
+    function openMovePosition() {
+        if (!canReorderCards || !orderCardIds.length || orderCardIds.length === cards.length) return false
+        movePositionDialog.ids = orderCardIds.slice()
+        movePositionDialog.identity = orderIdentity
+        movePosition.value = cards.findIndex(card => orderCardIds.includes(card.id)) + 1
+        movePositionDialog.open()
+        return true
     }
     function removeCard() {
         if (!currentCard || cards.length < 2) return false
@@ -945,6 +1010,16 @@ Page {
         largePreview.open()
         return true
     }
+    function openChatAttachmentPreview(source, name, focusItem) {
+        if (!chatOpen || chatPresentationBusy || largePreview.visible || !source.toString().length) return false
+        largePreview.chatDocument = chatActions.documentIdentity
+        largePreview.chatFocusItem = focusItem
+        largePreview.cardTitle = name
+        largePreview.actualSize = false
+        largePreview.previewSource = source
+        largePreview.open()
+        return true
+    }
     function beginImageImport() {
         if (!currentCard || !flush()) return
         imageImport.cardId = selectedCardId; imageImport.projectId = backend.projectId
@@ -1035,6 +1110,7 @@ Page {
     }
     onVisibleChanged: if (visible) previewTimer.restart(); else pendingReview = null
     onSelectedCardIdChanged: {
+        if (!orderSelection.includes(selectedCardId)) orderSelection = []
         showHiddenText = false
         blockEditingRequested = false; showBlockLayoutChoices = false
         imageMenu.close(); cardActions.close()
@@ -1290,6 +1366,22 @@ Page {
                         text: root.cardQuery.trim().length ? qsTr("No matching cards") : qsTr("No cards to check")
                         color: Theme.muted; wrapMode: Text.WordWrap
                     }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: root.orderCardIds.length > 1
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("%n card(s) selected for ordering", "", root.orderCardIds.length)
+                            color: Theme.muted; font.pixelSize: Theme.fontSection
+                            wrapMode: Text.WordWrap
+                        }
+                        ShapeButton {
+                            text: qsTr("Move…")
+                            compact: true; quiet: true
+                            enabled: root.canReorderCards && root.orderCardIds.length < root.cards.length
+                            onClicked: root.openMovePosition()
+                        }
+                    }
                     ListView {
                         id: cardList
                         objectName: "cardKitCardList"
@@ -1298,10 +1390,50 @@ Page {
                         model: root.visibleRows; spacing: 3; clip: true
                         currentIndex: root.visibleRows.findIndex(row => row.card.id === root.selectedCardId)
                         activeFocusOnTab: true
+                        property var orderDrag: null
+                        property point orderPoint: Qt.point(-1, -1)
+                        readonly property int orderDropSlot: orderDrag && orderDrag.identity === root.orderIdentity
+                            && orderPoint.x >= 0 && orderPoint.x <= width && orderPoint.y >= 0 && orderPoint.y <= height
+                            ? Math.max(0, Math.min(count, Math.round((contentY - originY + orderPoint.y) / (rowHeight + spacing))))
+                            : -1
+                        function beginOrderDrag(cardId, location) {
+                            if (!root.canReorderCards) return
+                            if (!root.orderCardIds.includes(cardId)) root.selectCardForOrder(cardId, Qt.NoModifier)
+                            else root.selectedCardId = cardId
+                            forceActiveFocus(Qt.MouseFocusReason)
+                            orderDrag = {sourceId: cardId, ids: root.orderCardIds.slice(), identity: root.orderIdentity}
+                            orderPoint = location
+                        }
+                        function finishOrderDrag(cardId) {
+                            if (orderDrag?.sourceId !== cardId) return
+                            const ids = orderDrag.ids, slot = orderDropSlot
+                            orderDrag = null
+                            if (slot < 0 || !root.visibleRows.length) return
+                            const boundary = slot < root.visibleRows.length ? root.visibleRows[slot].position - 1
+                                : root.visibleRows[root.visibleRows.length - 1].position
+                            const position = 1 + root.cards.slice(0, boundary).filter(card => !ids.includes(card.id)).length
+                            root.moveCardsTo(ids, position)
+                        }
                         // Route navigation through selectedCardId to keep the editor and list in sync.
                         keyNavigationEnabled: false
                         Keys.onPressed: event => {
-                            if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier || !count) return
+                            const modifiers = event.modifiers & ~Qt.KeypadModifier
+                            if (root.canReorderCards && modifiers === (Qt.ControlModifier | Qt.ShiftModifier)
+                                && event.key === Qt.Key_M) {
+                                event.accepted = root.openMovePosition()
+                                return
+                            }
+                            if (root.canReorderCards && (modifiers === Qt.AltModifier
+                                || modifiers === (Qt.AltModifier | Qt.ShiftModifier))
+                                && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+                                const up = event.key === Qt.Key_Up
+                                if (modifiers & Qt.ShiftModifier) root.moveCardsTo(root.orderCardIds,
+                                    up ? 1 : root.cards.length - root.orderCardIds.length + 1)
+                                else root.moveCard(up ? -1 : 1)
+                                event.accepted = true
+                                return
+                            }
+                            if (modifiers !== Qt.NoModifier || !count) return
                             let next = currentIndex
                             switch (event.key) {
                             case Qt.Key_Up: next = next < 0 ? count - 1 : next - 1; break
@@ -1311,10 +1443,10 @@ Page {
                             default: return
                             }
                             next = Math.max(0, Math.min(count - 1, next))
-                            root.selectedCardId = root.visibleRows[next].card.id
+                            root.selectCardForOrder(root.visibleRows[next].card.id, Qt.NoModifier)
                             event.accepted = true
                         }
-                        function keepCurrentVisible() { if (currentIndex >= 0 && height > 0) positionViewAtIndex(currentIndex, ListView.Contain) }
+                        function keepCurrentVisible() { if (!orderDrag && currentIndex >= 0 && height > 0) positionViewAtIndex(currentIndex, ListView.Contain) }
                         onCurrentIndexChanged: Qt.callLater(keepCurrentVisible)
                         onModelChanged: Qt.callLater(keepCurrentVisible)
                         onCountChanged: { Qt.callLater(keepCurrentVisible); thumbnailTimer.restart() }
@@ -1322,6 +1454,16 @@ Page {
                         onRowHeightChanged: { Qt.callLater(keepCurrentVisible); thumbnailTimer.restart() }
                         onContentYChanged: if (!thumbnailTimer.running) thumbnailTimer.start()
                         onVisibleChanged: if (visible) { Qt.callLater(keepCurrentVisible); thumbnailTimer.restart() }
+                        Timer {
+                            interval: 24; repeat: true
+                            running: cardList.orderDropSlot >= 0
+                                && (cardList.orderPoint.y < 32 || cardList.orderPoint.y > cardList.height - 32)
+                            onTriggered: {
+                                const step = cardList.orderPoint.y < 32 ? -12 : 12
+                                const end = cardList.originY + Math.max(0, cardList.contentHeight - cardList.height)
+                                cardList.contentY = Math.max(cardList.originY, Math.min(end, cardList.contentY + step))
+                            }
+                        }
                         Timer {
                             id: thumbnailTimer
                             interval: 45
@@ -1341,16 +1483,31 @@ Page {
                             id: cardRow
                             objectName: "cardKitRow-" + (cardRow.card.id || "")
                             required property var modelData
+                            required property int index
+                            property int pressModifiers: Qt.NoModifier
                             readonly property var card: modelData.card
                             width: ListView.view.width; height: cardList.rowHeight; padding: 6; hoverEnabled: true
                             onClicked: {
                                 if (!cardRow.card.id) return
                                 cardList.forceActiveFocus(Qt.MouseFocusReason)
-                                root.selectedCardId = cardRow.card.id
+                                root.selectCardForOrder(cardRow.card.id, cardRow.pressModifiers)
+                                cardRow.pressModifiers = Qt.NoModifier
+                            }
+                            TapHandler {
+                                onPressedChanged: if (pressed) cardRow.pressModifiers = point.modifiers
                             }
                             background: Rectangle {
                                 radius: Theme.controlRadius
-                                color: root.selectedCardId === cardRow.card.id ? Theme.accentSoft : cardRow.hovered ? Theme.surfaceSubtle : "transparent"
+                                color: root.selectedCardId === cardRow.card.id || root.orderSelection.includes(cardRow.card.id)
+                                    ? Theme.accentSoft : cardRow.hovered ? Theme.surfaceSubtle : "transparent"
+                                Rectangle {
+                                    readonly property bool afterLast: cardList.orderDropSlot === cardList.count
+                                        && cardRow.index === cardList.count - 1
+                                    visible: cardRow.index === cardList.orderDropSlot || afterLast
+                                    x: 5; y: afterLast ? parent.height - height : 0
+                                    width: parent.width - 10; height: 2
+                                    radius: 1; color: Theme.textSoft
+                                }
                             }
                             contentItem: RowLayout {
                                 spacing: 8
@@ -1397,6 +1554,39 @@ Page {
                                         Label { objectName: "cardKitPosition-" + cardRow.card.id; text: String(cardRow.modelData.position).padStart(2, "0") + "  ·  ×" + (cardRow.card.quantity || 1); color: Theme.muted; font.pixelSize: Theme.fontMeta }
                                         Rectangle { implicitWidth: 5; implicitHeight: 5; radius: 3; color: Theme.warning; visible: root.cardNeedsAttention(cardRow.card) }
                                         Item { Layout.fillWidth: true }
+                                        Item {
+                                            id: orderGrip
+                                            objectName: "cardKitOrderGrip-" + cardRow.card.id
+                                            visible: !root.editingSetLayout && root.cards.length > 1
+                                            Layout.preferredWidth: 18; Layout.preferredHeight: 24
+                                            ShapeIcon {
+                                                anchors.centerIn: parent
+                                                source: "../../icons/grip-vertical.svg"; size: 14; color: Theme.muted
+                                                opacity: cardRow.hovered || root.orderCardIds.includes(cardRow.card.id) ? 1 : 0.55
+                                            }
+                                            HoverHandler {
+                                                id: orderHover
+                                                enabled: root.canReorderCards
+                                                cursorShape: orderHandler.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                            }
+                                            ToolTip.visible: orderHover.hovered && !orderHandler.active
+                                            ToolTip.delay: 450
+                                            ToolTip.text: qsTr("Drag to reorder")
+                                            DragHandler {
+                                                id: orderHandler
+                                                target: null
+                                                enabled: root.canReorderCards
+                                                onActiveChanged: {
+                                                    if (active)
+                                                        cardList.beginOrderDrag(cardRow.card.id, orderGrip.mapToItem(cardList, centroid.position))
+                                                    else
+                                                        Qt.callLater(cardList.finishOrderDrag, cardRow.card.id)
+                                                }
+                                                onCentroidChanged: if (active && cardList.orderDrag?.sourceId === cardRow.card.id)
+                                                    cardList.orderPoint = orderGrip.mapToItem(cardList, centroid.position)
+                                                onCanceled: if (cardList.orderDrag?.sourceId === cardRow.card.id) cardList.orderDrag = null
+                                            }
+                                        }
                                         ShapeIconButton {
                                             id: cardRowMenuButton
                                             objectName: "cardKitRowMenu-" + (cardRow.card.id || "")
@@ -1441,8 +1631,8 @@ Page {
                                     : qsTr("Card %1 of %2").arg(Math.max(1, root.cards.findIndex(c => c.id === root.selectedCardId) + 1)).arg(root.cards.length)
                             }
                         }
-                        ShapeIconButton { objectName: "deckMoveCardUp"; visible: !root.editingSetLayout; buttonSize: 28; iconSize: 16; source: "../../icons/arrow-up.svg"; toolTipText: qsTr("Move card up"); enabled: !root.versionSaving && root.cards.findIndex(c => c.id === root.selectedCardId) > 0; onClicked: root.moveCard(-1) }
-                        ShapeIconButton { objectName: "deckMoveCardDown"; visible: !root.editingSetLayout; buttonSize: 28; iconSize: 16; source: "../../icons/arrow-down.svg"; toolTipText: qsTr("Move card down"); enabled: !root.versionSaving && root.cards.findIndex(c => c.id === root.selectedCardId) < root.cards.length - 1; onClicked: root.moveCard(1) }
+                        ShapeIconButton { objectName: "deckMoveCardUp"; visible: !root.editingSetLayout; buttonSize: 28; iconSize: 16; source: "../../icons/arrow-up.svg"; toolTipText: qsTr("Move card up") + " (" + root.orderUpShortcut + ")"; enabled: root.canMoveCard(-1); onClicked: root.moveCard(-1) }
+                        ShapeIconButton { objectName: "deckMoveCardDown"; visible: !root.editingSetLayout; buttonSize: 28; iconSize: 16; source: "../../icons/arrow-down.svg"; toolTipText: qsTr("Move card down") + " (" + root.orderDownShortcut + ")"; enabled: root.canMoveCard(1); onClicked: root.moveCard(1) }
                         ShapeIconButton { objectName: "deckDuplicateCard"; visible: !root.editingSetLayout; buttonSize: 28; iconSize: 16; source: "../../icons/duplicate.svg"; toolTipText: qsTr("Duplicate card"); enabled: !root.versionSaving && root.currentCard !== null && root.cards.length < 64; onClicked: root.duplicateCard() }
                         ShapeIconButton { objectName: "cardKitEnlargePreview"; Layout.leftMargin: 4; buttonSize: 28; iconSize: 16; source: "../../icons/zoom-in.svg"; toolTipText: qsTr("Enlarge"); enabled: root.displayCardSource.length > 0 && !canvas.previewUnavailable; onClicked: root.openLargePreview() }
                     }
@@ -1827,6 +2017,7 @@ Page {
                         currentCardId: root.selectedCardId
                         currentCardName: root.currentCard ? root.cardName(root.currentCard) : ""
                         onArtworkPreviewRequested: (reply, focusItem) => root.openChatArtworkPreview(reply, focusItem)
+                        onAttachmentPreviewRequested: (source, name, focusItem) => root.openChatAttachmentPreview(source, name, focusItem)
                         onSettingsRequested: root.codexSettingsRequested()
                         onNewProjectRequested: root.newChatProjectRequested()
                         onOpenProjectRequested: root.openChatProjectRequested()
@@ -1969,19 +2160,77 @@ Page {
         ShapeMenuItem { objectName: "cardKitAddCard"; icon.source: "../../icons/add.svg"; icon.color: Theme.text; text: qsTr("Blank card"); enabled: addMenu.targetCurrent && root.cards.length < 64; onTriggered: if (addMenu.targetCurrent) root.addCard() }
         ShapeMenuItem { objectName: "cardKitAddImages"; icon.source: "../../icons/image.svg"; icon.color: Theme.text; text: root.frontTemplate ? qsTr("Cards from artwork…") : qsTr("Existing card images…"); enabled: addMenu.targetCurrent && root.cards.length < 64; onTriggered: if (addMenu.targetCurrent) root.beginCardImages() }
         ShapeMenuItem { objectName: "cardKitAddFromList"; icon.source: "../../icons/layout.svg"; icon.color: Theme.text; text: qsTr("Cards from a list…"); visible: !root.frontTemplate; enabled: addMenu.targetCurrent && root.cards.length < 64; onTriggered: if (addMenu.targetCurrent) root.openCardList() }
-        ShapeMenuSeparator { visible: !root.frontTemplate }
+        ShapeMenuSeparator {}
+        ShapeMenuItem { objectName: "deckAddCardsWithChat"; icon.source: "../../icons/sparkle.svg"; text: qsTr("Add cards with chat…"); enabled: addMenu.targetCurrent && root.chatAvailable && root.cards.length < 64; onTriggered: if (addMenu.targetCurrent) root.focusCodexChat() }
         ShapeMenuItem { objectName: "deckAddAICards"; icon.source: "../../icons/sparkle.svg"; icon.color: Theme.text; text: qsTr("Draft with Infer…"); visible: !root.frontTemplate; enabled: addMenu.targetCurrent && root.cards.length < 64 && !root.assistant.busy; onTriggered: if (addMenu.targetCurrent) root.openAssistant() }
     }
     ShapeMenu {
         popupType: Popup.Item
         id: cardActions; objectName: "cardKitCardActions"
+        implicitWidth: 252
         property string targetIdentity: ""
         readonly property bool targetCurrent: !root.versionSaving && targetIdentity === root.menuIdentity(true)
         ShapeMenuItem { objectName: "deckDuplicateCardMenu"; icon.source: "../../icons/duplicate.svg"; icon.color: Theme.text; text: qsTr("Duplicate card"); enabled: cardActions.targetCurrent && root.cards.length < 64; onTriggered: if (cardActions.targetCurrent) root.duplicateCard() }
-        ShapeMenuItem { objectName: "cardKitMoveUp"; icon.source: "../../icons/arrow-up.svg"; icon.color: Theme.text; text: qsTr("Move up"); enabled: cardActions.targetCurrent && root.cards.findIndex(c => c.id === root.selectedCardId) > 0; onTriggered: if (cardActions.targetCurrent) root.moveCard(-1) }
-        ShapeMenuItem { objectName: "cardKitMoveDown"; icon.source: "../../icons/arrow-down.svg"; icon.color: Theme.text; text: qsTr("Move down"); enabled: cardActions.targetCurrent && root.cards.findIndex(c => c.id === root.selectedCardId) < root.cards.length - 1; onTriggered: if (cardActions.targetCurrent) root.moveCard(1) }
+        ShapeMenuItem { objectName: "cardKitMoveUp"; icon.source: "../../icons/arrow-up.svg"; text: qsTr("Move up"); shortcutText: root.orderUpShortcut; enabled: cardActions.targetCurrent && root.canMoveCard(-1); onTriggered: if (cardActions.targetCurrent) root.moveCard(-1) }
+        ShapeMenuItem { objectName: "cardKitMoveDown"; icon.source: "../../icons/arrow-down.svg"; text: qsTr("Move down"); shortcutText: root.orderDownShortcut; enabled: cardActions.targetCurrent && root.canMoveCard(1); onTriggered: if (cardActions.targetCurrent) root.moveCard(1) }
+        ShapeMenuItem {
+            objectName: "cardKitMoveTop"; text: qsTr("Move to top"); shortcutText: root.orderTopShortcut
+            enabled: cardActions.targetCurrent && root.canReorderCards
+                && root.cards.slice(0, root.orderCardIds.length).some(card => !root.orderCardIds.includes(card.id))
+            onTriggered: if (cardActions.targetCurrent) root.moveCardsTo(root.orderCardIds, 1)
+        }
+        ShapeMenuItem {
+            objectName: "cardKitMoveBottom"; text: qsTr("Move to bottom"); shortcutText: root.orderBottomShortcut
+            enabled: cardActions.targetCurrent && root.canReorderCards
+                && root.cards.slice(-root.orderCardIds.length).some(card => !root.orderCardIds.includes(card.id))
+            onTriggered: if (cardActions.targetCurrent) root.moveCardsTo(root.orderCardIds, root.cards.length - root.orderCardIds.length + 1)
+        }
+        ShapeMenuItem {
+            objectName: "cardKitMovePositionAction"; text: qsTr("Move to position…"); shortcutText: root.orderPositionShortcut
+            enabled: cardActions.targetCurrent && root.canReorderCards
+                && root.orderCardIds.length > 0 && root.orderCardIds.length < root.cards.length
+            onTriggered: if (cardActions.targetCurrent) root.openMovePosition()
+        }
         ShapeMenuSeparator {}
         ShapeMenuItem { objectName: "cardKitRemoveCard"; destructive: true; icon.source: "../../icons/trash.svg"; icon.color: Theme.text; text: qsTr("Remove card"); enabled: cardActions.targetCurrent && root.cards.length > 1; onTriggered: if (cardActions.targetCurrent) root.removeCard() }
+    }
+    ShapeDialog {
+        id: movePositionDialog
+        objectName: "cardKitMovePositionDialog"
+        property var ids: []
+        property string identity: ""
+        readonly property bool targetCurrent: root.canReorderCards && identity === root.orderIdentity
+        parent: Overlay.overlay; anchors.centerIn: parent
+        width: Math.min(360, parent.width - 40); modal: true
+        title: qsTr("Move to position…")
+        onOpened: movePosition.forceActiveFocus(Qt.PopupFocusReason)
+        onClosed: if (root.visible) cardList.forceActiveFocus(Qt.PopupFocusReason)
+        contentItem: ColumnLayout {
+            spacing: Theme.spaceMd
+            RowLayout {
+                Layout.fillWidth: true
+                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Position in the full card set") }
+                ShapeSpinBox {
+                    id: movePosition
+                    objectName: "cardKitMovePosition"
+                    from: 1; to: Math.max(1, root.cards.length - movePositionDialog.ids.length + 1)
+                    Accessible.name: qsTr("Position in the full card set")
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                ShapeButton { text: qsTr("Cancel"); quiet: true; onClicked: movePositionDialog.close() }
+                ShapeButton {
+                    objectName: "cardKitApplyMovePosition"
+                    text: qsTr("Move"); primary: true; enabled: movePositionDialog.targetCurrent
+                    onClicked: {
+                        root.moveCardsTo(movePositionDialog.ids, movePosition.value)
+                        movePositionDialog.close()
+                    }
+                }
+            }
+        }
     }
     CardDraftDialog {
         id: assistantDialog
@@ -2138,29 +2387,31 @@ Page {
         property string chatRequestId: ""
         property Item chatFocusItem: null
         readonly property bool showsArtwork: chatRequestId.length > 0
-        readonly property bool previewStillCurrent: showsArtwork && root.chatOpen && chatActions.artworkReady
-            && chatActions.documentIdentity === chatDocument && chatActions.artworkRequestId === chatRequestId
-            && chatActions.artworkImageSource.toString() === previewSource.toString()
+        readonly property bool showsChatImage: chatDocument.length > 0
+        readonly property bool previewStillCurrent: showsChatImage && root.chatOpen
+            && chatActions.documentIdentity === chatDocument && (!showsArtwork || (chatActions.artworkReady
+                && chatActions.artworkRequestId === chatRequestId
+                && chatActions.artworkImageSource.toString() === previewSource.toString()))
         function readArtworkSize() {
             if (previewStillCurrent && largeImage.status === Image.Ready)
                 artworkSize = largeImage.sourceSize
         }
         function closeStaleArtwork() {
-            if (visible && showsArtwork && !previewStillCurrent) close()
+            if (visible && showsChatImage && !previewStillCurrent) close()
         }
         parent: Overlay.overlay; anchors.centerIn: parent
         width: parent ? Math.min(1200, parent.width - 60) : 1100
         height: parent ? parent.height - 60 : 800
         modal: true; focus: true; title: cardTitle || qsTr("Card preview"); closePolicy: Popup.CloseOnEscape
-        onPreviewStillCurrentChanged: if (visible && showsArtwork && !previewStillCurrent)
+        onPreviewStillCurrentChanged: if (visible && showsChatImage && !previewStillCurrent)
             Qt.callLater(largePreview.closeStaleArtwork)
         onOpened: {
             previewScroll.resetPosition()
-            if (showsArtwork) closePreviewButton.forceActiveFocus(Qt.PopupFocusReason)
+            if (showsChatImage) closePreviewButton.forceActiveFocus(Qt.PopupFocusReason)
         }
         onClosed: {
             const focusItem = chatFocusItem
-            const restoreChat = showsArtwork && root.chatOpen && chatActions.documentIdentity === chatDocument
+            const restoreChat = showsChatImage && root.chatOpen && chatActions.documentIdentity === chatDocument
             previewSource = ""
             cardTitle = ""
             artworkSize = Qt.size(0, 0)
@@ -2174,7 +2425,7 @@ Page {
                 Layout.fillWidth: true
                 Label {
                     Layout.fillWidth: true; color: Theme.muted; wrapMode: Text.WordWrap
-                    text: !largePreview.actualSize ? qsTr("Fit to window") : largePreview.showsArtwork
+                    text: !largePreview.actualSize ? qsTr("Fit to window") : largePreview.showsChatImage
                         ? qsTr("Actual size · Scroll to inspect the whole image")
                         : qsTr("Actual size · Scroll to inspect the whole card")
                 }
@@ -2185,7 +2436,7 @@ Page {
                 }
                 ShapeIconButton {
                     objectName: "cardKitPreviewActual"; source: "../../icons/zoom-in.svg"; toolTipText: qsTr("Actual size")
-                    enabled: !largePreview.showsArtwork || largePreview.artworkSize.width > 0
+                    enabled: !largePreview.showsChatImage || largePreview.artworkSize.width > 0
                     selected: largePreview.actualSize
                     onClicked: largePreview.actualSize = true
                 }
@@ -2206,34 +2457,36 @@ Page {
                     Image {
                         id: largeImage
                         objectName: "cardKitLargeImage"
-                        readonly property int displayWidth: largePreview.showsArtwork ? Math.max(1, largePreview.artworkSize.width) : largePreview.canvasWidth
-                        readonly property int displayHeight: largePreview.showsArtwork ? Math.max(1, largePreview.artworkSize.height) : largePreview.canvasHeight
-                        readonly property real fitScale: Math.min(largePreview.showsArtwork ? Infinity : 1,
+                        readonly property int displayWidth: largePreview.showsChatImage ? Math.max(1, largePreview.artworkSize.width) : largePreview.canvasWidth
+                        readonly property int displayHeight: largePreview.showsChatImage ? Math.max(1, largePreview.artworkSize.height) : largePreview.canvasHeight
+                        readonly property real fitScale: Math.min(largePreview.showsChatImage ? Infinity : 1,
                             previewViewport.width / displayWidth, previewViewport.height / displayHeight)
                         x: Math.max(0, (previewViewport.width - width) / 2)
                         y: Math.max(0, (previewViewport.height - height) / 2)
                         width: displayWidth * (largePreview.actualSize ? 1 : fitScale)
                         height: displayHeight * (largePreview.actualSize ? 1 : fitScale)
-                        source: largePreview.showsArtwork && !largePreview.previewStillCurrent ? "" : largePreview.previewSource
-                        sourceSize: largePreview.showsArtwork ? Qt.size(-1, -1) : root.previewRasterSize(width, height,
+                        source: largePreview.showsChatImage && !largePreview.previewStillCurrent ? "" : largePreview.previewSource
+                        sourceSize: largePreview.showsChatImage ? Qt.size(-1, -1) : root.previewRasterSize(width, height,
                             Qt.size(largePreview.canvasWidth, largePreview.canvasHeight), Screen.devicePixelRatio)
                         fillMode: Image.PreserveAspectFit
-                        visible: !largePreview.showsArtwork || largePreview.artworkSize.width > 0
-                        asynchronous: largePreview.showsArtwork
+                        visible: !largePreview.showsChatImage || largePreview.artworkSize.width > 0
+                        asynchronous: largePreview.showsChatImage
+                        autoTransform: largePreview.showsChatImage
                         cache: false
-                        Accessible.name: largePreview.showsArtwork ? qsTr("Candidate artwork") : qsTr("Card preview")
-                        onStatusChanged: if (status === Image.Ready && largePreview.showsArtwork)
+                        Accessible.name: largePreview.showsArtwork ? qsTr("Candidate artwork")
+                            : largePreview.showsChatImage ? largePreview.cardTitle : qsTr("Card preview")
+                        onStatusChanged: if (status === Image.Ready && largePreview.showsChatImage)
                             Qt.callLater(largePreview.readArtworkSize)
                     }
                     BusyIndicator {
                         anchors.centerIn: parent
-                        running: largePreview.showsArtwork && largeImage.status === Image.Loading
+                        running: largePreview.showsChatImage && largeImage.status === Image.Loading
                         visible: running
                         Accessible.ignored: true
                     }
                     Label {
                         anchors.centerIn: parent
-                        visible: largePreview.showsArtwork && largeImage.status === Image.Error
+                        visible: largePreview.showsChatImage && largeImage.status === Image.Error
                         text: qsTr("Preview unavailable")
                         color: Theme.muted
                     }
@@ -2242,7 +2495,7 @@ Page {
             ShapeButton {
                 id: closePreviewButton
                 objectName: "cardKitPreviewClose"; Layout.alignment: Qt.AlignRight
-                text: largePreview.showsArtwork ? qsTr("Back to chat") : qsTr("Back to cards")
+                text: largePreview.showsChatImage ? qsTr("Back to chat") : qsTr("Back to cards")
                 onClicked: largePreview.close()
             }
         }

@@ -57,13 +57,16 @@ class CodexArtworkController final : public QObject {
     Q_INVOKABLE QString makePrompt(const QVariantMap& details) const;
     Q_INVOKABLE bool setExecutable(const QUrl& file);
     Q_INVOKABLE bool start(const QString& cardId, const QString& prompt, const QUrl& reference);
+    Q_INVOKABLE QString stylePreview(const QString& cardId, const QString& expectedDraftDigest) const;
+    Q_INVOKABLE QString chatStylePreview(const QString& reference) const;
     Q_INVOKABLE bool startFromChat(
         const QString& requestId,
         const QString& cardId,
         const QString& expectedDraftDigest,
         const QString& prompt,
         const QString& referenceKind,
-        const QString& attachmentData
+        const QStringList& attachmentData,
+        const QStringList& styleImages = {}
     );
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void discard();
@@ -108,7 +111,12 @@ class CodexArtworkController final : public QObject {
         const QString& expectedDraftDigest,
         const QString& prompt,
         Reference referenceKind,
-        const QString& reference
+        const QStringList& references,
+        const QStringList& styleImages = {}
+    );
+    static QByteArray readPinnedArtwork(
+        const DeckCliClient& cli, const Target& target, const QJsonObject& source,
+        const QTemporaryDir& files, int timeoutMs
     );
     void finishReference();
     void launchServer();
@@ -134,7 +142,7 @@ class CodexArtworkController final : public QObject {
     QSettings settings_;
     QProcess process_;
     QTimer deadline_;
-    QFutureWatcher<QString> reference_;
+    QFutureWatcher<QStringList> reference_;
     QFutureWatcher<Preview> preview_;
     std::shared_ptr<QTemporaryDir> session_;
     QByteArray buffer_, candidateHash_;

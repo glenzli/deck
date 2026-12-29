@@ -3,6 +3,7 @@
 #include "codex_cli_settings.hpp"
 #include "icon_image_provider.hpp"
 
+#include <QBuffer>
 #include <QColor>
 #include <QCoreApplication>
 #include <QDir>
@@ -63,6 +64,7 @@ if isolated:
     assert '"beta.dot"={enabled=false}' in mcp_overrides[0]
 assert not features["shell_tool"] and not features["unified_exec"]
 assert not features["plugins"] and not features["hooks"] and not features["image_generation"]
+assert 'web_search="live"' in overrides
 cwd = pathlib.Path.cwd()
 assert cwd.name.startswith("deck-chat-") and not any(cwd.iterdir())
 thread_id = cwd.name + "-thread"
@@ -108,7 +110,7 @@ for line in sys.stdin:
     elif method == "config/read":
         assert pathlib.Path(params["cwd"]) == cwd and not params["includeLayers"]
         result(message, {"config": {
-            "approval_policy": "never", "sandbox_mode": "read-only", "web_search": "disabled",
+            "approval_policy": "never", "sandbox_mode": "read-only", "web_search": "live",
             "features": features, "plugins": {"_default": {"enabled": False}},
             "project_doc_max_bytes": 0,
             "permissions": {profile: {"filesystem": {":minimal": "read"}, "network": {"enabled": False}}},
@@ -155,6 +157,8 @@ for line in sys.stdin:
         assert params["environments"] == params["runtimeWorkspaceRoots"] == []
         deck_tools = [tool["name"] for tool in params["dynamicTools"]]
         assert deck_tools in ([], ["read_deck", "edit_deck"])
+        if deck_tools:
+            assert "artwork" in params["dynamicTools"][0]["inputSchema"]["properties"]["section"]["enum"]
         assert params["approvalPolicy"] == "never" and pathlib.Path(params["cwd"]) == cwd
         thread_instructions = params["developerInstructions"]
         assert thread_instructions in ("Review the proposed layout.", "Review the latest layout.")
@@ -197,15 +201,16 @@ for line in sys.stdin:
         assert params["model"] == expected_model and params["effort"] == expected_effort
         if request_id == "first":
             assert request == {"request": "Draft a tiny moss exhibit.", "context": {"scope": "moss"}}
-            plain, picture, face = params["input"][1:]
+            plain, picture, second_picture, face = params["input"][1:]
             assert plain["text"] == "Text attachment 1:\nAn original test fixture."
             assert not any(part in line for part in ("fixture.txt", "fixture.png", "<svg", "<rect"))
-            for image, size in [(picture, (2, 3)), (face, (550, 1100))]:
+            for image, size in [(picture, (2, 3)), (second_picture, (3, 2)), (face, (550, 1100))]:
                 assert image["type"] == "image" and image["url"].startswith("data:image/png;base64,")
                 png = base64.b64decode(image["url"].split(",", 1)[1])
                 assert struct.unpack(">II", png[16:24]) == size
                 assert b"image metadata must be discarded" not in png
             (root / "actual-attachment-input").write_text(picture["url"], encoding="ascii")
+            (root / "second-attachment-input").write_text(second_picture["url"], encoding="ascii")
         elif request_id == "fresh-project":
             assert request == {"request": "Draft a bell exhibit.", "context": {"scope": "bell"}}
             assert len(params["input"]) == 1 and "moss" not in line
@@ -253,6 +258,9 @@ for line in sys.stdin:
         if request_id in ("cancel-known", "stale-project", "native-cancel"):
             continue
         if request_id == "first":
+            search = {"type": "webSearch", "id": "web-fixture", "query": "public reference"}
+            event("item/started", threadId=thread_id, turnId=turn_id, item=search)
+            event("item/completed", threadId=thread_id, turnId=turn_id, item=search)
             for _ in range(500):
                 if (root / "release-first").exists():
                     break
@@ -268,6 +276,10 @@ for line in sys.stdin:
                   item={"type": "contextCompaction", "id": "fixture-context"})
             reading = {"section": "frame", "query": "artwork", "start": 0}
             calls = [("inspect", "read_deck", reading), ("edit", "edit_deck", {"actions_json": "[{}]"})]
+            if request_id == "native-editor-first":
+                calls.insert(1, ("style-preview", "read_deck", {"section": "artwork", "query": ["Peer A", "Peer B"], "start": 0}))
+                calls.insert(2, ("style-reference", "read_deck", {"section": "artwork", "query": ["Peer A", "Peer B"],
+                                                                "start": 0, "reference_only": True}))
             if request_id == "native-editor-next":
                 calls += [(f"inspect-{index}", "read_deck", reading) for index in range(5)]
             for index, (key, tool, arguments) in enumerate(calls):
@@ -279,11 +291,22 @@ for line in sys.stdin:
                     "turnId": turn_id, "callId": call_id, "tool": tool, "namespace": None, "arguments": arguments}})
                 answer = json.loads(sys.stdin.readline())
                 assert answer["id"] == key and answer["result"]["success"] == (index < 6)
-                text = answer["result"]["contentItems"][0]["text"]
+                content = answer["result"]["contentItems"]
+                assert content[0]["type"] == "inputText"
+                text = content[0]["text"]
                 if index < 6:
                     assert json.loads(text)["called"] == tool
                 else:
                     assert "editor tool limit" in text
+                if key == "style-preview":
+                    assert len(content) == 3 and "preview_images" not in json.loads(text)
+                    assert content[1]["imageUrl"] != content[2]["imageUrl"]
+                    for image in content[1:]:
+                        assert image["type"] == "inputImage"
+                        prefix, jpeg = image["imageUrl"].split(",", 1)
+                        assert prefix == "data:image/jpeg;base64" and base64.b64decode(jpeg).startswith(b"\xff\xd8")
+                else:
+                    assert len(content) == 1
                 event("item/completed", threadId=thread_id, turnId=turn_id, item={**tool_item, "status": "completed"})
         reroute(turn="other-turn")
         reroute(thread="other-thread")
@@ -870,15 +893,29 @@ void verifyNativeContinuity(
         "restore a portable conversation after resetting the project"
     );
     QJSEngine engine;
+    QImage peer(4, 4, QImage::Format_RGB32);
+    QJsonArray previews;
+    for (const auto color : {Qt::green, Qt::blue}) {
+        peer.fill(color);
+        QBuffer jpeg;
+        require(jpeg.open(QIODevice::WriteOnly) && peer.save(&jpeg, "JPEG"), "create a tiny artwork tool fixture");
+        previews.append("data:image/jpeg;base64," + QString::fromLatin1(jpeg.data().toBase64()));
+    }
+    engine.globalObject().setProperty("toolPreviews", engine.toScriptValue(previews.toVariantList()));
     const auto tool = engine.evaluate(R"js((name, raw) => {
         const args = JSON.parse(raw);
+        if (name === 'read_deck' && args.section === 'artwork') {
+            const result = {ok: true, called: name};
+            if (!args.reference_only) result.preview_images = toolPreviews;
+            return JSON.stringify(result);
+        }
         return JSON.stringify({ok: name === 'read_deck' ? args.query === 'artwork' : args.actions_json === '[{}]', called: name});
     })js");
     const auto editorFirst = complete("native-editor-first", "native-after-reset", "restored", {}, tool);
     const auto editorNext = complete("native-editor-next", "native-editor-first", "continued", {}, tool);
     require(restored(afterReset, editorFirst) && reused(editorFirst, editorNext)
                 && editorUsage.value("totalTokens") == 200 && editorUsage.value("contextTokens") == 120,
-            "registered Deck tools survive compaction and politely decline a seventh tool call");
+            "registered Deck tools deliver multiple images in one reply, survive compaction and decline a seventh call");
     chat.reset();
 }
 } // namespace
@@ -896,11 +933,16 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
     const auto textPath = folder.filePath("fixture.txt");
     const auto imagePath = folder.filePath("fixture.png");
     const auto selectedImage = QUrl::fromLocalFile(imagePath);
+    const auto secondImagePath = folder.filePath("second-fixture.png");
+    const auto selectedSecondImage = QUrl::fromLocalFile(secondImagePath);
     write(textPath, "An original test fixture.");
     QImage image(2, 3, QImage::Format_ARGB32);
     image.fill(QColor(51, 111, 75));
     image.setText("Description", "image metadata must be discarded");
     require(image.save(imagePath), "write Codex chat smoke image");
+    QImage secondImage(3, 2, QImage::Format_ARGB32);
+    secondImage.fill(QColor(129, 67, 22));
+    require(secondImage.save(secondImagePath), "write second Codex chat smoke image");
     const auto face = QStringLiteral(
         R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 120">
         <rect width="60" height="120" fill="#143b32"/></svg>)svg"
@@ -909,6 +951,7 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
     QStringList passed, failures;
     QString message;
     QString completedAttachment;
+    QString secondCompletedAttachment;
     QVariantMap firstUsage;
     bool rejectedOtherAttachmentIdentities = false;
     QObject::connect(
@@ -919,6 +962,7 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
             if (id == "first") {
                 firstUsage = chat.completedUsage();
                 completedAttachment = chat.artworkReference(id, selectedImage);
+                secondCompletedAttachment = chat.artworkReference(id, selectedSecondImage);
                 rejectedOtherAttachmentIdentities =
                     chat.artworkReference("other-request", selectedImage).isEmpty()
                     && chat.artworkReference(id, QUrl::fromLocalFile(textPath)).isEmpty();
@@ -979,6 +1023,7 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
             "moss",
             {QUrl::fromLocalFile(textPath),
              selectedImage,
+             selectedSecondImage,
              QVariantMap{{"cardFaceSvg", face}}}
         ),
         "admit a chat with explicit attachments"
@@ -1009,7 +1054,11 @@ QJsonObject codex_chat_smoke::verify(const QString& directory) {
             && chat.error().isEmpty() && chat.elapsedSeconds() == 0,
         "finish the first turn exactly once"
     );
+    QFile secondInput(folder.filePath("second-attachment-input"));
+    require(secondInput.open(QIODevice::ReadOnly), "read the second exact image sent to the planner");
     require(completedAttachment == attachmentInput && rejectedOtherAttachmentIdentities
+                && secondCompletedAttachment == QString::fromUtf8(secondInput.readAll())
+                && chat.artworkReference("first", selectedSecondImage).isEmpty()
                 && chat.artworkReference("first", selectedImage).isEmpty(),
             "only the matching completion exposes the exact raster sent before replacement");
     require(firstUsage.value("totalTokens") == 200 && firstUsage.value("contextTokens") == 120

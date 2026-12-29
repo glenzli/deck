@@ -59,6 +59,7 @@ QtObject {
     readonly property bool artworkBusy: !!artworkRequestId && artworkController.busy
         && !artworkController.ready && !artworkController.error.length
     readonly property bool artworkReady: !!artworkRequestId && artworkController.ready
+    readonly property bool artworkInBatch: !!pendingArtwork?.batch
     readonly property bool artworkTargetCurrent: !!pendingArtwork && currentDraftTarget(pendingArtwork.request)
     readonly property bool artworkCanApply: artworkReady && artworkTargetCurrent && workspaceReady
         && !working && !chat.busy && artworkController.canApply
@@ -183,7 +184,7 @@ QtObject {
         if (!target || target.scope !== "current" || !["applied", "unchanged"].includes(turn.status)) return target
         const action = recentActions.find(item => item.requestId === turn.id)
         if (action && action.ids.includes(action.focus) && workspace.cards.some(card => card.id === action.focus)
-            && action.operations.some(operation => ["add_cards", "focus_card"].includes(operation))) {
+            && action.operations.some(operation => ["add_cards", "add_illustrated_cards", "focus_card"].includes(operation))) {
             target.ids = [action.focus]
             target.referenceId = action.focus
         }
@@ -304,7 +305,7 @@ QtObject {
     }
     function rememberRequest(request) {
         const kept = recovery.slice(-15)
-        const outstanding = pendingArtwork && recovery.find(turn => turn.id === pendingArtwork.request.id
+        const outstanding = pendingArtwork && recovery.find(turn => turn.id === (pendingArtwork.batch?.request.id || pendingArtwork.request.id)
             && (turn.status === "artwork_pending" || turn.status === "artwork_review"))
         if (outstanding && !kept.includes(outstanding)) {
             kept.shift()
@@ -348,7 +349,9 @@ QtObject {
         case "size": return qsTr("These edits would make the card set too large. Try a smaller group.")
         case "artwork": return qsTr("Generating artwork needs one card that shows artwork and a valid image brief.")
         case "artwork_original": return qsTr("This card has no original artwork to use as a reference.")
-        case "artwork_attachment": return qsTr("Attach exactly one PNG or JPEG for the artwork reference.")
+        case "artwork_attachment": return qsTr("Attach up to four PNG or JPEG reference images.")
+        case "artwork_style": return qsTr("Choose up to three other illustrated cards from this set and use at most four images in total.")
+        case "direct_artwork_attachment": return qsTr("Choose one image to place on the card.")
         case "print_scope": return qsTr("Choose one card or All cards to run print preflight.")
         case "print_grid": return qsTr("Print preflight needs both rows and columns between 1 and 8.")
         case "print_bleed": return qsTr("Back bleed must be between 0 and 3 mm, with at most three decimal places.")
@@ -494,7 +497,7 @@ QtObject {
             if (contextBytes() > limit) context.template.visibility = []
         }
         const history = []
-        let remaining = Math.min(12 * 1024, limit - contextBytes() - 512)
+        let remaining = Math.min(4 * 1024, limit - contextBytes() - 512)
         for (const turn of recovery.slice().reverse()) {
             if (!turn.attachmentFree || turn.status === "pending" || !compatibleScope(turn, request)
                 || !turn.affectedIds.every(id => request.ids.includes(id))) continue
@@ -534,11 +537,56 @@ QtObject {
         const next = Plan.restoreTarget(draftHistory, redo, workspace.composition, request, insertedCardIds)
         return next && !workspace.templateTextError(next).length ? next : null
     }
+    function readArtwork(request, args) {
+        const queries = Array.isArray(args.query) ? args.query : [args.query]
+        if (args.start !== 0 || !queries.length || queries.length > 3
+            || (args.reference_only !== undefined && typeof args.reference_only !== "boolean")
+            || !queries.every(query => typeof query === "string" && query.length <= 160 && query.trim()))
+            return {ok: false, error: "Use up to three exact card names or IDs from this set and start at 0."}
+        const set = workspace.composition.cards
+        const previews = []
+        const cards = queries.map(value => {
+            const query = value.trim()
+            let card = set.find(item => item.id === query)
+            if (!card) {
+                const matches = set.filter(item => workspace.cardName(item).toLowerCase() === query.toLowerCase())
+                if (matches.length !== 1)
+                    return {query, error: matches.length ? "Use the exact ID to distinguish cards with this name."
+                        : "No card in this set has this exact name or ID."}
+                card = matches[0]
+            }
+            const info = {id: card.id, name: Plan.excerpt(workspace.cardName(card), 160),
+                can_edit: request.ids.includes(card.id)}
+            if (!card.artwork) return Object.assign(info, {error: "This card has no saved illustration."})
+            let reference = request.stylePreviews.get(card.id)
+            if (!reference) {
+                if (request.stylePreviews.size >= 3)
+                    return Object.assign(info, {error: "Use the three style references already resolved this turn."})
+                const data = artworkController.stylePreview(card.id, request.digest)
+                if (!data) return Object.assign(info, {error: "Deck could not read this card's pinned illustration."})
+                reference = {data, shown: false}
+                request.stylePreviews.set(card.id, reference)
+            }
+            if (args.reference_only) return Object.assign(info, {reference_ready: true})
+            if (reference.shown)
+                return Object.assign(info, {note: "Use the illustration already returned in this turn."})
+            const image = artworkController.chatStylePreview(reference.data)
+            if (!image) return Object.assign(info, {error: "Deck could not render a compact chat preview."})
+            reference.shown = true
+            return Object.assign(info, {image: previews.push(image)})
+        })
+        const result = {ok: cards.some(card => !card.error), cards}
+        if (previews.length) result.preview_images = previews
+        return result
+    }
     function readEditor(request, args) {
-        if (!args || typeof args.query !== "string" || args.query.length > 160
-            || !Number.isInteger(args.start) || args.start < 0 || args.start > 128 * 1024)
+        if (!args || !Number.isInteger(args.start) || args.start < 0 || args.start > 128 * 1024)
             return {ok: false, error: "Use a section, a short query and a valid start offset."}
-        const query = args.query.trim().toLowerCase()
+        if (args.section === "artwork") return readArtwork(request, args)
+        if (typeof args.query !== "string" || args.query.length > 160)
+            return {ok: false, error: "Use a short query."}
+        const search = args.query.trim()
+        const query = search.toLowerCase()
         if (args.section === "frame") {
             if (!workspace.frontTemplate) return {ok: false, error: "This set uses flexible card layouts."}
             const geometry = Plan.focusFrameGeometry(workspace.controller.frameGeometry(), query)
@@ -565,26 +613,29 @@ QtObject {
         }
         if (args.section === "cards") {
             const kit = workspace.composition
-            const cards = kit.cards.filter(card => request.ids.includes(card.id)
-                && (!query || card.id === query || workspace.cardName(card).toLowerCase().includes(query)))
+            const rows = kit.cards.map((card, index) => ({card, info: {id: card.id,
+                name: Plan.excerpt(workspace.cardName(card), 160), position: index + 1,
+                has_artwork: !!card.artwork, can_edit: request.ids.includes(card.id)}}))
+            const exact = rows.find(row => row.info.id === search)
+            const cards = exact ? [exact] : rows.filter(row => !query || row.info.name.toLowerCase().includes(query))
             const page = []
             let budget = 7600
-            for (const card of cards.slice(args.start)) {
-                const bytes = CardListImport.utf8Length(JSON.stringify(card)) + 1
+            for (const {card, info} of cards.slice(args.start, args.start + 64)) {
+                const entry = query ? Object.assign({}, card, info) : info
+                const bytes = CardListImport.utf8Length(JSON.stringify(entry)) + 1
                 if (page.length && bytes > budget) break
                 if (bytes > 11000) {
-                    page.push({id: card.id, name: workspace.cardName(card), layout: card.layout || null,
-                        text_truncated: true})
+                    page.push(Object.assign({layout: card.layout || null, text_truncated: true}, info))
                     break
                 }
-                page.push(card)
+                page.push(entry)
                 budget -= bytes
             }
             return {ok: true, cards: page, next_offset: args.start + page.length < cards.length ? args.start + page.length : null,
                 set: {name: kit.name, cards: kit.cards.length, canvas_width: kit.canvas_width, canvas_height: kit.canvas_height,
                     layout: kit.layout || null, back: kit.back || null, shared_frame: !!kit.front_template}}
         }
-        return {ok: false, error: "Use frame, frame_source, cards or materials."}
+        return {ok: false, error: "Use frame, frame_source, cards, artwork or materials."}
     }
     function runEditorTool(request, name, encoded) {
         try {
@@ -625,6 +676,9 @@ QtObject {
             return fail(qsTr("This message is too large or contains unsupported characters. Try sending a shorter message."))
         if (!workspace.flush())
             return fail(workspace.templateDraftError || workspace.controller.error || qsTr("Save the current changes before sending a message."))
+        releaseDiscardableArtwork()
+        if (artworkController.busy)
+            return fail(qsTr("Finish the other artwork task before starting a new one."), "", "rejected", false)
         const ids = Plan.targets(workspace.cards, scope, workspace.selectedCardId, selectedIds)
         if (!ids.length) return fail(qsTr("Choose at least one card before sending a message."))
         const request = {
@@ -632,7 +686,7 @@ QtObject {
             scope, ids, referenceId: workspace.selectedCardId, document: documentIdentity,
             digest: workspace.draftSnapshot.draft_digest, expectedHead: workspace.draftSnapshot.expected_head,
             acceptedVersion: workspace.controller.source.revision_id, draftGeneration: workspace.controller.draftGeneration,
-            focusGeneration, selectionGeneration, allowIntent: attachments.length === 0,
+            focusGeneration, selectionGeneration, stylePreviews: new Map(), allowIntent: attachments.length === 0,
             question: attachments.length ? "" : Plan.portableText(text, 800)
         }
         request.scopeKey = Plan.scopeSignature(request)
@@ -649,6 +703,8 @@ QtObject {
         const context = Plan.context(workspace.composition, request, rows, request.sourceColors,
             !!historySnapshot(false, request), !!historySnapshot(true, request),
             recentContext(request), previousQuestions(request))
+        if (pendingArtwork && artworkReady)
+            context.artwork_pending_review = {card_id: pendingArtwork.cardId, batch: artworkInBatch}
         addConversationContext(context, request)
         const targetNames = workspace.cards.filter(card => ids.includes(card.id)).map(card => Plan.excerpt(workspace.cardName(card), 256))
         rememberRequest(request)
@@ -697,6 +753,8 @@ QtObject {
         return back.has_artwork ? summary : summary + "\n" + qsTr("Choose an accepted image before exporting card backs.")
     }
     function applyEdit(plan, request) {
+        if (plan.artworkJobs?.length && !releaseDiscardableArtwork())
+            return fail(qsTr("Finish the other artwork task before starting a new one."), request.id)
         const before = workspace.composition
         const edited = !Plan.equal(before, plan.next)
         if (edited && !workspace.saveEdit(plan.next))
@@ -721,13 +779,15 @@ QtObject {
             if (plan.createdFromStarter) {
                 appendOutcome("assistant", summarizeChanges(qsTr("Created %n card(s).", "", changes.length), changes),
                     request.id, "applied", ids)
-                return true
+            } else {
+                const count = changes.length - plan.inserted.length
+                const added = plan.inserted.length ? qsTr("Added %n card(s).", "", plan.inserted.length) : ""
+                const updated = count ? qsTr("Updated %n card(s).", "", count) : ""
+                appendOutcome("assistant", summarizeChanges([added, updated].filter(text => text.length).join(" "), changes),
+                    request.id, "applied", ids)
             }
-            const count = changes.length - plan.inserted.length
-            const added = plan.inserted.length ? qsTr("Added %n card(s).", "", plan.inserted.length) : ""
-            const updated = count ? qsTr("Updated %n card(s).", "", count) : ""
-            appendOutcome("assistant", summarizeChanges([added, updated].filter(text => text.length).join(" "), changes),
-                request.id, "applied", ids)
+            if (plan.artworkJobs?.length)
+                startArtworkBatchStep({request, jobs: plan.artworkJobs, inputs: plan.artworkInputs, index: 0, applied: 0})
         } else if (plan.focusId) {
             reportRecentAction(request, ["focus_card"], [plan.focusId])
             appendOutcome("assistant", qsTr("Selected %1.").arg(workspace.cardName(workspace.currentCard)),
@@ -888,29 +948,77 @@ QtObject {
         return prompt + "\n\nThe card's artwork opening is " + opening.width + " × " + opening.height
             + ". Compose the illustration to fit this aspect ratio."
     }
-    function beginArtwork(action, request, followUp) {
+    function artworkInputs(reference, request) {
+        if (reference !== "attachment" && reference !== "use_attachment") return []
+        const images = request.artworkReferences.map(url => chat.artworkReference(request.id, url))
+        return images.length > 0 && images.every(image => image.length > 0) ? images : null
+    }
+    function releaseDiscardableArtwork(replaceCard = "") {
+        const previous = pendingArtwork
+        const orphaned = !previous && !!artworkController.chatRequestId
+        const replacesPreview = previous && !previous.batch && previous.cardId === replaceCard
+        if (!artworkController.busy && artworkController.ready
+            && (orphaned || (previous && !artworkTargetCurrent) || replacesPreview)) {
+            pendingArtwork = null
+            artworkController.discard()
+            if (previous?.batch) finishArtworkBatch(previous.batch, true)
+            else if (previous) appendOutcome("assistant", qsTr("Set aside the previous artwork preview."),
+                previous.request.id, "declined", [previous.cardId])
+        }
+        return !artworkController.busy && !artworkController.ready
+    }
+    function startArtworkBatchStep(batch) {
+        const job = batch.jobs[batch.index]
+        if (!job) return finishArtworkBatch(batch, false)
+        const card = workspace.cards.find(item => item.id === job.card_id)
+        if (!workspaceReady || documentIdentity !== batch.request.document || workspace.dirty
+            || !card || card.artwork || card.art_prompt !== job.prompt)
+            return finishArtworkBatch(batch, true)
+        const request = Object.assign({}, batch.request, {id: newIdentity("card-art"),
+            digest: workspace.draftSnapshot.draft_digest, expectedHead: workspace.draftSnapshot.expected_head,
+            acceptedVersion: workspace.controller.source.revision_id, draftGeneration: workspace.controller.draftGeneration,
+            focusGeneration, selectionGeneration})
+        return beginArtwork(job, request, "", batch)
+    }
+    function finishArtworkBatch(batch, stopped) {
+        const count = qsTr("Used artwork on %1 of %2 cards.").arg(batch.applied).arg(batch.jobs.length)
+        const summary = stopped ? qsTr("Artwork generation stopped.") + " " + count : count
+        appendOutcome("assistant", summary, batch.request.id, "applied", batch.jobs.map(job => job.card_id))
+        return true
+    }
+    function beginArtwork(action, request, followUp, batch = null) {
         if (request.selectionGeneration !== selectionGeneration)
             return fail(qsTr("The chat selection changed. Send the artwork request again."), request.id)
-        if (artworkController.busy || artworkController.ready)
+        const inputs = batch ? batch.inputs : artworkInputs(action.reference, request)
+        if (!inputs) return fail(qsTr("Deck could not read the selected artwork references."), request.id)
+        const styleImages = (action.style_card_ids || []).map(id => request.stylePreviews.get(id).data)
+        if (!releaseDiscardableArtwork(action.card_id))
             return fail(qsTr("Finish the other artwork task before starting a new one."), request.id)
-        const reference = action.reference === "attachment" || action.reference === "use_attachment"
-            ? chat.artworkReference(request.id, request.artworkReferences[0]) : ""
         const name = workspace.cardName(workspace.cards.find(card => card.id === action.card_id))
         const started = artworkController.startFromChat(request.id, action.card_id, request.digest,
-            action.type === "use_attached_artwork" ? "" : artworkPrompt(action), action.reference, reference)
-        if (artworkController.chatRequestId !== request.id)
+            action.type === "use_attached_artwork" ? "" : artworkPrompt(action), action.reference, inputs, styleImages)
+        if (artworkController.chatRequestId !== request.id) {
+            if (batch) return finishArtworkBatch(batch, true)
             return fail(qsTr("Deck could not start artwork generation for this card."), request.id)
-        pendingArtwork = {request, name, cardId: action.card_id, operation: action.type}
-        recordOutcome(request.id, "artwork_pending", qsTr("Artwork generation is pending review."), [action.card_id])
+        }
+        pendingArtwork = {request, name, cardId: action.card_id, operation: action.type, batch}
+        const outcomeId = batch ? batch.request.id : request.id
+        recordOutcome(outcomeId, "artwork_pending", qsTr("Artwork generation is pending review."),
+            batch ? batch.jobs.map(job => job.card_id) : [action.card_id])
         if (started && followUp.length) append("assistant", followUp, request.id)
-        append("assistant", qsTr("Artwork for %1").arg(name), request.id, null, true)
+        const heading = batch && batch.jobs.length > 1
+            ? qsTr("Artwork %1 of %2 · %3").arg(batch.index + 1).arg(batch.jobs.length).arg(name)
+            : qsTr("Artwork for %1").arg(name)
+        append("assistant", heading, request.id, null, true)
         refreshArtworkOutcome()
         return started
     }
     function refreshArtworkOutcome() {
         if (decidingArtwork || !artworkRequestId) return
         const requestId = artworkRequestId
-        const current = recovery.find(turn => turn.id === requestId)
+        const batch = pendingArtwork.batch
+        const outcomeId = batch ? batch.request.id : requestId
+        const current = recovery.find(turn => turn.id === outcomeId)
         if (!current || !["artwork_pending", "artwork_review"].includes(current.status)) return
         let status, text
         if (artworkReady) {
@@ -924,10 +1032,11 @@ QtObject {
             text = qsTr("Artwork generation was cancelled.")
         } else return
         if (status === current.status) return
-        recordOutcome(requestId, status, text)
+        recordOutcome(outcomeId, status, text)
         if (status === "failed" || status === "cancelled") {
             const message = messages.find(item => item.artwork && item.requestId === requestId)
             if (message) message.artworkNote = text
+            if (batch) return finishArtworkBatch(batch, true)
         }
         saveConversation()
     }
@@ -935,20 +1044,32 @@ QtObject {
         return !!artworkRequestId && message && message.artwork && message.requestId === artworkRequestId
     }
     function cancelArtwork(message) {
-        if (!ownsArtwork(message) || !artworkBusy) return false
+        if (!ownsArtwork(message)) return false
+        if (artworkReady && pendingArtwork.batch) {
+            const batch = pendingArtwork.batch
+            pendingArtwork = null
+            artworkController.discard()
+            return finishArtworkBatch(batch, true)
+        }
+        if (!artworkBusy) return false
         artworkController.cancel()
         return true
     }
     function discardArtwork(message) {
         if (!ownsArtwork(message) || !artworkReady) return false
+        const batch = pendingArtwork.batch
+        const targetCurrent = artworkTargetCurrent
         pendingArtwork = null
         artworkController.discard()
+        if (batch) return targetCurrent
+            ? startArtworkBatchStep(Object.assign({}, batch, {index: batch.index + 1}))
+            : finishArtworkBatch(batch, true)
         appendOutcome("assistant", qsTr("Kept the card unchanged."), message.requestId, "declined")
         return true
     }
     function applyArtwork(message) {
         if (!ownsArtwork(message) || !artworkCanApply) return false
-        const {request, name, cardId, operation} = pendingArtwork
+        const {request, name, cardId, operation, batch} = pendingArtwork
         const before = workspace.composition
         decidingArtwork = true
         let applied
@@ -960,6 +1081,11 @@ QtObject {
         }
         pendingArtwork = null
         const changes = Plan.cardChanges(before, workspace.composition)
+        if (batch) {
+            reportRecentAction(batch.request, [operation], [cardId], changes)
+            append("assistant", qsTr("Updated the artwork for %1.").arg(name), batch.request.id)
+            return startArtworkBatchStep(Object.assign({}, batch, {index: batch.index + 1, applied: batch.applied + 1}))
+        }
         reportRecentAction(request, [operation], [cardId], changes)
         appendOutcome("assistant", qsTr("Updated the artwork for %1.").arg(name), request.id, "applied", [cardId])
         return true
@@ -1069,6 +1195,11 @@ QtObject {
                 throw new Error("editor_tool")
             plan = request.toolPlan || Plan.prepare(response, request, workspace.composition, request.sourceColors,
                 ids => workspace.nextCardId(ids))
+            if (plan.artworkJobs?.length) {
+                plan.artworkInputs = artworkInputs(plan.artworkJobs[0].reference, request)
+                if (!plan.artworkInputs)
+                    return fail(qsTr("Deck could not read the selected artwork references."), request.id)
+            }
         } catch (error) {
             return fail(failureMessage(error.message), request.id, "rejected")
         }
@@ -1083,7 +1214,8 @@ QtObject {
             return
         case "edit": {
             const wholeSet = workspace.cards.length > 1 && Plan.printScope(workspace.cards, request) === "all"
-            if ((!workspaceReady || (request.toolPlan && wholeSet && !plan.operations.includes("add_cards")))
+            const addsCards = plan.operations.some(operation => operation === "add_cards" || operation === "add_illustrated_cards")
+            if ((!workspaceReady || (request.toolPlan && wholeSet && !addsCards))
                 && !Plan.equal(workspace.composition, plan.next)) {
                 plan.shared = plan.operations.includes("set_shared_back") ? ["back"] : []
                 return beginDraftEdit(plan, request)

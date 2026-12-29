@@ -9,7 +9,7 @@
 Deck 是制作和打印卡片的桌面工作台。你可以制作识字卡、观察卡、照片说明、游戏卡，
 也可以自由组合文字与图片。编辑卡面、设置张数，再将多张卡片排到同一张纸上，导出带裁切线的 PDF。
 
-Deck 0.3.0 的下载包适用于运行 macOS 26 或更高版本的 Apple Silicon Mac。[下载 Deck](https://github.com/glenzli/deck/releases/tag/v0.3.0)
+Deck 0.4.0 的下载包适用于运行 macOS 26 或更高版本的 Apple Silicon Mac。[下载 Deck](https://github.com/glenzli/deck/releases/tag/v0.4.0)
 
 ### 界面预览
 
@@ -28,6 +28,7 @@ Deck 会恢复本机会话记录，并在卡片仍存在时恢复上次的编辑
 
 **放大检查卡面。** 在画布上点放大镜，可切换「适应窗口」和「实际尺寸」。
 在会话里重绘插画时，也可双击候选图查看细节，再点「采用插图」更新该卡的草稿。
+重绘时可以按名称指定同组卡片作为画风参考，编辑范围仍由会话的范围选择器决定。
 
 ![Deck 的放大预览居中展示提灯狐卡面，可以在适应窗口和实际尺寸之间切换](docs/screenshots/pocket-museum-codex-preview-zh.png)
 
@@ -45,6 +46,7 @@ Deck 会恢复本机会话记录，并在卡片仍存在时恢复上次的编辑
    从最近项目中移除一条记录会保留磁盘上的文件。
 2. **编辑“内容”和“版式”。** 用 ⌘F 或 Ctrl+F 搜索卡片，按 Esc 清空搜索。“检查卡片”会在后台检查整组，定位待处理项。
    中间查看卡面，右侧修改文字、图片、张数和布局。若预览暂时不可用，可在画布上重试。
+   用行旁的拖柄排序，也可从卡片菜单移动到顶部、底部或指定位置。
    可以设置整组默认版式，也可以单独调整某张卡。移除卡片后，可在当前卡组撤销最近一次移除。
 3. **点击标题栏的打印图标。** Deck 先检查草稿能否按所选尺寸和份数拼版，以及立绘是否超出单次打印上限。
    调整到预检通过后采用该版本，预览并导出 PDF，再按 **100%／原始尺寸**打印。
@@ -175,7 +177,7 @@ Deck is a desktop workspace for making and printing cards: flashcards, observati
 photo captions, game cards, or your own mix of words and pictures. Edit the card face, choose
 how many copies you need, and arrange them on a printable sheet with crop marks.
 
-The Deck 0.3.0 download supports Apple silicon Macs running macOS 26 or later. [Download Deck](https://github.com/glenzli/deck/releases/tag/v0.3.0)
+The Deck 0.4.0 download supports Apple silicon Macs running macOS 26 or later. [Download Deck](https://github.com/glenzli/deck/releases/tag/v0.4.0)
 
 ### Inside Deck
 
@@ -198,6 +200,7 @@ complete, choose **Print preview** in the reply.
 **Enlarge the card.** Use the magnifier above the canvas to switch between **Fit to window** and
 **Actual size**. When Chat proposes a redraw, double-click it to inspect the illustration before
 choosing **Use artwork** to update the draft.
+To match a style, name other cards in the same set as references. The Chat scope still controls which cards can change.
 
 ![The enlarged Lantern Fox card is centered in Deck's card preview, with controls to fit the window or view at actual size](docs/screenshots/pocket-museum-codex-preview-en.png)
 
@@ -216,6 +219,7 @@ show the front-side margin. Export the PDF with cut guides and print at actual s
    in the title bar to switch sets, or **Close project** in the project name menu to return to the start page.
    Removing an entry from Recent projects leaves its files on disk.
 2. **Edit Content and Layout.** Press ⌘F or Ctrl+F to search and Esc to clear the search.
+   Reorder rows by their drag handles, or use a card's menu to move it to the top, bottom, or a specific position.
    **Check cards** scans the set in the background and locates cards that need attention.
    You can retry an unavailable preview on the canvas. The inspector holds text, images,
    copies and layout. Set defaults for the whole set or override individual cards. Undo the most

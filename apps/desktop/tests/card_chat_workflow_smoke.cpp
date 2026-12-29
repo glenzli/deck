@@ -1317,6 +1317,23 @@ void verifyInspectorChat(
         require(evaluate(panel, "attachments.length === 1 && !!attachments[0].clipboardUrl").toBool()
                     && prompt.property("text") == question,
                 "pasting an image attaches a temporary snapshot without changing the question");
+        auto* previewButton = visualChild(composer, "deckCodexChatAttachmentPreview");
+        auto* previewThumbnail = visualChild(composer, "deckCodexChatAttachmentThumbnail");
+        require(previewButton && previewThumbnail && waitUntil([&] {
+            window.grabWindow();
+            return previewThumbnail->property("status").toInt() == 1;
+        }), "the actual pasted snapshot has a visible thumbnail");
+        click(window, *previewButton);
+        auto* attachmentPreview = window.findChild<QObject*>("cardKitLargePreview");
+        auto* attachmentImage = window.findChild<QQuickItem*>("cardKitLargeImage");
+        require(attachmentPreview && attachmentImage && waitUntil([&] {
+            window.grabWindow();
+            return attachmentPreview->property("opened").toBool() && attachmentImage->property("status").toInt() == 1;
+        }) && attachmentImage->property("sourceSize").toSize() == screenshot.size(),
+            "clicking a pasted thumbnail previews its original image in the Deck window");
+        auto* previewClose = window.findChild<QQuickItem*>("cardKitPreviewClose");
+        require(previewClose, "the attachment viewer has a close control");
+        click(window, *previewClose);
         QGuiApplication::clipboard()->clear();
         require(dragFile.open() && screenshot.save(&dragFile, "PNG") && dragFile.flush(),
                 "prepare a local image for the drag interaction");
@@ -1376,12 +1393,15 @@ void verifyTemplate(
     QImage art(64, 64, QImage::Format_RGB32);
     art.fill(QColor("#305578"));
     require(art.save(directory.filePath("artifact.png")), "isolated synthetic template artwork");
+    QImage peerArt(640, 320, QImage::Format_RGB32);
+    peerArt.fill(QColor("#247E51"));
+    require(peerArt.save(directory.filePath("peer-art.png")), "distinct artwork on the unselected reference card");
     const auto manifest = directory.filePath("cards.json");
     write(
         manifest,
         R"json({"schema":"deck.template-project/1","name":"Pocket field notes","template":"chat-frame.svg",
 "palettes":{"Dune":{"#E0BA86":"#EACC99"}},"cards":[{"id":"a","artwork":"artifact.png","palette":"Dune","fields":{"name":"Marsh lamp","attribute":"Vaccine"}},
-{"id":"b","artwork":"artifact.png","palette":"Dune","fields":{"name":"Reed owl","attribute":"Data"}}]})json"
+{"id":"b","artwork":"peer-art.png","palette":"Dune","fields":{"name":"Reed owl","attribute":"Data"}}]})json"
     );
     require(
         documents.importTemplate(
@@ -1786,8 +1806,58 @@ void verifyTemplate(
             "material catalog untouched"
         );
     };
-    submitArtwork();
-    transport.complete(QJsonArray{artworkPlan("a", brief, "none")});
+    require(evaluate(actions, "submit('Redraw this card in the style of the reed owl.', 'current', [], [])").toBool(),
+            "request a visual comparison in the current-card scope");
+    require(!QJsonDocument::fromVariant(transport.context).toJson().contains("Reed owl"),
+            "other cards are not included in the initial prompt");
+    const auto index = transport.tool("read_deck", {{"section", "cards"}, {"query", ""}, {"start", 0}})
+                           .value("cards").toArray();
+    require(index.size() == 2 && index.at(1).toObject().value("id") == "b"
+                && index.at(1).toObject().value("can_edit") == false && !index.at(1).toObject().contains("layout"),
+            "the compact index finds an unselected card without including its full data");
+    const auto detail = transport.tool("read_deck", {{"section", "cards"}, {"query", "Reed owl"}, {"start", 0}})
+                            .value("cards").toArray();
+    require(detail.size() == 1 && detail.at(0).toObject().value("name") == "Reed owl"
+                && detail.at(0).toObject().value("has_artwork") == true,
+            "search by card title returns exact peer details");
+    auto styled = artworkPlan("a", "chat use deck style", "current");
+    styled.insert("style_card_ids", QJsonArray{"b"});
+    require(!transport.edit(QJsonArray{styled}).value("ok").toBool(),
+            "the artwork plan cannot cite an unresolved style image");
+    const auto bound = transport.tool("read_deck", {{"section", "artwork"},
+        {"query", QJsonArray{"Reed owl"}}, {"start", 0}, {"reference_only", true}});
+    require(bound.value("ok").toBool() && !bound.contains("preview_images")
+                && bound.value("cards").toArray().at(0).toObject().value("reference_ready") == true,
+            "resolve an exact style reference without adding a preview to chat");
+    require(!transport.edit(draftAction({remove})).value("ok").toBool()
+                && transport.edit(QJsonArray{styled}).value("ok").toBool(),
+            "staging can use the resolved style without seeing it and remains scoped to the target");
+    const auto peerRead = QJsonObject{{"section", "artwork"},
+        {"query", QJsonArray{"Reed owl", "a", "Unknown card"}}, {"start", 0}};
+    const auto artworkRead = transport.tool("read_deck", peerRead);
+    const auto returnedCards = artworkRead.value("cards").toArray();
+    const auto previews = artworkRead.value("preview_images").toArray();
+    require(artworkRead.value("ok").toBool() && returnedCards.size() == 3 && previews.size() == 2
+                && returnedCards.at(0).toObject().value("id") == "b" && returnedCards.at(0).toObject().value("image") == 1
+                && returnedCards.at(1).toObject().value("id") == "a" && returnedCards.at(1).toObject().value("image") == 2
+                && returnedCards.at(2).toObject().contains("error"),
+            "one call resolves exact names and IDs in image order, with a result for an unknown name");
+    const auto preview = previews.at(0).toString();
+    const auto styleBytes = QByteArray::fromBase64(preview.section(',', 1).toLatin1());
+    const auto peerImage = QImage::fromData(styleBytes, "JPEG");
+    require(preview.startsWith("data:image/jpeg;base64,") && preview.size() <= 16 * 1024
+                && peerImage.size() == QSize(320, 160)
+                && peerImage.pixelColor(256, 128).green() > 120 && peerImage.pixelColor(256, 128).red() < 45
+                && workbench.property("selectedCardId") == "a" && cards.draft() == baseline,
+            "the tool returns the exact peer artwork at preview size without changing the selected card or draft");
+    require(!transport.tool("read_deck", peerRead).contains("preview_images"),
+            "duplicate reads do not resend pixels");
+    const auto pinnedStyle = codex->stylePreview("b", baseline.value("draft_digest").toString());
+    const auto generatorBytes = QByteArray::fromBase64(pinnedStyle.section(',', 1).toLatin1());
+    require(QImage::fromData(generatorBytes, "JPEG").size() == QSize(512, 256),
+            "the generator keeps the larger reference resolved from the exact artwork pin");
+    write(directory.filePath("peer-style-preview.jpg"), generatorBytes);
+    transport.complete({}, "Using the reed owl's colors and linework as a reference.");
     expectCandidate();
     auto& thumbnail = *waitArtworkControl("deckCodexChatArtworkPreview");
     waitArtworkControl("deckCodexChatArtworkApply", true);
@@ -1850,10 +1920,25 @@ void verifyTemplate(
             && !waitArtworkControl("deckCodexChatArtworkApply")->isEnabled(),
         "editing and restoring the exact digest still invalidates an earlier artwork candidate"
     );
+    const auto staleArtwork = codex->chatRequestId();
+    submitArtwork();
+    require(codex->chatRequestId().isEmpty() && !codex->ready(),
+            "the next request clears an obsolete preview before starting the model turn");
+    transport.complete(QJsonArray{artworkPlan("a", brief, "none")});
+    expectCandidate();
+    require(codex->chatRequestId() != staleArtwork, "a stale preview cannot block a fresh generation");
+    const auto firstPreview = codex->imageSource();
+    submitArtwork();
+    require(transport.context.value("artwork_pending_review").toMap().value("card_id") == "a",
+            "the next model turn knows exactly which card has a pending review");
+    transport.complete(QJsonArray{artworkPlan("a", "Paint a second view of the marsh lamp.", "none")});
+    expectCandidate();
+    require(codex->imageSource() != firstPreview,
+            "regenerating the same card replaces its unaccepted preview without changing the draft");
     click(window, *waitArtworkControl("deckCodexChatArtworkDiscard", true));
     require(
         !codex->ready() && cards.draft() == baseline && backend.artifacts() == materials,
-        "Keep current discards even a stale candidate without updating the project"
+        "Keep current discards the regenerated candidate without updating the project"
     );
 
     QFile originalReference(directory.absoluteFilePath("../template-workflow/art-c.png"));
@@ -1913,7 +1998,67 @@ void verifyTemplate(
             "adopting the attachment uses the same material intake and only changes its target");
     require(evaluate(workbench, "restoreDraft(false)").toBool() && cards.draft() == baseline,
             "undo restores the original attached image pin");
+    const auto illustrated = [](const QString& name, const QString& description) {
+        return QJsonObject{
+            {"fields", QJsonArray{QJsonObject{{"field", "art_prompt"}, {"value", description}}}},
+            {"template_fields", QJsonArray{QJsonObject{{"slot", "name"}, {"value", name}}}},
+            {"quantity", 1}, {"layout_mode", QJsonValue::Null}
+        };
+    };
+    const auto originalCount = cards.draft().value("composition").toMap().value("cards").toList().size();
+    require(evaluate(actions, "submit('Add two illustrated nature cards.', 'current', [], [])").toBool(),
+            "one visible chat flow can request cards together with their artwork");
+    require(transport.edit(QJsonArray{QJsonObject{
+        {"type", "add_illustrated_cards"}, {"fill_blank", false}, {"reference", "none"},
+        {"cards", QJsonArray{illustrated("Fog Lichen", "Paint a lichen on a foggy log."),
+                             illustrated("Dune Shell", "Paint one shell on pale sand.")}}
+    }}).value("ok").toBool() && cards.draft() == baseline, "the new-card and artwork plan validates before saving");
+    transport.complete({}, "The two illustrated card drafts are ready.");
+    const auto afterCreation = cards.draft().value("composition").toMap().value("cards").toList();
+    require(afterCreation.size() == originalCount + 2 && waitUntil([&] { return codex->ready(); }),
+            "saving the two cards starts the first reviewable illustration without another prompt");
+    const auto firstCreatedId = afterCreation[originalCount].toMap().value("id").toString();
+    const auto lastCreatedId = afterCreation.last().toMap().value("id").toString();
+    require(evaluate(actions, "applyArtwork(messages.find(ownsArtwork))").toBool()
+                && waitUntil([&] { return codex->ready(); })
+                && !card(cards, firstCreatedId).value("artwork").toMap().isEmpty()
+                && card(cards, lastCreatedId).value("artwork").toMap().isEmpty(),
+            "using the first candidate saves that exact card and starts the next illustration");
+    require(evaluate(actions, "applyArtwork(messages.find(ownsArtwork))").toBool()
+                && !card(cards, lastCreatedId).value("artwork").toMap().isEmpty()
+                && card(cards, "a").value("artwork") == artwork && card(cards, "b") == untouched,
+            "both newly generated images are adopted without touching either existing card");
+    require(evaluate(workbench, "restoreDraft(false) && restoreDraft(false) && restoreDraft(false)").toBool()
+                && cards.draft() == baseline,
+            "the candidate applications and card addition remain reviewable and undoable");
 #endif
+    const auto beforeIndex = cards.draft();
+    require(evaluate(workbench, R"js((function () {
+        const next = copy(composition)
+        for (let index = 0; index < 10; ++index) {
+            const card = copy(next.cards[0])
+            card.id = "context-card-" + index
+            card.art_prompt = "An extended illustration description for this card. ".repeat(32)
+            next.cards.push(card)
+        }
+        return saveEdit(next)
+    })())js").toBool(), "prepare a larger set with long per-card descriptions");
+    require(evaluate(actions, "submit('Check which cards are here.', 'all', [], [])").toBool(),
+            "open a whole-set turn with the larger local fixture");
+    const auto indexRows = transport.context.value("cards").toList();
+    const auto indexed = std::find_if(indexRows.cbegin(), indexRows.cend(), [](const QVariant& value) {
+        return value.toMap().value("id") == "context-card-7";
+    });
+    require(transport.context.value("card_index").toBool() && indexed != indexRows.cend()
+                && !indexed->toMap().contains("fields"),
+            "a large scope keeps every card identity without repeating all card text");
+    const auto onDemand = transport.tool("read_deck", {{"section", "cards"}, {"query", "context-card-7"}, {"start", 0}});
+    require(onDemand.value("ok").toBool()
+                && onDemand.value("cards").toArray().at(0).toObject().value("art_prompt").toString().size() > 1000,
+            "the model can retrieve the exact long card details on demand");
+    transport.complete({}, "The card index is ready.");
+    require(evaluate(workbench, "restoreDraft(false)").toBool() && cards.draft() == beforeIndex,
+            "restore the dataset after testing the compact model context");
 }
 } // namespace
 
@@ -2758,6 +2903,7 @@ QJsonObject verify(
         {"svg_bindings_and_artwork", true},
 #if defined(Q_OS_UNIX)
         {"artwork_preview_dialog", true},
+        {"scoped_artwork_style_references", true},
 #endif
     };
 }

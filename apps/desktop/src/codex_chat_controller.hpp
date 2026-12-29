@@ -115,10 +115,9 @@ class CodexChatController final : public QObject {
         StartTurn,
         Interrupt
     };
-    struct ArtworkAttachment {
+    struct ArtworkReferences {
         QString requestId;
-        QUrl file;
-        QString data;
+        QHash<QUrl, QString> images;
     };
     struct Request {
         QString id;
@@ -129,7 +128,7 @@ class CodexChatController final : public QObject {
         QJsonArray input;
         QVector<deck_codex::ChatAttachment> attachments;
         bool acceptsImages = false;
-        ArtworkAttachment artwork;
+        ArtworkReferences artwork;
         QString conversationId;
         QString conversationScope;
         bool retainConversation = false;
@@ -137,6 +136,7 @@ class CodexChatController final : public QObject {
         QHash<QString, QString> toolCalls{}, toolItems{};
         QSet<QString> toolRpcIds{};
         qsizetype toolReplyBytes = 0;
+        int toolImages = 0;
         std::chrono::steady_clock::time_point startedAt = std::chrono::steady_clock::now();
     };
     struct LiveConversation {
@@ -195,7 +195,7 @@ class CodexChatController final : public QObject {
     quint64 generation_ = 0;
     std::optional<Request> request_;
     std::optional<LiveConversation> live_;
-    ArtworkAttachment completedArtwork_;
+    ArtworkReferences completedArtwork_;
     QJsonObject turnUsage_;
     QJsonObject threadUsageBaseline_;
     QJsonObject quotaBuckets_;

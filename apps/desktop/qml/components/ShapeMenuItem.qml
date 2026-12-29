@@ -7,6 +7,7 @@ import Deck.Desktop
 MenuItem {
     id: control
     property bool destructive: false
+    property string shortcutText: ""
     implicitHeight: 32
     implicitWidth: 224
     leftPadding: 9; rightPadding: 9; topPadding: 0; bottomPadding: 0
@@ -28,6 +29,7 @@ MenuItem {
             elide: Text.ElideRight
             verticalAlignment: Text.AlignVCenter
         }
+        Text { visible: control.shortcutText.length > 0; text: control.shortcutText; color: control.enabled ? Theme.muted : Theme.disabled; font.pixelSize: Theme.fontSection }
         Text { visible: control.checkable && control.checked && control.icon.source.toString().length > 0; text: "✓"; color: Theme.text; font.pixelSize: 12 }
         ShapeIcon { visible: !!control.subMenu; source: "../../icons/chevron-down.svg"; size: 12; rotation: -90; color: Theme.muted }
     }

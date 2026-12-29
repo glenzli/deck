@@ -54,15 +54,16 @@ own implementation facts. This initial repository is under active development.
   The one bound artwork slot, its crop and its clipping geometry can be reviewed together.
   Shared frame edits are previewed through the same SVG renderer. The reviewed frame digest and
   saved-draft comparison fence the replacement, which reuses the manual SVG replacement service.
-- The Codex artwork controller owns a single local App Server task, validated temporary
+- The Codex artwork controller owns one local App Server task at a time, validated temporary
   images and the explicit apply action for manual and chat requests. Chat can reference
-  the card's pinned original or a selected image. The CLI previews one candidate through
+  the card's pinned original or up to four attached raster images. Creation of illustrated
+  cards saves the card draft, then generates reviewable candidates in card order. The CLI previews one candidate through
   the existing CardKit renderer at the captured draft digest. Deck imports the chosen PNG
   through its normal material intake and uses CardKit's saved-draft check for the change
   to the card.
 - The workspace switches the right inspector between Content, Layout and Chat while
   keeping the canvas geometry independent of the conversation. The Codex chat panel owns
-  the message view, composer, chat selection and attachment choices. The card
+  the message view, composer, chat selection and temporary attachment previews. The card
   under the pointer, the card on the canvas and the cards selected for editing can differ.
   `CardChatActions` captures the requested scope and current draft before sending, checks
   the target again on return and records the actual outcome for follow-up messages.
@@ -88,8 +89,13 @@ own implementation facts. This initial repository is under active development.
   thread can use a bounded transcript supplied by Deck after reopening. Chat and artwork
   share the installed CLI selection. The App Server can dispatch the bounded `read_deck` and
   `edit_deck` tools in the matching turn. Their inputs are scoped to the captured draft and
-  their results are local editor data or a validated, unapplied plan. A tool acknowledgement
-  never performs an edit. Only Deck can save a card, start artwork
+  their results are local editor data or a validated, unapplied plan. Reads can browse the
+  open set while edits follow the selected scope. An artwork read resolves several exact card
+  names or IDs together. A comparison returns compact previews of their saved revisions. A
+  generation request can resolve the same references without adding previews to the chat context.
+  A tool acknowledgement never performs an edit.
+  The conversation enables Codex web search for public reference
+  material with shell commands and sandboxed network access disabled. Only Deck can save a card, start artwork
   generation, adopt a version or export a file. Keep file selection and attachment decoding
   separate from model-proposed operations. The native composer stages clipboard images as
   temporary attachments. Replies may record only the numeric usage and quota metadata reported
