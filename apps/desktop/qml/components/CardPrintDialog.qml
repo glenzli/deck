@@ -477,7 +477,7 @@ ShapeDialog {
                     }
                     Label { Layout.fillWidth: true; text: qsTr("Cards sit together with a thin seam for light gray dashed cut lines."); color: Theme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap }
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border }
-                    ShapeButton { objectName: "cardPrintAdvanced"; compact: true; quiet: true; iconSize: 15; iconSource: "../../icons/settings.svg"; text: root.advanced ? qsTr("Hide fine adjustments") : qsTr("Fine adjustments…"); onClicked: root.advanced = !root.advanced }
+                    ShapeButton { objectName: "cardPrintAdvanced"; compact: true; quiet: true; iconSize: 15; iconSource: "../../icons/sliders-horizontal.svg"; text: root.advanced ? qsTr("Hide fine adjustments") : qsTr("Fine adjustments…"); onClicked: root.advanced = !root.advanced }
                     ColumnLayout {
                         visible: root.advanced; Layout.fillWidth: true; spacing: 8
                         ShapeCheckBox {

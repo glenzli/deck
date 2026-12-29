@@ -572,12 +572,12 @@ ApplicationWindow {
         popupType: Popup.Item
         id: projectMenu; objectName: "deckProjectMenu"
         ShapeMenuItem { objectName: "deckNewProject"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/add.svg"; icon.color: Theme.text; text: qsTr("New project…"); enabled: !window.documents.openingProject; onTriggered: window.startProject("blank") }
-        ShapeMenuItem { objectName: "deckNewChatProject"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/chat.svg"; icon.color: Theme.text; text: qsTr("Create with chat…"); enabled: !window.documents.openingProject && !window.projectWorkActive; onTriggered: window.startProject("chat") }
-        ShapeMenuItem { objectName: "deckOpenProject"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/open.svg"; icon.color: Theme.text; text: qsTr("Open project…"); enabled: !window.documents.openingProject; onTriggered: window.showProjects() }
+        ShapeMenuItem { objectName: "deckNewChatProject"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/sparkle.svg"; icon.color: Theme.text; text: qsTr("Create with chat…"); enabled: !window.documents.openingProject && !window.projectWorkActive; onTriggered: window.startProject("chat") }
+        ShapeMenuItem { objectName: "deckOpenProject"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/folder.svg"; icon.color: Theme.text; text: qsTr("Open project…"); enabled: !window.documents.openingProject; onTriggered: window.showProjects() }
         ShapeMenuItem { objectName: "deckCloseProject"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/close.svg"; text: qsTr("Close project"); visible: window.backend.projectOpen; enabled: window.canCloseProject; onTriggered: window.closeDocument() }
         ShapeMenuItem { objectName: "deckImportTemplate"; text: qsTr("Create from template…"); enabled: !window.documents.importingTemplate && !window.documents.openingProject; onTriggered: window.openTemplateFile() }
         ShapeMenuSeparator {}
-        ShapeMenuItem { objectName: "deckProjectSettingsAction"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/layout.svg"; text: qsTr("Project settings…"); enabled: window.backend.projectOpen && !cards.versionSaving; onTriggered: cards.openProjectSettings() }
+        ShapeMenuItem { objectName: "deckProjectSettingsAction"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/sliders-horizontal.svg"; text: qsTr("Project settings…"); enabled: window.backend.projectOpen && !cards.versionSaving; onTriggered: cards.openProjectSettings() }
         ShapeMenuSeparator {}
         ShapeMenuItem { objectName: "deckSettings"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/settings.svg"; icon.color: Theme.text; text: qsTr("Deck preferences…"); onTriggered: settingsDialog.open() }
     }
@@ -606,7 +606,7 @@ ApplicationWindow {
         popupType: Popup.Item
         id: moreMenu; objectName: "deckMoreMenu"
         ShapeMenuItem { objectName: "cardKitExport"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/export.svg"; icon.color: Theme.text; text: qsTr("Export card files…"); enabled: !cards.dirty && window.cardKit.canExport; onTriggered: cards.exportAcceptedFiles() }
-        ShapeMenuItem { objectName: "deckExportTemplate"; text: qsTr("Export template sources…"); visible: !!cards.frontTemplate; onTriggered: window.openTemplateOutput(exportTemplateFile) }
+        ShapeMenuItem { objectName: "deckExportTemplate"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/export.svg"; text: qsTr("Export template sources…"); visible: !!cards.frontTemplate; onTriggered: window.openTemplateOutput(exportTemplateFile) }
         ShapeMenuSeparator {}
         ShapeMenuItem { objectName: "cardKitReview"; icon.source: "qrc:/qt/qml/Deck/Desktop/icons/search.svg"; icon.color: Theme.text; text: qsTr("Check cards"); enabled: !cards.versionSaving && !window.cardKit.reviewing && !window.documents.openingProject; onTriggered: cards.checkCards() }
         ShapeMenuSeparator {}
@@ -718,7 +718,7 @@ ApplicationWindow {
                         WelcomeTile {
                             objectName: "deckWelcomeChat"
                             primary: true
-                            iconSource: "qrc:/qt/qml/Deck/Desktop/icons/chat.svg"
+                            iconSource: "qrc:/qt/qml/Deck/Desktop/icons/sparkle.svg"
                             text: qsTr("Create with chat…")
                             subtitle: qsTr("Start with a brief for your card set")
                             enabled: !window.documents.openingProject && !window.projectWorkActive

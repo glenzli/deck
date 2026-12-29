@@ -1434,7 +1434,19 @@ bool deck_native_smoke::verify(
         preferences.setAppearanceMode(1);
         preferences.setLanguageMode("en");
         settle(150);
-        evaluate(root, "showProjects()");
+        click(*window, child(root, "deckProjectMenuButton"));
+        auto& openProject = child(root, "deckOpenProject");
+        require(
+            evaluate(openProject, "icon.source.toString()").toString().endsWith("/folder.svg")
+                && child(root, "deckWelcomeOpen").property("iconSource").toUrl().path().endsWith("/folder.svg"),
+            "project opening uses the same folder icon on the welcome screen and in the project menu"
+        );
+        require(
+            evaluate(child(root, "deckNewChatProject"), "icon.source.toString()").toString().endsWith("/sparkle.svg")
+                && child(root, "deckWelcomeChat").property("iconSource").toUrl().path().endsWith("/sparkle.svg"),
+            "chat project creation uses the same generation icon at both entry points"
+        );
+        click(*window, openProject);
         require(
             !documents.openLocalProject(QDir(directory).filePath("missing.deck"))
                 && child(root, "deckProjectOpenError").property("visible").toBool()
@@ -1572,6 +1584,11 @@ bool deck_native_smoke::verify(
                 && child(root, "deckCodexChatPanel").property("scope") == "current",
             "image menu opens the native conversation scoped to the current card"
         );
+        click(*window, child(root, "deckCodexChatMore"));
+        click(*window, child(root, "deckCodexChatSettings"));
+        require(child(root, "deckSettingsDialog").property("visible").toBool(),
+                "the chat CLI settings entry opens Deck preferences");
+        click(*window, child(root, "deckSettingsDone"));
         evaluate(workspace, "toggleCodexChat()");
         click(*window, child(root, "deckProjectMenuButton"));
         click(*window, child(root, "deckSettings"));
@@ -1958,8 +1975,9 @@ bool deck_native_smoke::verify(
         settle();
         click(*window, child(root, "deckMoreMenuButton"));
         require(
-            child(root, "cardKitExport").property("enabled").toBool(),
-            "exact accepted files remain available in the more menu"
+            child(root, "cardKitExport").property("enabled").toBool()
+                && evaluate(child(root, "cardKitExport"), "icon.source.toString()").toString().endsWith("/export.svg"),
+            "accepted card files remain available under the file export icon"
         );
         require(
             window->grabWindow().save(QDir(directory).filePath("deck-more-en-1120.png")),
@@ -2049,6 +2067,27 @@ bool deck_native_smoke::verify(
                 && tightOptions.value("gap_mm") == tightOptions.value("stroke_width_mm"),
             "default sheet uses a single line-width gap and shared dashed cut guides"
         );
+        {
+            const auto previousSize = window->size();
+            window->resize(1120, 920);
+            settle();
+            auto& fineAdjustments = child(root, "cardPrintAdvanced");
+            const auto& pdfExport = child(root, "cardPrintExport");
+            require(
+                fineAdjustments.property("iconSource").toUrl().path().endsWith("/sliders-horizontal.svg")
+                    && pdfExport.property("iconSource").toUrl().path().endsWith("/export.svg")
+                    && pdfExport.property("enabled").toBool(),
+                "print fine adjustments and PDF export have distinct action icons"
+            );
+            require(awaitSheetImage() && window->grabWindow().save(QDir(directory).filePath("deck-print-controls.png")),
+                    "visible print fine-adjustment and PDF export actions");
+            click(*window, fineAdjustments);
+            require(printDialog.property("advanced").toBool(), "fine adjustments expand in the print dialog");
+            click(*window, fineAdjustments);
+            require(!printDialog.property("advanced").toBool(), "fine adjustments collapse again");
+            window->resize(previousSize);
+            settle();
+        }
         auto& marginControl = child(root, "cardPrint-margin_mm");
         require(
             marginControl.property("visible").toBool()
@@ -3071,7 +3110,10 @@ bool deck_native_smoke::verify(
                 require(cards.save(before), "restore the initial template draft after retry");
             }
             click(*window, child(root, "deckProjectMenuButton"));
-            click(*window, child(root, "deckProjectSettingsAction"));
+            auto& projectSettings = child(root, "deckProjectSettingsAction");
+            require(evaluate(projectSettings, "icon.source.toString()").toString().endsWith("/sliders-horizontal.svg"),
+                    "project settings use the scoped adjustment icon");
+            click(*window, projectSettings);
             require(
                 child(root, "deckProjectSettingsDialog").property("opened").toBool()
                     && child(root, "cardKitName").property("visible").toBool(),

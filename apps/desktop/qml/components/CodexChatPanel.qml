@@ -1099,12 +1099,14 @@ Item {
         popupType: Popup.Item
         ShapeMenuItem {
             objectName: "deckCodexChatCreateProject"
+            icon.source: "../../icons/sparkle.svg"
             text: qsTr("Create with chat…")
             enabled: !root.chat.busy && !root.actions.working && !root.actions.artworkBusy
             onTriggered: root.newProjectRequested()
         }
         ShapeMenuItem {
             objectName: "deckCodexChatOpenProject"
+            icon.source: "../../icons/folder.svg"
             text: qsTr("Open project in chat…")
             enabled: !root.chat.busy && !root.actions.working && !root.actions.artworkBusy
             onTriggered: root.openProjectRequested()
@@ -1133,6 +1135,7 @@ Item {
         }
         ShapeMenuItem {
             objectName: "deckCodexChatSettings"
+            icon.source: "../../icons/settings.svg"
             text: qsTr("CLI settings…")
             onTriggered: root.settingsRequested()
         }
